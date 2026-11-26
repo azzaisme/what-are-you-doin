@@ -1,5 +1,17 @@
 # Progress log
 
+## The grid overlay per lattice, and the size thresholds retuned (2026-11-26, Epic 10, #108)
+
+- **Grid lines** (debug panel, Grid lines) now draw each lattice's own cells: 1 cm on the bucket, the ragdoll's head and limbs and your first-person limbs, the base size on the world, twice it on the ute, the far lattice's own size in the Valley. Before, every surface showed the base lattice. Each lattice's materials carry its inverse cell size and its root's frame (shift and yaw), so the lines on your limbs move with them between voxel frames (`VoxelClient.lockBody`).
+- **The size thresholds** were checked against every asset the game has, and none moved: the ragdoll's body is the only one near a boundary (its box holds 85,680 1 cm cells against the 80,000 budget), and stays on the base lattice. The long plank (3.8 m), the beams and the windsock are base; the axe, the sawmill, the stand markers, the road barrier and the closure sign pin their lattice.
+
+**Tests:**
+
+- `tests/unit/cell-tier.test.ts`: every asset in the game, by name, with its lattice. A new asset, or a moved threshold that moves one, fails it until placed on purpose (checked: a fine budget of 90,000 fails it on the ragdoll's body).
+- `tests/e2e/smoke.spec.ts`, "the grid overlay draws every lattice at its own cell size, in its own frame": every lattice's materials carry 1 / its cell; the cells are 1 cm, 1 cm, the base and twice it in the River Lab; in first person, while turning, every material's frame equals its lattice's root, and your limbs' root was seen moved. Mutation-checked: without the frame update in `setRootTransform` it fails (frame 0 against a moved root), and with the global cell size on every lattice it fails (20 against 100).
+
+**Pixels with grid lines off** (`scripts/verify-pixels.mjs`, `scripts/verify-pixels-107.json`, frozen frames, 480 × 270, SwiftShader): this change against its base, 9b6071a, each captured twice: 0 of 129,600 pixels differ in all 10 scenes (base against base and head against head also 0). With grid lines on, the bucket shows 1 cm lines where it showed the 5 cm world grid.
+
 ## Voxels: Off, plain smooth meshes (2026-11-26, Epic 10, #24)
 
 A setting, **Settings > Video > Voxels** (on by default, saved; `?voxels=off` for one visit), switches live between the voxel lanes and plain smooth meshes. It is a render choice only: the simulation, physics and co-op are the same, and a host and a guest can each have it on or off.

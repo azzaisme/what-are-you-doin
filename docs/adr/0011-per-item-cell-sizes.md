@@ -100,4 +100,12 @@ tell whether it held water. It also held none: the asset had a water level but n
 - **The fine lattice reaches ±160 m across and ±18 m up** (its chunk coordinates are limited;
   widened from ±80 m for the Valley). Beyond that, a fine object is not drawn instead of crashing
   the worker. Levels stay within ±125 m across and below 18 m.
-- The debug grid-line overlay still draws the base lattice on every surface.
+- **The debug grid-line overlay draws each lattice's own cells** (#108): 1 cm lines on the fine
+  lattices, the base size on the world, twice it on the coarse one, the far lattice's own size. Each
+  lattice's materials carry its inverse cell size and its root's frame (shift and yaw), so the lines
+  on your first-person limbs move with them between voxel frames. A browser test reads both back
+  from every lattice's materials.
+- **The size thresholds were retuned against every asset** (2026-11-26, #108) and none moved. The
+  ragdoll's body is the only asset near a boundary (85,680 1 cm cells against the 80,000 budget),
+  and stays on the base lattice. A unit test lists every asset with its lattice, so a new asset or a
+  moved threshold has to be placed there on purpose.
