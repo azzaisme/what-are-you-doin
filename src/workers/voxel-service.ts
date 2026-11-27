@@ -18,7 +18,17 @@ import type { LevelDef } from '../levels/level.ts';
 import { createLabEntities } from '../sim/lab-entities.ts';
 import type { SimEntity } from '../sim/lab-entities.ts';
 import { ANIM_MAX } from '../sim/snapshots.ts';
-import { DYNAMIC_REGION, STATIC_REGION, collectDirty, unpackRegion } from '../voxels/dirty.ts';
+import {
+    BOUNDS_STEP,
+    COLUMN_Y,
+    DYNAMIC_REGION,
+    SLAB,
+    STATIC_REGION,
+    collectDirty,
+    isColumnKey,
+    regionKey,
+    unpackRegion
+} from '../voxels/dirty.ts';
 import type { DirtyWork } from '../voxels/dirty.ts';
 import {
     CHUNK_COORD_LIMIT,
@@ -192,6 +202,10 @@ export class VoxelService {
     private readonly work: DirtyWork = { staticRegions: [], dynamicRegions: [], dynamicHasContent: [] };
     /** Dynamic regions that have ever held content (and so have a render unit). */
     private readonly knownDynamic = new Set<number>();
+    /** Slabs split out of their column into units of their own (see collectDirty). */
+    readonly hotSlabs = new Set<number>();
+    /** Split-out slabs of tiles just let go: re-meshed (empty) once more so their units are dropped. */
+    private readonly droppedSlabs = new Set<number>();
     /** Static world and particles (the base lattice); other lattices draw objects only. */
     private withWorld = true;
     /** Streamed level: the near tiles, built around the cameras (null: everything is built at once). */
@@ -832,6 +846,13 @@ export class VoxelService {
             const r = { i0: t.ti * T, i1: t.ti * T + T - 1, k0: t.tk * T, k1: t.tk * T + T - 1 };
             this.world.clearStaticColumns(r);
             this.world.setTileBedrock(t.ti, t.tk, null);
+            // its split-out slabs go with it (their units go out empty next); a rebuild starts whole
+            for (const h of this.hotSlabs) {
+                const [hx, , hz] = unpackRegion(h);
+                if (hx !== t.ti || hz !== t.tk) continue;
+                this.hotSlabs.delete(h);
+                this.droppedSlabs.add(h);
+            }
             st.built.delete(k);
             st.changed = true;
         }
@@ -972,22 +993,42 @@ export class VoxelService {
 
     /** Meshes every dirty static region and dynamic region into standalone, transferable buffers. */
     meshDirty(): UnitMesh[] {
-        const work = collectDirty(this.world, this.work);
+        const work = collectDirty(this.world, this.work, this.hotSlabs);
         const units: UnitMesh[] = [];
+        for (const key of this.droppedSlabs) if (!work.staticRegions.includes(key)) work.staticRegions.push(key);
+        this.droppedSlabs.clear();
         for (const key of work.staticRegions) {
             const [x, y, z] = unpackRegion(key);
-            units.push(
-                this.meshUnit(
-                    key,
-                    'static',
-                    x * STATIC_REGION.x,
-                    y * STATIC_REGION.y,
-                    z * STATIC_REGION.z,
-                    STATIC_REGION.x,
-                    STATIC_REGION.y,
-                    STATIC_REGION.z
-                )
-            );
+            if (isColumnKey(key)) {
+                const col = y >= COLUMN_Y / 2 ? y - COLUMN_Y : y;
+                units.push(
+                    this.meshUnit(
+                        key,
+                        'static',
+                        x * STATIC_REGION.x,
+                        col * STATIC_REGION.y + STATIC_REGION.y0,
+                        z * STATIC_REGION.z,
+                        STATIC_REGION.x,
+                        STATIC_REGION.y,
+                        STATIC_REGION.z,
+                        this.hotSlabs.size > 0
+                            ? (_i, j) => this.hotSlabs.has(regionKey(x, Math.floor(j / SLAB), z))
+                            : null
+                    )
+                );
+            } else
+                units.push(
+                    this.meshUnit(
+                        key,
+                        'static',
+                        x * STATIC_REGION.x,
+                        y * SLAB,
+                        z * STATIC_REGION.z,
+                        STATIC_REGION.x,
+                        SLAB,
+                        STATIC_REGION.z
+                    )
+                );
         }
         for (let n = 0; n < work.dynamicRegions.length; n++) {
             const key = work.dynamicRegions[n];
@@ -1020,22 +1061,38 @@ export class VoxelService {
         minK: number,
         sx: number,
         sy: number,
-        sz: number
+        sz: number,
+        skip: ((i0: number, j0: number, k0: number) => boolean) | null = null
     ): UnitMesh {
         const out = this.out;
         out.reset();
-        meshRegionBlocked(
-            this.world,
-            mode,
-            minI,
-            minJ,
-            minK,
-            sx,
-            sy,
-            sz,
-            mode === 'static' ? DYNAMIC_REGION : CHUNK_SIZE,
-            out
-        );
+        // static units: meshed a band of BOUNDS_STEP at a time (the same blocks in the same order,
+        // so the same faces), noting the bands with faces: the unit's bounds span those, as the old
+        // shorter units' boxes did together (shadow cascades fit their depth to casters' boxes)
+        const step = mode === 'static' ? BOUNDS_STEP : sy;
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let j = minJ; j < minJ + sy; j += step) {
+            const before = out.vertexCount;
+            meshRegionBlocked(
+                this.world,
+                mode,
+                minI,
+                j,
+                minK,
+                sx,
+                Math.min(step, minJ + sy - j),
+                sz,
+                mode === 'static' ? DYNAMIC_REGION : CHUNK_SIZE,
+                out,
+                undefined,
+                skip
+            );
+            if (out.vertexCount > before) {
+                lo = Math.min(lo, j);
+                hi = Math.max(hi, j + step);
+            }
+        }
         const classes: ClassMesh[] = out.classes.map((b) => ({
             positions: b.positions.slice(0, b.vertexCount * 3),
             normals: b.normals.slice(0, b.vertexCount * 3),
@@ -1044,7 +1101,12 @@ export class VoxelService {
             vertexCount: b.vertexCount,
             indexCount: b.indexCount
         }));
-        return { key, mode, minI, minJ, minK, sx, sy, sz, quads: out.quads, classes };
+        const unit: UnitMesh = { key, mode, minI, minJ, minK, sx, sy, sz, quads: out.quads, classes };
+        if (mode === 'static' && lo < hi) {
+            unit.boundsMinJ = lo;
+            unit.boundsSy = Math.min(hi, minJ + sy) - lo;
+        }
+        return unit;
     }
 
     /** Re-meshes every live unit and checks that every vertex lies on a grid plane (§7.4). */
@@ -1104,7 +1166,7 @@ export class VoxelService {
                 check(
                     'static',
                     x * STATIC_REGION.x,
-                    y * STATIC_REGION.y,
+                    y * STATIC_REGION.y + STATIC_REGION.y0,
                     z * STATIC_REGION.z,
                     STATIC_REGION.x,
                     STATIC_REGION.y,

@@ -30,6 +30,12 @@ export interface UnitMesh {
     sz: number;
     quads: number;
     classes: ClassMesh[];
+    /**
+     * Static units: the cells (j) its bounds span, from the first to the last band with faces (see
+     * VoxelService.meshUnit); the whole unit when absent.
+     */
+    boundsMinJ?: number;
+    boundsSy?: number;
 }
 
 /** Dynamic object id of the particle cells (one object, single cells, lowest priority). */

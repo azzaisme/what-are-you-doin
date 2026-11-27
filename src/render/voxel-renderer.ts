@@ -130,6 +130,7 @@ export class VoxelRenderer {
                 if (m.mode === 'dynamic') u.entity.enabled = this.dynamicVisible;
                 else if (this.staticFilter) u.entity.enabled = this.staticFilter(u.minX, u.maxX, u.minZ, u.maxZ);
             }
+            if (m.boundsMinJ !== undefined && m.boundsSy !== undefined) this.setBounds(u, m);
             for (let c = 0; c < SURFACE_CLASS_COUNT; c++) this.upload(u, c, m.classes[c]);
             u.quads = m.quads;
             u.triangles = m.classes.reduce((n, c) => n + c.indexCount / 3, 0);
@@ -187,6 +188,14 @@ export class VoxelRenderer {
             quads: 0,
             triangles: 0
         };
+    }
+
+    /** A static unit's box spans only the heights it has faces at (UnitMesh.boundsMinJ). */
+    private setBounds(u: Unit, m: UnitMesh): void {
+        const cs = this.cellSize;
+        const half = new Vec3((m.sx * cs) / 2, (m.boundsSy! * cs) / 2, (m.sz * cs) / 2);
+        const center = new Vec3(m.minI * cs + half.x, m.boundsMinJ! * cs + half.y, m.minK * cs + half.z);
+        for (const mesh of u.meshes) mesh.aabb = new BoundingBox(center, half);
     }
 
     private upload(u: Unit, cls: number, b: ClassMesh): void {
