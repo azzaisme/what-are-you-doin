@@ -1,13 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
+import type { VoxelAsset } from '../../src/assets/asset.ts';
 import { assetTier, tierCellCm } from '../../src/assets/cell-tier.ts';
 import { createLabEntities } from '../../src/sim/lab-entities.ts';
 import { GRID_SIZE, clampLatticeCm } from '../../src/voxels/grid.ts';
+import { copyPose } from '../../src/voxels/math.ts';
+import { box, solid } from '../../src/voxels/volumes.ts';
 import { STATE_STRIDE } from '../../src/workers/protocol.ts';
 import { VoxelService } from '../../src/workers/voxel-service.ts';
 
 const entities = createLabEntities().entities;
 const byName = (n: string) => entities.find((e) => e.name === n)!;
+
+/** A one-box asset of these full sides (m), for the size rule itself. */
+function boxAsset(x: number, y: number, z: number): VoxelAsset {
+    return {
+        schema: 1,
+        name: `box-${x}x${y}x${z}`,
+        parts: [{ name: 'box', volume: box(x / 2, y / 2, z / 2, solid(1)), priority: 1, refColor: 0 }],
+        animChannels: 0,
+        evaluate(root, _anim, out) {
+            copyPose(root, out[0]);
+        }
+    };
+}
 
 describe('per-item cell sizes', () => {
     it('small things are fine, big things coarse, the rest on the base grid', () => {
@@ -16,6 +32,22 @@ describe('per-item cell sizes', () => {
         expect(assetTier(byName('ute').asset)).toBe('coarse');
         for (const n of ['beaver', 'plank', 'log', 'cube', 'sphere', 'beam-0', 'dummy-body'])
             expect(assetTier(byName(n).asset), n).toBe('base');
+    });
+
+    it('the size rule at each threshold: just under and just over (#108)', () => {
+        const tier = (x: number, y: number, z: number) => assetTier(boxAsset(x, y, z));
+        // fine: longest side at most 0.6 m ...
+        expect(tier(0.2, 0.2, 0.58)).toBe('fine');
+        expect(tier(0.2, 0.2, 0.62)).toBe('base');
+        // ... and at most 80,000 1 cm cells in its box
+        expect(tier(0.4, 0.4, 0.49)).toBe('fine'); // 78,400
+        expect(tier(0.4, 0.4, 0.51)).toBe('base'); // 81,600
+        // coarse: longest side at least 3 m ...
+        expect(tier(1.2, 1.2, 2.95)).toBe('base');
+        expect(tier(1.2, 1.2, 3.05)).toBe('coarse');
+        // ... and shortest side at least 1 m
+        expect(tier(0.95, 1.2, 4)).toBe('base');
+        expect(tier(1.05, 1.2, 4)).toBe('coarse');
     });
 
     it('every asset in the game, by name: its lattice (#108: retune only with a measurement)', () => {
