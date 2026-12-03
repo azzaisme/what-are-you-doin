@@ -2,7 +2,7 @@ import type { Collider } from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { UTE_TRACK_HALF } from '../../src/assets/ute.ts';
-import { BRIDGE, BRIDGE_X, YARD_Y } from '../../src/levels/timber-yard.ts';
+import { BRIDGE, BRIDGE_X, BUCKET_STUMP, GOOSE_PATCH, YARD_Y } from '../../src/levels/timber-yard.ts';
 import {
     CLOSURE_AT,
     closurePostSpots,
@@ -21,6 +21,7 @@ import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
+import { GOOSE_TELL } from '../../src/sim/hazard-goose.ts';
 import {
     CLOSURE,
     CLOSURE_OPEN,
@@ -36,6 +37,8 @@ import { initPhysics } from '../../src/sim/physics/world.ts';
 import { ANIM_MAX } from '../../src/sim/snapshots.ts';
 import { WEATHER } from '../../src/sim/weather.ts';
 import { pose, quatFromYawPitchRoll, quatMul, quatRotate } from '../../src/voxels/math.ts';
+
+import { Player } from './play.ts';
 
 beforeAll(() => initPhysics());
 
@@ -801,6 +804,62 @@ describe('the road closure (#77): the sign swaps and a barrier closes the forest
         expect(runs.filter((r) => r.held && r.clear)).toHaveLength(10);
     }, 600_000);
 
+    it('two carrying it round the corner, one lets go at the turn: the other holds on every time, whatever the tick phase', () => {
+        // the hand-speed cap is for a lone holder: here it comes back in mid-corner, as the second lets go
+        const runs = Array.from({ length: 10 }, (_, idle) => {
+            const s = closed();
+            inputs(s).step({}, idle);
+            s.setSlotActive(1, true);
+            takeHold(s, 1, -1.6);
+            takeHold(s, 0, -2.3, false);
+            expect(s.physics.holders(s.closure.barrier.id)).toBe(2);
+            const out = at(CLOSURE_AT.barrierU - 2.5, roadT(CLOSURE_AT.barrierU) - 10.5);
+            const back1 = at(CLOSURE_AT.barrierU - 2.5, roadT(CLOSURE_AT.barrierU) - 2.3);
+            const towards = (p: { x: number; z: number }, g: { x: number; z: number }) =>
+                Math.atan2(-(g.x - p.x), -(g.z - p.z));
+            // together, straight back down the road
+            for (let i = 0; i < S(20); i++) {
+                const me = s.players[0];
+                if (Math.hypot(back1.x - me.x, back1.z - me.z) < 0.3) break;
+                s.step(
+                    { ...neutralCommand(s.tick), yaw: towards(me, back1), pitch: -0.2, moveZ: 1 },
+                    { ...neutralCommand(s.tick), yaw: towards(s.players[1], back1), pitch: -0.2, moveZ: 1 }
+                );
+            }
+            expect(s.physics.holders(s.closure.barrier.id), `idle ${idle}: both still on it at the turn`).toBe(2);
+            // at the turn, player 2 lets go; player 1 turns and walks on, forward, out to the side
+            s.step(neutralCommand(s.tick), { ...neutralCommand(s.tick), grab: true });
+            let held = true;
+            let worst = 0;
+            // the longest run of ticks the grip was stretched past its break distance (it lets go at 0.4 s)
+            let over = 0;
+            let longest = 0;
+            try {
+                inputs(s, 0).walkTo(out.x, out.z, false, () => {
+                    worst = Math.max(worst, s.physics.stats.grabError);
+                    over = s.physics.stats.grabError > s.physics.breakDistance ? over + 1 : 0;
+                    longest = Math.max(longest, over);
+                    if (s.physics.holders(s.closure.barrier.id) === 0) {
+                        held = false;
+                        throw new Error('let go');
+                    }
+                    if (!s.hazards.road!.blocking(s.physics, s.closure.barrier.id)) throw new Error('clear');
+                });
+            } catch (e) {
+                if (!['clear', 'let go'].includes((e as Error).message)) throw e;
+            }
+            return { held, clear: !s.hazards.road!.blocking(s.physics, s.closure.barrier.id), worst, longest };
+        });
+        console.log(
+            `two to one: ${runs.map((r) => `${r.held ? 'held' : 'LOST'} ${r.worst.toFixed(2)} m, ${r.longest} ticks over`).join(', ')}`
+        );
+        expect(runs.filter((r) => r.held && r.clear)).toHaveLength(10);
+        // measured, with the cap easing in over SWING_EASE_S as the second lets go: stretched past the
+        // break distance for 14 ticks at most (of the 24, 0.4 s, that let go), peak 1.48 m. Asserted at
+        // 14 plus an allowance of 2 (switched on all at once, it was 18, at 1.72 m)
+        for (const r of runs) expect(r.longest).toBeLessThanOrEqual(14 + 2);
+    }, 600_000);
+
     it('a snag still lets go: walked on through a gap in the old fence line, the barrier catches on the posts and the grip goes every time', () => {
         const runs = Array.from({ length: 10 }, (_, idle) => forwardDrag(idle, 'snag'));
         console.log(
@@ -1132,6 +1191,83 @@ describe('the road closure (#77): the sign swaps and a barrier closes the forest
         };
         expect(roll(true)).toEqual([CLOSURE_TELL]);
         expect(roll(false)).toEqual([]);
+    }, 300_000);
+
+    it('one at a time with the goose (#78): a goose after the bucket holds off the closure; the closure, the goose', () => {
+        // the Valley with only the closure and the goose among its hazards
+        const level = { ...valleyLevel, hazards: { seed: 1, roadClosure: R, goose: valleyLevel.hazards!.goose } };
+        const yard = (x: number, z: number) => yardToWorld(x, z);
+        /** The Valley past its quiet start, the creek bridged, player 2 by the stump holding the bucket. */
+        const setUp = () => {
+            const s = valley(level);
+            bridge(s);
+            s.setSlotActive(1, true);
+            // (set up: player 2 put by the stump and player 1 on the yard's road; the rest is by input)
+            const st = yard(BUCKET_STUMP.x, BUCKET_STUMP.z + 1);
+            s.placePlayer(st.x, st.z, 0, 1);
+            const start = at(-5, 0);
+            s.placePlayer(start.x, start.z, 0, 0);
+            const bearer = new Player(s, 1);
+            bearer.step({}, 20);
+            expect(bearer.grabBucket()).toBe(true);
+            return { s, bearer, walker: inputs(s, 0) };
+        };
+        const patch = yard(GOOSE_PATCH.x, GOOSE_PATCH.z);
+        /** Player 1 walks over the creek's beams, through the closure's tell window, into the closed stretch. */
+        const walkIn = (s: LabSim, walker: ReturnType<typeof inputs>, each?: () => void) => {
+            for (const u of [-2, 0, 2.5]) {
+                const w = at(u, 0);
+                walker.walkTo(w.x, w.z, false, each);
+            }
+        };
+
+        // the goose first: the bearer walks the bucket up to it until it honks; while it is after the
+        // bucket, player 1 walks through the tell window: no closure
+        {
+            const { s, bearer, walker } = setUp();
+            const g = s.hazards.goose!;
+            for (let i = 0; i < S(10) && g.tellTick < 0; i++) {
+                bearer.yaw = Math.atan2(-(patch.x - bearer.p.x), -(patch.z - bearer.p.z));
+                bearer.step({ moveZ: 1 });
+            }
+            expect(texts(s)).toContain(GOOSE_TELL);
+            let busyInWindow = false;
+            walkIn(s, walker, () => {
+                const u = routeU(s.player.x, s.player.z);
+                if (u > -1 && u < 0.5) busyInWindow ||= g.busy;
+            });
+            expect(busyInWindow, 'the goose was busy while player 1 crossed the window').toBe(true);
+            expect(texts(s)).not.toContain(CLOSURE_TELL);
+            expect(s.hazards.road!.count).toBe(0);
+            // once the goose is home and the quiet spell is out, back over the creek and in again: it comes
+            for (let i = 0; i < S(60) && g.busy; i++) walker.step();
+            expect(g.busy).toBe(false);
+            walker.step({}, S(HAZARD.safeS) + 5);
+            const back = at(-5, 0);
+            for (const u of [0, -2]) {
+                const w = at(u, 0);
+                walker.walkTo(w.x, w.z);
+            }
+            walker.walkTo(back.x, back.z);
+            walkIn(s, walker);
+            expect(texts(s)).toContain(CLOSURE_TELL);
+        }
+
+        // the closure first: player 1 brings it on; the bearer then walks the bucket up to the goose and
+        // waits there: no honk while the closure is on
+        {
+            const { s, bearer, walker } = setUp();
+            walkIn(s, walker);
+            expect(texts(s)).toContain(CLOSURE_TELL);
+            const g = s.hazards.goose!;
+            bearer.walkTo(patch.x, patch.z + 2, 0.6);
+            for (let i = 0; i < S(5); i++) bearer.step();
+            expect(s.hazards.road!.busy).toBe(true);
+            expect(Math.hypot(bearer.p.x - patch.x, bearer.p.z - patch.z)).toBeLessThan(5);
+            expect(s.physics.heldIdOf(1)).toBe(s.bucket.id);
+            expect(g.tellTick).toBe(-1);
+            expect(texts(s)).not.toContain(GOOSE_TELL);
+        }
     }, 300_000);
 
     it('the budget: not while the weather is on, nor in the quiet spell after it; then it comes', () => {
