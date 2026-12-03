@@ -48,6 +48,263 @@ Mutation check of those browser tests (each mutant built and the eight run):
 
 The tests that pass a mutant do not look at what it removes: the River Lab makes no particles at the start, the water test looks at the water only, and the failed build never builds a smooth world.
 
+## Epic 8: the goose (2026-11-27, #78)
+
+A goose lives on the bank by the bucket's stump, in the Timber Yard and in the Valley's yard. Carry
+the bucket near it and it honks, rears up, and comes for the bucket.
+
+- **Where:** its patch is on the near bank, 4.3 m from the bucket's stump. It never goes more than
+  12 m from there, and never onto the bridge or into the water. In the Valley it stays on its bank
+  too (tested: walking off along the water with it after you, it never goes over the edge).
+- **When:** someone carrying the bucket comes within 5 m of its patch. It goes through the shared
+  budget: not in the first 20 s, one hazard at a time, at most twice a run, a minute apart.
+    - **By design, it comes almost every run:** the bucket's stump is 4.3 m from the patch, inside
+      those 5 m. So picking the bucket up for the first time after the quiet start brings the goose
+      nearly every time. The budget caps it at twice a run, a minute apart.
+- **The tell:** a honk (a new sound: two nasal blasts, the second lower) and a toast: "HONK! The
+  goose has seen your bucket. Put it down, dodge, or get someone to distract it!" It rears up (neck
+  tall, wings spread, beak opening and shutting) and stands still for 2 s. Only then does it come,
+  at 3.2 m/s: faster than a walk (2.2), slower than a beaver running with the bucket. Measured by
+  input, that's 3.8–4.2 m/s alone and 3.6–4.1 m/s for two carrying it together.
+- **The peck:** reaching the bucket in someone's hands, it knocks it out of them with a small shove.
+  The bucket's own water physics decides what spills: in the test it kept 7.5 L of 10. Then it
+  waddles home. Water and time, never the run.
+    - The shove never sends the bucket out over the water (then it just drops), and the bearer
+      isn't touched. Tested: side-on at the bank's edge, holding the bucket towards the goose's
+      patch, the goose comes at it from the yard side, so its push points at the creek. The bucket
+      drops where it was, on the bank. Mutation check: without that clamp it goes into the creek
+      and is fished out to the stump, 4.35 m off, and the test fails.
+    - The worst case is tested: the bearer stands on the very edge of the bank with the creek
+      behind and the goose coming from the yard. After the peck they haven't moved, nobody fell
+      in, and the bucket stayed on the bank.
+- **Lead time, measured by input:** walking straight at it with the bucket, the peck came 2.50 s
+  after the honk. It can't come sooner than 2 s: it doesn't move during the tell.
+- **Ways to deal with it, each tested by input:**
+    - put the bucket down: it loses interest, honks once and goes home;
+    - run off with it: it gives up at the edge of its patch (or after 8 s). Tested alone and with
+      two carrying it, running 4.14 and 4.20 m/s against its 3.2;
+    - get someone else to run at it: it turns on them for 4 s, harmlessly, while the bucket gets
+      away, then goes home.
+- **It's after the bucket, not a person:** carrying it together, if the one it's after lets go,
+  it goes for the other. Tested by input: two carry it up, it comes for one, that one lets go, and
+  it turns on the other and pecks the bucket loose (not "the bucket put down"). Mutation check:
+  without the switch it gives up there, and the test fails.
+- **No timer on the player:** it's over when the goose is back on its patch.
+- **The playtest log** says how each goose ended: pecked the bucket loose, the bucket put down,
+  outrun, or distracted. Each is tested in its scenario.
+- **Online, tested:** a guest carrying the bucket is chased and pecked just the same (the host
+  runs the goose), and the guest gets the toasts (so the honks) and sees the goose where the host
+  has it. During the tell, the guest's goose rears up as the host's does: its neck and wings
+  channels match the host's to the codec's step (1/500). Mutation check: with the goose's
+  animation channels set to 0, the test fails.
+- **It has no physics body:** the sim walks it over the ground, so it can't shove props about or be
+  launched.
+- **Code:** `src/sim/hazard-goose.ts`, `src/assets/goose.ts` (a grey-brown goose with a black neck
+  and head and a white chin strap, from the existing palette), the honk in `synth.ts`, the patch in
+  `timber-yard.ts` and `valley.ts`, and a few lines in the director, lab-sim and lab-entities. No
+  new HazardNet fields.
+- **Network budget (NET_PROTOCOL 3):** the goose is now a real entity in the worst-case test
+  (`net-headroom.test.ts`), in place of the stand-in it had. Every one of the Valley's 142 entities
+  moving, the longest messages, 64 nails and eight players: 4043 of 4096 UTF-8 bytes, and 4045
+  with the winch's rope hooked into the dolly (#144). Every entity is listed, none waiting more
+  than 2 snapshots.
+- **Brought up to date:** the goose's four commits were put on `epics-part-3` (5c77c82) one by
+  one; the old copy of the playtest-log commit they sat on was left out, since #145 has it. Each
+  conflict kept both sides:
+    - `hazards.ts`: the reset clears the outcomes and the handbrake's chocked flag (#145), and resets
+      the goose;
+    - `game-audio.ts`: the honks are in the per-kind sound table (#145) under `hazard`, beside the
+      closure's clunk (now with CLOSURE_SHUT) and the tree;
+    - `audio.test.ts`: both the closure's three clunks and the goose's four honks are checked;
+    - `docs/playtest.md`: the closure's new endings (#147) and the goose's;
+    - `docs/progress.md`: this section on top; the old playlog copy dropped.
+- **Tests:** `tests/unit/goose.test.ts` (12 tests, at both voxel sizes), the honk in
+  `audio.test.ts`, and the budget in `net-headroom.test.ts`.
+- **The yard's browser tests count it:** the goose is a voxel object in the Timber Yard, one more
+  than before in each count.
+    - The level-1 test, once the game runs, now waits for 34: the 32, the goose and your own beaver
+      body. Paused at its seek the frames still show 32.
+    - Split screen with two beavers: 35; back to one, 34. Online, the guest's frame: 35.
+- **Unit tests:** 1288 pass (134 files, both voxel sizes), on `epics-part-3` 9f61dbf.
+
+## Epic 5, chunk C: the gate (2026-11-27, #53)
+
+The epic's gate, as #53 states it: a properly built bridge holds a loaded ute, an underbuilt one
+fails every time, there are two plausible layouts, and the joint graph is right online with 1 to 4
+clients. This chunk is tests only: no game code changed.
+
+### What is tested, and how
+
+- **By input:** the ute is boarded (look at the driver's door, grab) and driven. Online, guests
+  drive the nails (aim, F) and a guest drives the ute.
+- **Placed by setup, and said so in the tests:** the beams laid on the seats, the ute on the bank,
+  its load (two halves of a bucked log, 113 kg, in the bed), and where each beaver stands.
+- **The proper bridge** is the gate's own nail plan from part 2: four nails across each near end,
+  two across each far end (12 in all).
+
+### Measured (actual, 10 cm cells; both cell sizes pass)
+
+- **The loaded ute (854 kg) on the proper yard bridge** (`bridge-gate.test.ts`): across in 6.3 s,
+  peak utilization 0.04 (creak at 0.55), all 4 joints holding, both halves still in the bed.
+- **Five variations, fixed before any run** (beams laid ±1–2 cm across and along, throttle 0.35
+  to 0.5, setting off 0 to 1.5 s after building). Every one is run on every bridge, then judged:
+
+    | Variation                        | Throttle | Proper (12 nails) | Two nails per end (reported) | Underbuilt: creak to break, outcome |
+    | -------------------------------- | -------- | ----------------- | ---------------------------- | ----------------------------------- |
+    | as laid                          | 0.35     | peak 0.04, across | peak 0.47, across            | 1.65 s, the ute in the creek        |
+    | 2 cm east                        | 0.35     | peak 0.11, across | peak 0.09, across            | 1.65 s, the ute in the creek        |
+    | 2 cm west, 2 cm nearer, 0.5 s on | 0.40     | peak 0.04, across | peak 0.19, across            | 2.38 s, the ute in the creek        |
+    | 2 cm further out                 | 0.45     | peak 0.03, across | peak 0.09, across            | 1.47 s, the ute in the creek        |
+    | 1 cm east, 1 cm nearer, 1.5 s on | 0.50     | peak 0.02, across | peak 0.15, across            | 1.47 s, the ute in the creek        |
+    - **Asserted:** the proper bridge is crossed with no creak and nothing broken; the underbuilt one
+      creaks first, breaks after the warning, and the ute goes into the creek.
+    - **A precondition, not an outcome:** in every run the ute's front axle got past the near
+      abutment's face, onto the span. A stall at the entry would count as neither a pass nor a fail.
+
+- **A second layout, short timber on a pier:** planks (2.4 m, too short for the 2.6 m gap), two per
+  wheel line, butted on a stone pier placed in mid-creek, each nailed to the pier and its bank
+  (8 joints, 16 nails).
+    - With the pier: the loaded ute crosses, peak 0.26, no creak.
+    - Without it: the same planks, propped while nailed to their banks, creak and give way under
+      it, and it does not get across.
+- **Online, for 1 to 4 clients** (`bridge-online.test.ts`): every update a guest receives is
+  checked against the host's own nail marks put through the wire's encode and decode. That allows
+  only the codec's quantisation: nail heads in millimetres in their piece's frame (int16), entity
+  indices and strain levels (0–2) exact.
+    - **The proper bridge:** guests drive all 8 nails by input, and a guest drives the loaded ute
+      across. With 3 or more clients, a guest joins late and gets the whole graph with its first
+      update. Compared: 303, 496 and 806 updates for 2, 3 and 4 clients, every one equal.
+    - **The underbuilt bridge:** both beams give way under the loaded ute. Guests are shown strain
+      up to 2 (groaning) first, and every update stays equal, so the breaks reach every guest in
+      the same update as the host.
+    - **Mutation checks:** guests not applying the host's strain fails 3 of these tests; guests
+      keeping only their first nail graph fails 6.
+- **In the browser** (`smoke.spec.ts`): a nail the host drives shows on the guest as one nail head.
+
+### Found on the way
+
+- **The approach:** the underbuilt beams tip on the bank's lip and lift their back ends 22 cm.
+    - From the old 3.2 m run-up, a loaded ute meets that step at 1.0 m/s and cannot climb it (an
+      empty one, at 1.15 m/s, can). So the runs start 6 m back.
+    - Throttle 0.3 is not used for the same reason. Throttles are chosen from the approach alone, the
+      same for every bridge.
+- **Two nails per beam end** (the earlier tests' "proper") creaked at 0.90 under a loaded ute at
+  throttle 0.3 from the 6 m run-up. It held, but with less margin than the gate's plan, so it is
+  kept as a reported row. Two of its 8 nails glance off as laid.
+- **Nailing by input from a bank:** the hammer drives only within 35 degrees of straight down from
+  the eye, so a beaver stands on the abutment beside the beam, not on the bank behind it.
+  `placePlayer` casts from just above the terrain, which over the creek is the creek bed, below the
+  abutment; the tests stand them on its top by hand.
+
+## Foot detours over three Valley crossings, and the bucket still has to go over the bridge (2026-11-27, Epic 9, #87)
+
+Three narrow paths now go round the Valley's crossings, for beavers on foot:
+
+- **Stepping stones** across Shallow Creek, upstream of the old bridge: four stones rising towards
+  the far bank.
+- **A fallen trunk** over the culvert, resting on both rims.
+- **Three boulders** wedged side by side in the crevasse.
+
+Each path leaves the road and comes back to it. They are graded like the side paths: the banks'
+cross-fall is at most 0.11 m over a beaver's width, at the trunk path's corner. No tree or rock
+stands on them. They keep clear of the logging and lookout tracks (the detours are on the other
+side of the road), the road closure's barrier (u 22) and its sign (u 10.5). The trees, rocks and
+flowers elsewhere are exactly where they were.
+
+**The bucket can't go over a detour.** The detours' pieces are tagged in the level ("stepping
+stones", "fallen trunk", "boulders"):
+
+- A beaver standing on one can't hold the bucket. A grab is refused, and a carried bucket drops
+  where they stand. The first time, the toast says "The bucket's too awkward for the stepping
+  stones: build the crossing to get it over." The usual let-go sound plays.
+- Nobody can take hold of a bucket lying on a piece, from a piece or from the bank. If it's left
+  there for a third of a second, it goes back to the stage start like a bucket that fell in ("The
+  bucket can't be carried on the boulders. A spare bucket (3 L) is waiting at the Mountain Approach
+  start.").
+    - This second half was added after measuring. With only the first half, a beaver on the
+      crevasse's near rim could set the bucket on the first boulder, and a beaver on the far rim
+      picked it up (2.7 m from their eye, inside the 2.6 m reach to the bucket's near side). The same
+      hand-over across the bare road crossings fails: the far beaver can't reach.
+- **What counts as standing on a piece is what the beaver's feet touch**, the whole 0.3 m-radius
+  foot, not the point under its middle. The first version checked the middle point (plus 0.1 m),
+  and the audit found the hole: a beaver walking the fallen trunk 0.4 to 0.45 m off its middle
+  line, or the boulders 0.5 to 0.55 m off theirs, stood on the piece by the rim of its foot and
+  carried the bucket over, and the stage counted it. Now a short downward sweep of the foot finds
+  the piece. A new test walks each detour (stones, trunk, boulders) with the bucket at every 5 cm
+  from 0.75 m one side of the line to 0.75 m the other. At every offset where the beaver stays on,
+  the bucket is dropped and no stage completes. Put back to the middle-point check, the trunk and
+  boulder sweeps fail.
+- A plank laid flat over the stones is building. A beaver standing on it holds the bucket (their
+  feet are on the plank, above the stone), and a bucket set on it isn't "on the stones".
+    - The audit caught a weak test here: the plank had been set on its 10 cm edge, and a bucket on
+      it slid off, so the old test only passed by grabbing it mid-slide. The test now lays the
+      plank flat. A bucket set on it is still there 150 ticks (2.5 s) later, and a beaver standing
+      on the plank picks it up after a slow look.
+- The stage objectives say so: "the stepping stones are feet only", "the fallen trunk is feet
+  only", "the boulders are feet only".
+- **Objectives shortened to fit at 160 % text size.** On an 844×390 phone with the debug panel
+  open, the longer objectives ran into the settings chip. Now "Bridge the crevasse on the road",
+  "Stack crates up the wall: set the bucket on one, lift it from the top" and "Water the flower:
+  hold the bucket in the stone ring and pour (R)". Shallow Creek's says what to carry where again:
+  "Bridge the creek, bucket to the flag (the stepping stones are feet only)". A new browser test
+  visits all 7 Valley stages and checks each real objective at 160 % on 5 screen shapes, panel open
+  and closed. It moves between stages by teleporting the beaver and setting a full bucket down at
+  each flag, so it checks the layout, not the play. Before the change it failed at stages 5, 6 and
+  7 at 844×390.
+
+**Tests** (`tests/unit/valley-detours.test.ts`, all by input; set-up places players, the bucket and
+a built bridge). Each of these fails to get the bucket over:
+
+- carried onto the stepping stones: it was held on a stone for at most 1 tick, then dropped and
+  went back to the start;
+- carried with a running jump onto the stones (the jump is refused while holding the bucket);
+- alone: set down on a stone from the bank, then reached for from the bank, and from a stone;
+- passed from a beaver on the bank to one on a stone;
+- set on a boulder from the near rim, then reached for from the far rim;
+- two carriers: the one who steps onto a stone lets go, and the one left on the bank drops it on the
+  next step;
+- dragged along the fallen trunk;
+- driven at in the ute: at each detour, the ute never got onto the far bank;
+- online: a guest on a stone can't take it from the host. The guest is told it holds nothing, sees
+  the toast, and its snapshots show the bucket within 0.3 m of where the host has it.
+
+Each detour's "goes back" toast names its own stage and spare: "A spare (empty) one is waiting at
+the Shallow Creek start" at the creek, "A spare bucket (3 L) is waiting at the Forest Road start" at
+the culvert, and the Mountain Approach's 3 L at the crevasse. Only a bucket that rests on a piece
+counts: one flying up the boulders, clipping the first and flying on, touched them for under a third
+of a second and landed on the far rim with no respawn (tested).
+
+These work alongside the rules that keep the bucket off the bare crossings (#132): no jumping
+holding it or grabbing it in mid-air, taking it only with ground between you and it (and, hand to
+hand, standing within 1.9 m), and the taps past a crossing shut until its stage.
+
+- In each grab the rules run in this order: mid-air, then the detour pieces, then the ground to the
+  bucket, then hand to hand. A pass that more than one would refuse says the specific thing ("too
+  awkward for the stepping stones").
+- A plank laid from the bank onto the stones is building for both: handed to a beaver standing on
+  it, the bucket passes (tested), and a beaver on a plank over the stones picks it up off the plank.
+- The crevasse detour can't be used to fetch a thrown bucket and refill it at the spring butt: the
+  butt is shut until the Mountain Approach is done.
+
+The rest:
+
+- **Control:** the same hand-over over the built crevasse crossing works (the beaver on the beams
+  takes it), and the flag counts it.
+- **Walks:** a beaver walks each detour end to end with no falls, and so does a guest over the
+  stepping stones, with host and guest agreeing within 0.3 m.
+- **Timber, measured:** a plank (2.4 m) and a beam (3.2 m) can each be carried over all three
+  detours by one beaver. So a crossing can be built from either side. Only the bucket is held back.
+- Valley planks stay 2.4 m, and the bucket's throw is unchanged.
+- **Area colours:** areas 2 and 4 (their flags and route signs) used the test materials
+  (`M.TestOrange`, `M.TestBlue`). They are now leaf gold and the bucket's water blue (the gorge,
+  with its waterfall). The ute's red was tried for area 4 first, but it sat next to area 5's brick
+  (35 apart in RGB). Tests check the area colours use no test material, are all different, and
+  that next-door areas are more than 60 apart (the closest pair now is hi-vis and leaf gold, 65).
+- **Known issue, for a follow-up:** a bucket that falls into the crevasse bed stays there, with
+  no recovery to the stage start. The base game does the same, but the boulder rule (a bucket
+  dropped where the beaver stands on a boulder) makes it more likely to happen.
+- npm test 1264/1264 (5 cm and 10 cm), with `epics-part-3` 5c77c82 merged in. That merge brought #144's friction census, whose Valley pin is updated for the detours (measured: the detours alone change 0.5 by −3, 0.6 by −12, 0.8 by +4 and 0.9 by −1 colliders; the rest is the winch and dolly).
+
 ## Epic 8: the barrier holds when you drag it forward round a corner (2026-11-27, #77)
 
 Dragging the road closure's barrier forward round a corner, with it trailing behind you, used to
@@ -369,7 +626,7 @@ game saw.
 - **Code:** `src/sim/hazards.ts` (`outcomes`), a few lines in `hazard-tree.ts` and
   `hazard-road.ts`, the Valley's track test in `valley.ts`, `main.ts` (fed into the log), and
   `src/playtest/telemetry.ts`.
-- **The goose's outcomes** (pecked, put down, outrun, distracted) come with the goose (#78).
+- **The goose's outcomes** (pecked, put down, outrun, distracted) came with the goose (#78): see its section.
 - **Road closure fixes (from the #131 audit), in this PR:**
     - **A closure the driver brought on ended on the spot.** With the ute still behind the closed
       stretch at the tell (it always is: the tell lands 2.5 s out), "everyone is past" was true at
