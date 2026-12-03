@@ -1,7 +1,9 @@
 /**
  * Epic 5's gate online (#53): the joint graph reaches every client. With 1 to 4 clients (the host
  * and 0 to 3 guests), guests build the yard bridge by input (aim, F) and a guest drives the loaded
- * ute over it; a guest joins late; and on an underbuilt bridge the breaks reach every client.
+ * ute over it; a guest joins late; and on an underbuilt bridge (its nails placed by setup through
+ * hammerAt, not by a beaver) the breaks reach every client. With 1 client (the host alone) there is
+ * no guest to compare: those runs check the host's own outcome only.
  *
  * Every update a guest receives, its nail marks and their strain must equal the host's exactly as
  * the wire carries them: nail heads in millimetres in their piece's frame (int16, the codec's
@@ -252,7 +254,7 @@ function driveBy(o: Online, slot: number, every: () => void = () => undefined): 
 
 describe('the gate online: 1 to 4 clients (#53)', () => {
     for (const clients of [1, 2, 3, 4])
-        it(`${clients} client${clients > 1 ? 's' : ''}: ${clients > 1 ? 'guests build the bridge by input, a guest drives the loaded ute over it' : 'the host builds the bridge and drives the loaded ute over it'}${clients > 2 ? ', a guest joins late' : ''}; every update matches the host`, async () => {
+        it(`${clients} client${clients > 1 ? 's' : ''}: ${clients > 1 ? 'guests build the bridge by input, a guest drives the loaded ute over it' : 'the host alone builds the bridge by input and drives the loaded ute over it'}${clients > 2 ? ', a guest joins late' : ''}${clients > 1 ? '; every update matches the host' : ' (no guests to compare)'}`, async () => {
             const o = await new Online().start();
             // the guests: all but the last at the start; with 3 or more clients, the last joins late
             const early = clients > 2 ? clients - 2 : clients - 1;
@@ -281,7 +283,7 @@ describe('the gate online: 1 to 4 clients (#53)', () => {
             const across = driveBy(o, driver);
             o.run(30);
             console.log(
-                `${clients} client(s): ${nails} nails driven by ${builders.length > 1 || builders[0] ? `guests in slots ${builders.join(', ')}` : 'the host'}; ${late ? `a guest joined late (slot ${late.slot}); ` : ''}the loaded ute driven by ${driver ? `the guest in slot ${driver}` : 'the host'}: ${across ? 'across' : 'NOT across'}; ${o.compared} updates compared, every one equal`
+                `${clients} client(s): ${nails} nails driven by ${builders.length > 1 || builders[0] ? `guests in slots ${builders.join(', ')}` : 'the host'}; ${late ? `a guest joined late (slot ${late.slot}); ` : ''}the loaded ute driven by ${driver ? `the guest in slot ${driver}` : 'the host'}: ${across ? 'across' : 'NOT across'}; ${o.compared ? `${o.compared} updates compared, every one equal` : 'no guests, nothing compared'}`
             );
             expect(across).toBe(true);
             expect(o.s.joints.graph.size).toBe(4);
@@ -290,7 +292,7 @@ describe('the gate online: 1 to 4 clients (#53)', () => {
         }, 300_000);
 
     for (const clients of [1, 2, 3, 4])
-        it(`${clients} client${clients > 1 ? 's' : ''}: the underbuilt bridge gives way under the loaded ute${clients > 1 ? ' (a guest driving)' : ''}; every client sees the strain and loses the nails in the same update as the host`, async () => {
+        it(`${clients} client${clients > 1 ? 's' : ''}: the underbuilt bridge gives way under the loaded ute${clients > 1 ? ' (a guest driving); every guest sees the strain and loses the nails in the same update as the host' : ', the host alone (no guests to compare)'}`, async () => {
             const o = await new Online().start();
             for (let k = 0; k < clients - 1; k++) await o.join();
             o.s.placePlayer(BRIDGE_X + 4, BRIDGE.nearEdge + 4, 0, 0);
@@ -309,7 +311,7 @@ describe('the gate online: 1 to 4 clients (#53)', () => {
             const breaks = o.s.events.slice(e0).filter((e) => e.kind === 'break').length;
             const left = [...o.s.joints.graph.connections()].reduce((n, c) => n + c.nails.length, 0);
             console.log(
-                `${clients} client(s), underbuilt: ${breaks} breaks, ${left} of ${nails} nails left; the ute ${across ? 'ACROSS' : 'not across'}; guests shown strain up to ${shown}; ${o.compared} updates compared, every one equal`
+                `${clients} client(s), underbuilt: ${breaks} breaks, ${left} of ${nails} nails left; the ute ${across ? 'ACROSS' : 'not across'}; ${o.compared ? `guests shown strain up to ${shown}; ${o.compared} updates compared, every one equal` : 'no guests, nothing compared'}`
             );
             expect(breaks).toBeGreaterThanOrEqual(1);
             expect(left).toBeLessThan(nails);
@@ -326,8 +328,8 @@ describe('the gate online: 1 to 4 clients (#53)', () => {
 
 /**
  * Setup (as breaking.test's shortBridge): both beams run out from the bank over the creek, short of
- * the far seat, propped while the host's hammer drives four nails each into the bank's lip, then
- * let go.
+ * the far seat, propped while four nails each go into the bank's lip (placed by setup through
+ * hammerAt, not by a beaver), then let go.
  */
 function layShort(o: Online): void {
     const s = o.s;

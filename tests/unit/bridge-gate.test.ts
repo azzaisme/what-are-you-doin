@@ -1,7 +1,8 @@
 /**
  * Epic 5's gate (#53), offline: a properly built bridge holds a loaded ute, an underbuilt one fails
  * every time, over two layouts. The ute is boarded and driven by input; what is placed by setup
- * (the bridge, the ute on the bank, the load in its bed) is said where it is.
+ * (the bridge, the ute on the bank, the load in its bed) is said where it is. The nails are driven
+ * by setup through bridge-helpers' hammerAt (an aimed blow from a fixed eye, not a beaver).
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -143,10 +144,10 @@ describe('the gate: a properly built bridge holds a loaded ute (#53)', () => {
  * it, metres), how hard the ute is driven, and how long after building it sets off (ticks). Every
  * one is run on every bridge; none is dropped or retried.
  *
- * The throttles come from the approach alone, the same on every bridge: the lowest that gets the
- * loaded ute onto the underbuilt span. Its beams tip on the bank's lip and lift their back ends
- * 22 cm; at throttle 0.3 a loaded ute meets that step at 1.0 m/s and cannot climb it, so 0.3 is not
- * used.
+ * The throttles, the same on every bridge, are part of the variation (0.35 to 0.5). The lowest,
+ * 0.35, is set by the approach: the underbuilt span's beams tip on the bank's lip and lift their back
+ * ends 22 cm, and at throttle 0.3 the loaded ute stalls at that step in 1 of the 5 variations from
+ * this 6 m run-up, so 0.3 is not used.
  */
 const VARIANTS = [
     { name: 'as laid', dx: 0, dz: 0, throttle: 0.35, wait: 0 },
@@ -169,7 +170,8 @@ function laidBeams(v: Variant): { s: LabSim; beams: LabSim['entities'] } {
 const nailCount = (s: LabSim) => [...s.joints.graph.connections()].reduce((n, c) => n + c.nails.length, 0);
 
 /**
- * The proper bridge: the gate's own nail plan (yard-bridge.test's build by input, fixed in part 2):
+ * The proper bridge: the gate's own nail plan (the one yard-bridge.test builds by input, fixed in
+ * part 2), its nails placed by setup through hammerAt:
  * four nails across each near end, 7 and 15 cm in from the beam's end, 5 cm either side of its line;
  * two across each far end, at the first two of the gate's spots that hold.
  */
@@ -418,9 +420,21 @@ describe('the gate, a second layout: short timber on a pier (#53)', () => {
             uteOnBank(s, true);
             const e0 = s.events.length;
             const max = new Map<number, number>();
-            const r = boardAndDrive(s, 0.4, () => strained(s, max));
+            // (as C2's runs: how far its front axle got, to tell a fail on the span from a stall at it)
+            const front = { x: 0, y: 0, z: 0 };
+            let frontZ = Infinity;
+            let frontAtBreak = NaN;
+            const r = boardAndDrive(s, 0.4, () => {
+                strained(s, max);
+                quatRotate(s.ute.pose.q, 0, 0, UTE_WHEELBASE_HALF, front);
+                frontZ = Math.min(frontZ, s.ute.pose.p.z + front.z);
+                if (Number.isNaN(frontAtBreak) && s.events.slice(e0).some((e) => e.kind === 'break'))
+                    frontAtBreak = BRIDGE.nearFace - frontZ;
+            });
             const evs = s.events.slice(e0).filter((e) => e.kind === 'creak' || e.kind === 'break');
             return {
+                mounted: frontZ < BRIDGE.nearFace - 0.1,
+                frontAtBreak,
                 joints,
                 nails,
                 left: s.joints.graph.size,
@@ -440,7 +454,7 @@ describe('the gate, a second layout: short timber on a pier (#53)', () => {
             ['without it', none]
         ] as const)
             console.log(
-                `planks ${name}: ${r.joints} joints, ${r.nails} nails (${r.left} joints left), ute ${r.reached ? 'across' : `not across (y ${r.uteY.toFixed(2)})`}; peak ${r.peak.toFixed(2)}; ${r.kinds.map((k, i) => `${k}@${r.ticks[i]}`).join(' ') || 'no creak'}; planks at y ${r.planksY.join(' ')}`
+                `planks ${name}: ${r.joints} joints, ${r.nails} nails (${r.left} joints left), ute ${r.reached ? 'across' : `not across (y ${r.uteY.toFixed(2)}; front axle ${r.frontAtBreak.toFixed(2)} m past the abutment's face at the first break)`}; peak ${r.peak.toFixed(2)}; ${r.kinds.map((k, i) => `${k}@${r.ticks[i]}`).join(' ') || 'no creak'}; planks at y ${r.planksY.join(' ')}`
             );
         // on the pier: across, no creak, nothing broken (each plank anchored to its bank and to the
         // pier: 8 joints, two nails each)
@@ -455,6 +469,9 @@ describe('the gate, a second layout: short timber on a pier (#53)', () => {
         // get across
         expect(none.joints).toBe(4);
         expect(none.nails).toBeGreaterThanOrEqual(6);
+        // the precondition (C2's): the ute got onto the span before it failed, not stalled at it
+        expect(pier.mounted, 'on the pier: onto the span').toBe(true);
+        expect(none.mounted, 'without it: onto the span').toBe(true);
         expect(none.reached).toBe(false);
         expect(none.kinds[0]).toBe('creak');
         expect(none.kinds).toContain('break');
