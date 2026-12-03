@@ -1,5 +1,62 @@
 # Progress log
 
+## Voxels: Off, plain smooth meshes (2026-11-26, Epic 10, #24)
+
+A setting, **Settings > Video > Voxels** (on by default, saved; `?voxels=off` for one visit), switches live between the voxel lanes and plain smooth meshes. It is a render choice only: the simulation, physics and co-op are the same, and a host and a guest can each have it on or off.
+
+- **Geometry** (`src/smooth/`): the same source the voxelizer works from. Analytic volumes (box, ellipsoid, cylinder, cone) are tessellated; custom volumes (the hollow bucket, the vest) are polygonized from their own `sample()` with marching tetrahedra; the ground is a heightfield of the level's height. Colours and surface classes come from each volume's material field, so the three voxel materials draw it.
+- **Recording** (`src/smooth/recorder.ts`): what a level builds (ground, volumes, single cells such as reeds and flowers, stand trees) is captured as it is built, and a worker (`src/workers/smooth-worker.ts`) builds it once into 16 m chunk units, one unit per stand tree and stump, and shared part meshes.
+- **Renderer** (`src/render/smooth-renderer.ts`): static units are uploaded once; stand trees and stumps show by each tree's state, read from the same marker channels the voxel lane reads; objects are one entity a part, posed every frame from the snapshot ring; in first person your beaver gives way to your limbs. Particles stay (some are gameplay tells, such as a tree about to fall).
+
+**Measured** (`voxbench.mjs`, a local script: settled scene, 30 frames, SwiftShader 640 × 360, High, Xeon at 2.1 GHz with 4 cores, load about 1.3, at 12ef171 plus this change, one run each):
+
+| Level       | Draw calls on → off | Frame median (ms) on → off |  Triangles on → off | Voxel worker (ms) on → off | Smooth build (ms) | Heap (MB) on → off |
+| ----------- | ------------------: | -------------------------: | ------------------: | -------------------------: | ----------------: | -----------------: |
+| River Lab   |         3,153 → 822 |                1,308 → 394 | 1,509,930 → 141,840 |                   39.4 → 0 |             1,690 |          170 → 167 |
+| Timber Yard |       3,668 → 1,113 |                1,454 → 410 | 2,068,466 → 182,540 |                   35.1 → 0 |             2,408 |          206 → 210 |
+| Valley      |       4,074 → 2,279 |                2,243 → 699 | 4,432,614 → 785,356 |                   29.6 → 0 |             4,419 |          418 → 253 |
+
+Frame times are software rendering, so they show the ratio, not phone frame rates.
+
+- **The bucket's water** is the one part whose shape `evaluate()` sets from the animation channels (its surface rises with the litres). The asset says so (`VoxelAsset.partFill`): the smooth build meshes it full, and the renderer scales it from its floor to the level for the litres now. Its surface stays flat (the voxel water's slosh tilt is not shown with voxels off).
+- **A failed build** (the worker reports an error or throws, or its meshes do not load) is logged once, and the voxel lattices come back with the setting On, instead of an empty screen.
+- **The debug triangle stat** counts the smooth meshes drawn when voxels are off.
+
+**Measured** (`voxbench.mjs`, a local script: settled scene, 30 frames, SwiftShader 640 × 360, High, Xeon at 2.1 GHz with 4 cores, load about 1.3, at 12ef171 plus this change before the audit fixes, one run each):
+
+| Level       | Draw calls on → off | Frame median (ms) on → off |  Triangles on → off | Voxel worker (ms) on → off | Smooth build (ms) | Heap (MB) on → off |
+| ----------- | ------------------: | -------------------------: | ------------------: | -------------------------: | ----------------: | -----------------: |
+| River Lab   |         3,153 → 822 |                1,308 → 394 | 1,509,930 → 141,840 |                   39.4 → 0 |             1,690 |          170 → 167 |
+| Timber Yard |       3,668 → 1,113 |                1,454 → 410 | 2,068,466 → 182,540 |                   35.1 → 0 |             2,408 |          206 → 210 |
+| Valley      |       4,074 → 2,279 |                2,243 → 699 | 4,432,614 → 785,356 |                   29.6 → 0 |             4,419 |          418 → 253 |
+
+Frame times are software rendering, so they show the ratio, not phone frame rates.
+
+**Tests:**
+
+- `tests/unit/voxels-off.test.ts`: the setting and its URL override; primitives closed and wound outward; the bucket polygonized watertight and still hollow; every vertex colour and class of two boxes of known, different values (a constant magenta colour, or every value in one class, fails it); the recorder; a level's units, every object part with triangles, the water meshed from its floor to its full level; and every part of every asset sampled after differing animation channels: the bucket's water is the only part `evaluate()` reshapes, and it is declared (dropping the declaration, or meshing it at the empty level, fails it).
+- `tests/e2e/smoke.spec.ts`, eight browser tests: the yard switched off live and back; the River Lab and the Valley off with no console errors; the bucket's water drawn, its surface where 10 L and 4 L put it, none when empty; a build that fails keeps the voxels on screen; the falling tree leans as a smooth tree and sheds its needles; co-op with the host on and the guest off, and the reverse. Every one that turns voxels off checks the smooth world is all there (`smoothCoverage`): static units with triangles, a part shown for every object the sim shows (stand trees are static units; your own avatar is hidden in first person), every part shown within its asset's reach of the sim's pose for the object (plus 0.5 m), and, where the scene makes particles, every one drawn. The falling-tree test also checks, in the frame its needles are seen, that every particle is drawn (12 triangles each).
+
+Mutation check of those browser tests (each mutant built and the eight run):
+
+| Mutant (`src/render/smooth-renderer.ts`) | yard live | River Lab | Valley | water | build fails | falling tree | co-op host on, guest off | co-op host off, guest on | Failed |
+| ---------------------------------------- | --------- | --------- | ------ | ----- | ----------- | ------------ | ------------------------ | ------------------------ | -----: |
+| static units dropped                     | ✘         | ✘         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 6 of 8 |
+| no object parts                          | ✘         | ✘         | ✘      | ✘     | ✓           | ✘            | ✘                        | ✘                        | 7 of 8 |
+| no particles                             | ✘         | ✓         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 5 of 8 |
+| water not scaled to its litres           | ✓         | ✓         | ✓      | ✘     | ✓           | ✓            | ✓                        | ✓                        | 1 of 8 |
+
+Two more, after the re-audit (each built and the eight run):
+
+| Mutant (`src/render/smooth-renderer.ts`)          | yard live | River Lab | Valley | water | build fails | falling tree | co-op host on, guest off | co-op host off, guest on | Failed |
+| ------------------------------------------------- | --------- | --------- | ------ | ----- | ----------- | ------------ | ------------------------ | ------------------------ | -----: |
+| particle meshes never shown                       | ✘         | ✓         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 5 of 8 |
+| object parts never placed (`setPosition` removed) | ✘         | ✘         | ✘      | ✘     | ✓           | ✓            | ✘                        | ✘                        | 6 of 8 |
+
+The falling-tree test passes the second: its checks count the tree's parts and the particles, not where the parts are; six other tests catch it.
+
+The tests that pass a mutant do not look at what it removes: the River Lab makes no particles at the start, the water test looks at the water only, and the failed build never builds a smooth world.
+
 ## A bucket that falls into the crevasse comes back (2026-12-03, Epic 9, #152)
 
 The #87 audit found that a bucket falling into the crevasse on the mountain road stayed there for
