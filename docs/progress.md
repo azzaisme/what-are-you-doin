@@ -40,7 +40,16 @@ gone.
     - Levels can now have several winches (`LevelDef.winches`). The Valley has the Timber Yard's and
       the works hoist. A beaver carries one hook at a time.
     - A winch can have a taller drum (`WinchSpot.drumHeight`).
-    - Online, the works rope isn't drawn on guests yet: that comes with the net change after #164.
+    - **Online (NET_PROTOCOL 5):** the host sends every winch's rope, as a list in the level's order,
+      whenever one changes. Guests draw both. A guest of protocol 4 isn't seated. The host's state
+      stays inside the room's 4 KiB with both ropes out, each hooked into the dolly (the widest index
+      on the wire): 4,043 UTF-8 bytes at the very worst (every entity moving, 160 nails, eight
+      players).
+    - Played online by input both ways round, a guest cranking or a guest hooking: 1,168 ticks of
+      cranking either way. The guest sees the works rope hooked into the skid while the yard rope stays
+      on its drum, and sees it back on the drum once the pawl is lifted.
+- **Don't stand on the skid while it's hauled:** a beaver standing on it rides up with it, and its
+  weight pins the skid's end under the coping's lip. Stepping off frees it.
 - **Tests** (`tests/unit/works-winch.test.ts`):
     - the skid's weight;
     - the haul by input, its peak tension (1,035 N), the ratchet, and the ramp at rest;

@@ -458,12 +458,13 @@ describe('host state size', () => {
         };
         // (in UTF-8 bytes, as the room counts them)
         const bytes = measure();
-        // and with the winch's rope out, hooked into the log dolly (the last entity) at a corner:
-        // a real rope, on the wire in every update (Epic 5, #52)
-        const rope = hookDolly(sim);
+        // and with both winches' ropes out (the yard's and the works hoist's, #86), each hooked into the
+        // log dolly (the last entity) at a corner: real ropes, on the wire in every update (Epic 5, #52)
+        const ropes = sim.winches.map((w) => hookDolly(sim, w));
+        expect(ropes).toHaveLength(2);
         const withRope = measure();
         console.info(
-            `worst-case host state, Valley, 8 players, all ${sim.entities.length} entities: ${bytes} UTF-8 bytes; with the winch rope hooked (wr ${JSON.stringify(rope)}): ${withRope}`
+            `worst-case host state, Valley, 8 players, all ${sim.entities.length} entities: ${bytes} UTF-8 bytes; with both winch ropes hooked (wr ${JSON.stringify(ropes)}): ${withRope}`
         );
         expect(bytes).toBeLessThan(4096);
         expect(withRope).toBeLessThan(4096);

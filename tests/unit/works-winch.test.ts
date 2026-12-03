@@ -16,6 +16,8 @@ import {
     valleyLayout,
     valleyLevel
 } from '../../src/levels/valley.ts';
+import { GuestSession, HostSession, NET_PROTOCOL, listGames } from '../../src/net/session.ts';
+import { MemoryHub } from '../../src/net/transport.ts';
 import { ACTION_DROP, neutralCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
 import { EYE_HEIGHT, HEAVY_JUMP_TEXT, LabSim } from '../../src/sim/lab-sim.ts';
@@ -504,4 +506,89 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         };
         expect(trace()).toEqual(trace());
     }, 180_000);
+
+    /** A host and one guest (slot 1) in the Valley's Works; a Player for each, stepping the host in turn. */
+    async function online(code: string) {
+        const hub = new MemoryHub();
+        const host = run();
+        setUp(host);
+        const hs = await HostSession.start(hub.transport('host'), host, 'valley', code);
+        const ad = listGames(hub.channel('lobby', 'watcher'))[0];
+        let clock = 0;
+        const gsim = new LabSim({ level: valleyLevel, hazards: false });
+        const gs = await GuestSession.join(hub.transport('guest'), gsim, ad, { now: () => clock });
+        let hostCmd = neutralCommand(0);
+        let guestCmd = neutralCommand(0);
+        const tick = () => {
+            gs.sendInput(guestCmd);
+            host.step(hostCmd, hs.commandFor(1), [hs.commandFor(2), hs.commandFor(3)]);
+            hs.afterStep((slot) => host.interactionIds(slot));
+            clock += 1000 / 60;
+        };
+        const h: Player = new Player(host, 0, (c) => {
+            hostCmd = c;
+            guestCmd = neutralCommand(0, g.yaw, g.pitch);
+            tick();
+        });
+        const g: Player = new Player(host, 1, (c) => {
+            guestCmd = c;
+            hostCmd = neutralCommand(0, h.yaw, h.pitch);
+            tick();
+        });
+        g.step({}, 10);
+        expect(host.isSlotActive(1)).toBe(true);
+        const skidIndex = host.entities.findIndex((e) => e.name === 'skid');
+        return { host, hs, gs, h, g, skidIndex };
+    }
+
+    for (const role of ['cranks', 'hooks'] as const)
+        it(`online: a guest ${role}, the host does the rest; the guest sees the works rope (and only it) as the host has it`, async () => {
+            const { host, hs, gs, h, g, skidIndex } = await online(role === 'cranks' ? 'wkcr' : 'wkhk');
+            const hooker = role === 'hooks' ? g : h;
+            const cranker = role === 'cranks' ? g : h;
+            // (both start up on the wall: the steps are played above)
+            standAt(hooker, WALL.u + 2.2, LANE);
+            standAt(cranker, WALL.u + 2.6, LANE - 2);
+            atHoist(hooker);
+            expect(worksWinch(host).carrying).toBe(hooker.slot);
+            goDown(hooker);
+            hookSkid(hooker);
+            expect(worksWinch(host).hooked).toBe(skidOf(host).id);
+            // (the hooker steps out of the skid's way: standing on it as it is hauled, its weight
+            // pins the skid's end under the coping's lip)
+            const off = routeToWorld(WALL.u - 5, LANE - 3);
+            expect(hooker.walkTo(off.x, off.z, 0.3, 900), 'out of the skid’s way').toBe(true);
+            // the guest's view: the yard winch's rope on its drum, the works rope hooked into the skid
+            expect(gs.winchRopes).toHaveLength(2);
+            expect(gs.winchRopes[0]).toBeNull();
+            expect(gs.winchRopes[1]).toMatchObject({ index: skidIndex });
+            const crank = crankUp(cranker);
+            cranker.step({}, 20);
+            const e = skidEnd(host);
+            console.log(
+                `works online (a guest ${role}): ${crank} ticks cranking; the end at rest ${(e.y - WALL.high).toFixed(2)} m over the upper yard`
+            );
+            expect(routeU(e.x, e.z)).toBeGreaterThan(WALL.u - 0.05);
+            expect(e.y).toBeGreaterThan(WALL.high + 0.1);
+            // the pawl lifted: back on its drum for the guest too
+            expect(gs.winchRopes[1]).toBeNull();
+            gs.leave();
+            hs.stop();
+        }, 240_000);
+
+    it('online: a guest of protocol 4 (before the winch ropes went on the wire as a list) is not seated', async () => {
+        const hub = new MemoryHub();
+        const host = run();
+        const hs = await HostSession.start(hub.transport('host'), host, 'valley', 'wkv4');
+        expect(NET_PROTOCOL).toBe(5);
+        const old = await hub.transport('old-guest').join('ue-wkv4');
+        old.setState({ role: 'guest', v: 4, in: {} });
+        for (let i = 0; i < 30; i++) {
+            host.step(neutralCommand(host.tick), hs.commandFor(1), [hs.commandFor(2), hs.commandFor(3)]);
+            hs.afterStep((slot) => host.interactionIds(slot));
+        }
+        expect(hs.slots.has('old-guest')).toBe(false);
+        expect(host.isSlotActive(1)).toBe(false);
+        hs.stop();
+    });
 });

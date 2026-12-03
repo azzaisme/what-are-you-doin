@@ -35,8 +35,8 @@ import { CHUNK, SnapshotDecoder, SnapshotEncoder, fromBase64Chunks, snapshotTick
 import { NAIL_HEADER_BYTES, NAIL_RECORD_BYTES, NailSyncDecoder, NailSyncEncoder } from './nail-sync.ts';
 import type { NetChannel, NetPeer, NetTransport } from './transport.ts';
 
-/** Bump whenever host and guest builds stop understanding each other (2: eight player slots). */
-export const NET_PROTOCOL = 4;
+/** Bump whenever host and guest builds stop understanding each other (2: eight player slots; 5: the winch ropes as a list, #86). */
+export const NET_PROTOCOL = 5;
 /** The host publishes a snapshot every this many ticks (20 Hz). */
 export const SNAPSHOT_EVERY = 3;
 /**
@@ -521,15 +521,15 @@ export class HostSession {
             extra.ng = gensKey === '{}' ? null : gens;
             this.nailGenSent = gensKey;
         }
-        // the winch's rope, only when it changes (taken, hooked, wound in)
-        if (sim.winch) {
+        // the winches' ropes (one per winch, in the level's order: #86), only when one changes
+        if (sim.winches.length > 0) {
             const index = new Map(sim.entities.map((e, i) => [e.id, i]));
-            const rope = encodeWinchRope(sim.winch.view(), (id) => index.get(id) ?? -1);
-            const key = rope.join(',');
+            const ropes = sim.winches.map((w) => encodeWinchRope(w.view(), (id) => index.get(id) ?? -1));
+            const key = JSON.stringify(ropes);
             if (key !== this.sentRope) {
                 this.sentRope = key;
-                // (wound on the drum: the field goes, rather than costing every update an empty list)
-                extra.wr = rope.length ? rope : null;
+                // (all wound on their drums: the field goes, rather than costing every update a list)
+                extra.wr = ropes.every((r) => r.length === 0) ? null : ropes;
             }
         }
         const rest = {
@@ -680,7 +680,8 @@ export class GuestSession {
         return this.nailDecoder.marks();
     }
     /** The host's winch rope (display only; null: on the drum). */
-    winchRope: WinchRopeEnd | null = null;
+    /** The host's winch ropes (display only), one per winch of the level, in its order; null: on the drum. */
+    winchRopes: (WinchRopeEnd | null)[] = [];
     goal = false;
     /** The host's tutorial step. */
     step = 0;
@@ -845,7 +846,10 @@ export class GuestSession {
             }
         }
         // (presence holds the host's whole state: no rope field is no rope out)
-        this.winchRope = st.wr === undefined ? null : decodeWinchRope(st.wr, this.sim.entities.length, MAX_PLAYERS);
+        const winches = this.sim.level.winches?.length ?? 0;
+        this.winchRopes = Array.from({ length: winches }, (_, k) =>
+            Array.isArray(st.wr) ? decodeWinchRope(st.wr[k], this.sim.entities.length, MAX_PLAYERS) : null
+        );
         if (Array.isArray(st.ev)) {
             this.events = (st.ev as unknown[])
                 .map((e) => e as Partial<NetEvent>)
