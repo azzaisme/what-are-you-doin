@@ -243,6 +243,8 @@ export class HostSession {
      */
     private run = 0;
     private lastPublished = -1;
+    /** `sim.resets` at the last update: a restart, even one too soon after another for the tick to show. */
+    private lastResets = -1;
     /** How long a dropped guest's player is kept (tests shorten it). */
     rejoinGraceTicks = REJOIN_GRACE_TICKS;
     /** The winch's rope as last sent (Epic 5, #52). */
@@ -486,13 +488,14 @@ export class HostSession {
         if (this.dropped.size || this.waiting.size) this.reconcile();
         if (sim.tick % SNAPSHOT_EVERY !== 0) return;
         // the level restarted (the tick went back): everything is sent again, as a new run
-        if (sim.tick < this.lastPublished) {
+        if (sim.tick < this.lastPublished || (this.lastResets >= 0 && sim.resets !== this.lastResets)) {
             this.run++;
             this.encoder = new SnapshotEncoder();
             this.nailSync = new NailSyncEncoder();
             this.acks.clear();
         }
         this.lastPublished = sim.tick;
+        this.lastResets = sim.resets;
         const now = this.now();
         this.sentAt.set(sim.tick, now);
         for (const [t, at] of this.sentAt) if (now - at > LAG_WINDOW_MS || t > sim.tick) this.sentAt.delete(t);
@@ -551,9 +554,12 @@ export class HostSession {
         const guestPeers = peers.filter((p) => !p.isMe && p.state.role === 'guest' && p.state.v === NET_PROTOCOL);
         const guests = guestPeers.map((p) => p.id);
         // nails are listed for a guest once it has confirmed its latest reset (none: generation 0)
-        const nailGuests = guestPeers
-            .filter((p) => (typeof p.state.nrs === 'number' ? p.state.nrs : 0) === (this.nailGen.get(p.id) ?? 0))
-            .map((p) => p.id);
+        const confirmed = (p: NetPeer) =>
+            (typeof p.state.nrs === 'number' ? p.state.nrs : 0) === (this.nailGen.get(p.id) ?? 0);
+        const nailGuests = guestPeers.filter(confirmed).map((p) => p.id);
+        // guests told to reset that haven't said they have: gone nails wait for them too (they may
+        // apply what others are sent in the meantime)
+        const resetting = guestPeers.filter((p) => !confirmed(p)).map((p) => p.id);
         const nearest = (i: number) => {
             const p = sim.entities[i].pose.p;
             let d = Infinity;
@@ -581,7 +587,8 @@ export class HostSession {
             sim.tick,
             nailGuests,
             snapshotBudget(chars - base64Chars(bytes.length)),
-            nearest
+            nearest,
+            resetting
         );
         // guests that went quiet too long start again (the next update tells them)
         for (const g of this.nailSync.takeDropped()) this.nailGen.set(g, (this.nailGen.get(g) ?? 0) + 1);
@@ -783,9 +790,10 @@ export class GuestSession {
             this.lastNails = '';
         }
         // the host dropped what it knew of this guest's nails: start again from nothing, and say so
+        // (only a newer generation: the host lists the guests it sees now, so a missing one is no news)
         const gens = st.ng && typeof st.ng === 'object' ? (st.ng as Record<string, unknown>) : {};
         const gen = num(gens[this.ch.me]);
-        if (gen !== this.nailGen) {
+        if (gen > this.nailGen) {
             this.nailGen = gen;
             this.nailDecoder.reset();
             this.lastNails = '';

@@ -21,6 +21,8 @@ import {
     NailSyncDecoder,
     NailSyncEncoder
 } from '../../src/net/nail-sync.ts';
+import { VirtualClock, degradedTransport } from '../../src/net/netsim.ts';
+import type { NetConditions } from '../../src/net/netsim.ts';
 import {
     GuestSession,
     HostSession,
@@ -29,7 +31,7 @@ import {
     listGames,
     utf8Bytes
 } from '../../src/net/session.ts';
-import type { NetChannel } from '../../src/net/transport.ts';
+import type { NetChannel, NetTransport } from '../../src/net/transport.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { NailMarkers } from '../../src/render/nail-markers.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
@@ -97,29 +99,43 @@ function allMoving(sim: LabSim, k: number): void {
     }
 }
 
-/** The Valley hosted, with guests that acknowledge (real guest sessions). */
+/** The Valley hosted, with guests that acknowledge (real guest sessions), on a game clock, over a degraded network if given. */
 class Online {
     readonly hub = new MemoryHub();
+    readonly clock = new VirtualClock();
     readonly s = new LabSim({ level: valleyLevel });
     hs!: HostSession;
     readonly guests: GuestSession[] = [];
     moving = false;
     k = 0;
 
+    constructor(readonly cond: NetConditions | null = null) {}
+
+    private net(id: string, seed: number): NetTransport {
+        const t = this.hub.transport(id);
+        return this.cond ? degradedTransport(t, { ...this.cond, seed }, this.clock) : t;
+    }
+
     async start(): Promise<this> {
         this.s.step(neutralCommand(0));
         this.s.fpActive = true;
-        this.hs = await HostSession.start(this.hub.transport('host'), this.s, 'valley', 'nail');
+        this.hs = await HostSession.start(this.net('host', 1), this.s, 'valley', 'nail', () => this.clock.now());
         return this;
     }
 
     async join(): Promise<GuestSession> {
-        const ad = listGames(this.hub.channel('lobby', `watcher-${this.guests.length}`))[0];
-        const g = await GuestSession.join(
-            this.hub.transport(`guest-${this.guests.length}`),
-            new LabSim({ level: valleyLevel }),
-            ad
-        );
+        const n = this.guests.length;
+        const ad = listGames(this.hub.channel('lobby', `watcher-${n}`))[0] ?? {
+            code: 'nail',
+            level: 'valley',
+            host: 'host',
+            players: 1,
+            max: MAX_PLAYERS,
+            v: NET_PROTOCOL
+        };
+        const g = await GuestSession.join(this.net(`guest-${n}`, 5 + n), new LabSim({ level: valleyLevel }), ad, {
+            now: () => this.clock.now()
+        });
         this.guests.push(g);
         return g;
     }
@@ -137,6 +153,7 @@ class Online {
             nail: 0,
             nailAt: null
         }));
+        this.clock.advance(1000 / 60);
         return this.s.tick % 3 === 0;
     }
 
@@ -392,12 +409,157 @@ describe('guests that stall, vanish or restart (the #164 audit)', () => {
             `a guest that never acks, 1600 nails broken: at most ${worstTomb} tombstones, ${o.hs.nailSync.idsInUse} ids in use ` +
                 `at the end (highest ${o.hs.nailSync.highestId}); entity bytes after the first 100 at least ${leastEntity}`
         );
-        expect(o.hs.nailSync.idsInUse).toBeLessThan(200);
+        // (live nails and the tombstones the cap allows: the guest is dropped only after
+        // NAIL_STALE_TICKS, 20 s, so until then the cap is what bounds them)
+        expect(o.hs.nailSync.idsInUse).toBeLessThanOrEqual(NAIL.maxTotal + NAIL_TOMBSTONES_MAX);
         expect(worstTomb).toBeLessThanOrEqual(NAIL_TOMBSTONES_MAX);
         expect(o.hs.nailSync.highestId).toBeLessThan(NAIL.maxTotal + NAIL_TOMBSTONES_MAX);
         // the healthy guest keeps its world: the entities keep their share
         expect(leastEntity).toBeGreaterThan(1500);
         expect(canon(a.nails)).toEqual(hostMarks(o.s));
+    }, 300_000);
+});
+
+describe('guest generations, resets and high latency (the #164 re-audit)', () => {
+    /** Makes the guest act as if its host went missing and came back (it asks for every nail again). */
+    const hostCameBack = (g: GuestSession) => {
+        const x = g as unknown as { lostAt: number | null; receive(): void };
+        x.lostAt = 0;
+        x.receive();
+    };
+    const hide = (o: Online, id: string) => {
+        const ch = (o.hs as unknown as { ch: NetChannel }).ch;
+        const peers = ch.peers.bind(ch);
+        ch.peers = () => peers().filter((p) => p.id !== id);
+        return () => {
+            ch.peers = peers;
+        };
+    };
+
+    it('A: a guest at generation 1 that the host stops seeing for a moment keeps its nails (a missing generation is no news)', async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        nailUp(o.s, 80);
+        for (let k = 0; k < 10; k++) o.snapshot();
+        hostCameBack(a);
+        for (let k = 0; k < 20; k++) o.snapshot();
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+        expect((o.state.ng as Record<string, number>)['guest-0']).toBe(1);
+        const show = hide(o, 'guest-0');
+        for (let k = 0; k < 3; k++) o.snapshot();
+        // (the host's update now lists no generation for this guest)
+        expect(o.state.ng).toBeUndefined();
+        show();
+        let fewest = Infinity;
+        for (let k = 0; k < 40; k++) {
+            o.snapshot();
+            fewest = Math.min(fewest, a.nails.length);
+        }
+        expect(fewest).toBe(80);
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+    }, 60_000);
+
+    it('C: a guest between its reset and its confirmation reaching the host applies records meant for another, then misses a tombstone: no ghost nails', async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        const conns = nailUp(o.s, 40);
+        for (let k = 0; k < 10; k++) o.snapshot();
+        // the guest's confirmation (nrs) is held back
+        const ga = a as unknown as { receive(): void; ch: NetChannel };
+        const setState = ga.ch.setState.bind(ga.ch);
+        let held: Record<string, unknown> | null = null;
+        ga.ch.setState = (patch) => {
+            if (!('nrs' in patch)) return setState(patch);
+            held = patch;
+            const rest = { ...patch };
+            delete rest.nrs;
+            return setState(rest);
+        };
+        hostCameBack(a);
+        o.snapshot();
+        o.snapshot();
+        expect(held).not.toBeNull();
+        // another guest joins and is sent every nail: the first one applies them too
+        const b = await o.join();
+        for (let k = 0; k < 3; k++) o.snapshot();
+        expect(b.nails.length).toBe(40);
+        expect(a.nails.length).toBe(40);
+        // the first misses the updates with the break in them; the second acknowledges them
+        const receive = ga.receive;
+        ga.receive = () => undefined;
+        o.s.joints.graph.remove(conns[0]);
+        for (let k = 0; k < 3; k++) o.snapshot();
+        expect(canon(b.nails)).toEqual(hostMarks(o.s));
+        ga.receive = receive;
+        ga.ch.setState = setState;
+        setState(held!);
+        for (let k = 0; k < 20; k++) o.snapshot();
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+    }, 60_000);
+
+    it('an acknowledgement from before a restart does not count: a guest that acknowledges nothing after it is still made to start again', async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        nailUp(o.s, 40);
+        // far enough that the old run's last ack would hold off the stale check for the whole new run
+        for (let k = 0; k < (2 * NAIL_STALE_TICKS) / 3; k++) o.snapshot();
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+        // from here on the guest acknowledges nothing (its last ak, of the old run, stays in its state)
+        const ga = a as unknown as { ch: NetChannel };
+        const setState = ga.ch.setState.bind(ga.ch);
+        ga.ch.setState = (patch) => {
+            const rest = { ...patch };
+            delete rest.ak;
+            delete rest.akr;
+            return setState(rest);
+        };
+        o.s.reset();
+        o.k = 0;
+        nailUp(o.s, 20);
+        for (let k = 0; k < NAIL_STALE_TICKS / 3 + 20; k++) o.snapshot();
+        expect(((o.state.ng as Record<string, number> | null) ?? {})['guest-0'] ?? 0).toBeGreaterThanOrEqual(1);
+    }, 120_000);
+
+    it('two restarts 3 ticks apart are both new runs (the tick alone would not show the second)', async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        nailUp(o.s, 20);
+        for (let k = 0; k < 20; k++) o.snapshot();
+        o.s.reset();
+        o.k = 0;
+        o.snapshot();
+        o.s.reset();
+        o.k = 0;
+        nailUp(o.s, 12);
+        o.snapshot();
+        expect(o.state.run).toBe(2);
+        for (let k = 0; k < 20; k++) o.snapshot();
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+    }, 60_000);
+
+    it('1500+300 ms one way and 10 % loss both ways, 160 nails settled, 60 s: no reset, and no update without every nail', async () => {
+        const o = await new Online({ latencyMs: 1500, jitterMs: 300, loss: 0.1 }).start();
+        const a = await o.join();
+        nailUp(o.s, 160);
+        for (let k = 0; k < 200; k++) o.snapshot();
+        const full = hostMarks(o.s);
+        expect(full.length).toBe(160);
+        expect(canon(a.nails)).toEqual(full);
+        let missing = 0;
+        const before = a.received;
+        for (let k = 0; k < 20 * 60; k++) {
+            o.snapshot();
+            if (a.nails.length < full.length) missing++;
+        }
+        const gen = ((o.state.ng as Record<string, number> | null) ?? {})['guest-0'] ?? 0;
+        console.info(
+            `1500+300 ms, 10 % loss: generation ${gen}, ${missing} of 1200 snapshots missing nails, ${a.received - before} received`
+        );
+        // (the guest kept receiving: the test is not passing on a frozen guest)
+        expect(a.received - before).toBeGreaterThan(600);
+        expect(gen).toBe(0);
+        expect(missing).toBe(0);
+        expect(canon(a.nails)).toEqual(full);
     }, 300_000);
 });
 

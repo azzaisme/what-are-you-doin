@@ -22,18 +22,21 @@ checkpoints.
   bytes) while the pieces catch up too: 152 nails in 4 updates (40, 80, 121, 152) with every piece
   moving. Until then it only misses some nail heads: guests run no physics, and nothing else on a
   guest uses nails.
-- **Whatever a guest does, what's sent stays bounded.** A guest that acknowledges nothing for 3 s
+- **Whatever a guest does, what's sent stays bounded.** A guest that acknowledges nothing for 20 s
   (a frozen tab, a page that left, a peer that never answers) is dropped, and starts again from
-  nothing when it's back (the host tells it). Gone nails wait only for the guests still known, never
-  more than 256 of them, so nail ids stay below 416 and can't run out. With a peer that never
-  acknowledges and 1,600 nails made and broken, at most 100 waited, and the pieces kept their full
-  share of each update (2,498 bytes; before this, 27).
+  nothing when it's back (the host tells it). 20 s is a round trip, so a slow but healthy connection
+  is never dropped: at 1.5–1.8 s each way with a tenth of updates lost, a guest went 60 s without a
+  reset and never lacked a nail. Gone nails wait only for the guests still known, never more than
+  256 of them, so nail ids stay below 576 and can't run out. With a peer that never acknowledges and
+  1,600 nails made and broken, 256 waited (the cap) and the pieces kept at least 2,228 bytes of each
+  update (before this, 27).
 - **No ghost nails.** A guest the host loses for a moment keeps what it had and is sent the breaks it
   missed. A guest whose host went missing asks for everything again, and a new page under an old
-  name is told apart.
+  name is told apart. While a guest is starting again, gone nails wait for it too (it may pick up
+  nails sent to another guest meanwhile).
 - **Restarting the level while online** used to stall guests until the restarted game's clock
   passed where it had been (they dropped every update as old). A restart is now a new run: guests
-  start their updates and nails again at once.
+  start their updates and nails again at once, even after two restarts a moment apart.
 - **The worst case still fits:** 160 nails no guest ever acknowledges, every piece moving, the
   longest messages and eight players: 4039 of 4096 bytes, and no piece waits more than 2 updates.
 - Ids are reused once every guest knows a nail is gone: after 70,000 nails made and broken, the
@@ -46,9 +49,12 @@ checkpoints.
 
 The first version was audited and failed on two of these: a guest that never acknowledged made gone
 nails pile up until the pieces had no room left, and a guest the host lost for a moment could keep
-nails that had broken. Each new test fails with what it guards taken out (sixteen mutations, among
-them acks ignored, gone nails freed early, a quiet guest never dropped, no cap on gone nails, a
-strain owed only when every guest has the nail, and a restart not starting a new run).
+nails that had broken. The re-audit failed the fix on two more: a guest the host lost for a moment
+after it had once started again ended with no nails at all, and a 3 s limit dropped slow but healthy
+guests over and over. Each new test fails with what it guards taken out (21 mutations, among them
+acks ignored, gone nails freed early, a quiet guest never dropped, no cap on gone nails, a strain
+owed only when every guest has the nail, a restart not starting a new run, a guest starting again on
+any change of its generation, a 3 s limit, and an acknowledgement from before a restart counted).
 
 ## Ice on the mountain road (2026-12-03, Epic 9, #86)
 
