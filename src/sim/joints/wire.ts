@@ -1,7 +1,11 @@
 /**
- * The joint graph on the wire (Epic 5): the host sends its nails to guests whenever the graph
- * changes, so every device draws the same nail heads (and, later, the same structure overlay).
- * Guests run no physics, so this is display data: they never build joints from it.
+ * Nail marks (Epic 5): what a device draws for each nail (`nailMarks`). Guests run no physics, so
+ * nails are display data: they never build joints from them.
+ *
+ * Since NET_PROTOCOL 4 the session lists nails one by one, acknowledged like entities
+ * (src/net/nail-sync.ts). `encodeNails`/`decodeNails` below are protocol 3's whole-graph format,
+ * no longer sent: they stay as the reference for the wire's precision (mm, entity indices) that
+ * tests/unit/bridge-online.test.ts compares every guest update against (and joints.test.ts checks).
  *
  * Layout (little endian): u8 version, u16 count, then per nail:
  *   u16 a: entity index (sim entity order, the same on every device running the same build)
@@ -45,23 +49,6 @@ export function nailMarks(
         for (const n of c.nails) out.push({ a, b, x: n.x, y: n.y, z: n.z, strain });
     }
     return out;
-}
-
-/** Strain levels of marks as a short string, one digit per mark (sent when it changes). */
-export function encodeStrain(marks: readonly NailMark[]): string {
-    let s = '';
-    for (let i = 0; i < Math.min(marks.length, NAIL.maxTotal); i++)
-        s += String(Math.max(0, Math.min(2, marks[i].strain)));
-    return s;
-}
-
-/** Applies a strain string (untrusted) to decoded marks, in order. */
-export function applyStrain(marks: NailMark[], s: unknown): void {
-    const str = typeof s === 'string' ? s : '';
-    for (let i = 0; i < marks.length; i++) {
-        const d = str.charCodeAt(i) - 48;
-        marks[i].strain = d >= 0 && d <= 2 ? d : 0;
-    }
 }
 
 const clampI16 = (v: number) => Math.max(-32768, Math.min(32767, Math.round(v)));
