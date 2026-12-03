@@ -59,6 +59,8 @@ export class Chunk {
     dynDirty = false;
     /** Set when static emission in this chunk changed (static write or override change). */
     staticDirty = false;
+    /** Set when a dynamic override changed here (see collectDirty: its slab gets its own unit). */
+    hot = false;
 
     constructor(id: number, cx: number, cy: number, cz: number) {
         this.id = id;
@@ -737,6 +739,7 @@ export class VoxelWorld {
                 c.overrideCount += isOverride ? 1 : -1;
                 this.dynStaticOverlapCells += isOverride ? 1 : -1;
                 c.staticDirty = true;
+                c.hot = true;
             }
             c.dyn[li] = winner;
             this.markDynDirtyAround(c, li);

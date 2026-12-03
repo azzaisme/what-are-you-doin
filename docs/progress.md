@@ -34,6 +34,155 @@ players moving. With meshes 3 cm off the grid in split screen, 346,560 vertices 
 
 NPM_TIMING_LINE
 
+## Nails on the wire one by one: settled nails cost nothing, and a level may have 160 (2026-12-03, Epic 10, NET_PROTOCOL 4)
+
+Epic 5's Valley crossings need more nails than the network allowed. Until now the host sent its
+whole nail graph whenever it changed, and the room kept it in every update: about 14.5 bytes a nail,
+all the time, which capped a level at 64 nails. A full Valley run at proper builds needs about 66–82
+(the culvert 34, the creek 8–12, the gorge 16, the crevasse 8–12), and structures stay built through
+checkpoints.
+
+**Now each nail is sent like a moving piece** (`src/net/nail-sync.ts`, protocol 4):
+
+- A nail is listed until every guest has acknowledged it in its current state (where it is, and
+  how hard it's working). **A settled structure costs nothing:** with 160 nails and two guests, the
+  nail bytes went 1645, 449, then 0 from the third update on.
+- **A break or a strain change reaches every guest that has the nail the next update**, ahead of
+  everything else, even while another guest is still catching up (that one gets the nail later,
+  with its strain). A whole structure collapsing at once (34 nails gone, the 120 around it groaning,
+  in one tick) took 435 bytes, and the update stayed inside the room's 4 KiB with every piece
+  moving (4042 bytes).
+- **A late joiner gets its nails nearest first**, from a share of each update kept for nails (520
+  bytes) while the pieces catch up too: 152 nails in 4 updates (40, 80, 121, 152) with every piece
+  moving. Until then it only misses some nail heads: guests run no physics, and nothing else on a
+  guest uses nails.
+- **Whatever a guest does, what's sent stays bounded.** A guest that acknowledges nothing for 20 s
+  (a frozen tab, a page that left, a peer that never answers) is dropped, and starts again from
+  nothing when it's back (the host tells it). 20 s is a round trip, so a slow but healthy connection
+  is never dropped: at 1.5–1.8 s each way with a tenth of updates lost, a guest went 60 s without a
+  reset and never lacked a nail. The host remembers 20 s of its lists to match acknowledgements
+  against, so at 3.5–3.8 s each way, with a joint replaced every 2 s for 3 minutes, every
+  acknowledgement still counted: no reset, at most 16 gone nails waiting, and nothing listed once it
+  settled. Gone nails wait only for the guests still known, never more than
+  256 of them, so nail ids stay below 576 and can't run out. With a peer that never acknowledges and
+  1,600 nails made and broken, 256 waited (the cap) and the pieces kept at least 2,228 bytes of each
+  update (before this, 27).
+- **No ghost nails.** A guest the host loses for a moment keeps what it had and is sent the breaks it
+  missed. A guest whose host went missing asks for everything again, and a new page under an old
+  name is told apart. While a guest is starting again, gone nails wait for it too (it may pick up
+  nails sent to another guest meanwhile), for 20 s at most: a guest that hasn't confirmed by then is
+  made to start again, and nothing more waits for it until it has.
+- **Restarting the level while online** used to stall guests until the restarted game's clock
+  passed where it had been (they dropped every update as old). A restart is now a new run: guests
+  start their updates and nails again at once, even after two restarts a moment apart.
+- **The worst case still fits:** 160 nails no guest ever acknowledges, every piece moving, the
+  longest messages and eight players: 4039 of 4096 bytes, and no piece waits more than 2 updates.
+  Under the most must-sends there can be (256 gone nails and a strain change on all 160 at once), the
+  audit measured a piece waiting 4.
+- Ids are reused once every guest knows a nail is gone: after 70,000 nails made and broken, the
+  highest id was 47.
+- **The limit is now 160 nails** (`NAIL.maxTotal`). The Valley's whole simulation step with 160
+  nails settled (44 planks and beams laid by the spawn and nailed down by the hammer): 1.2–1.45 ms,
+  against 0.8–1.05 ms with the same pieces loose (+0.2 to +0.6 ms over four runs). Physics and
+  joints alone, 40 planks with four nails each: 0.37–0.48 ms against 0.08–0.11 ms.
+- An older version's game is refused, as before.
+
+The first version was audited and failed on two of these: a guest that never acknowledged made gone
+nails pile up until the pieces had no room left, and a guest the host lost for a moment could keep
+nails that had broken. The re-audit failed the fix on two more: a guest the host lost for a moment
+after it had once started again ended with no nails at all, and a 3 s limit dropped slow but healthy
+guests over and over. Each new test fails with what it guards taken out (among them
+acks ignored, gone nails freed early, a quiet guest never dropped, no cap on gone nails, a strain
+owed only when every guest has the nail, a restart not starting a new run, a guest starting again on
+any change of its generation, a 3 s limit, and an acknowledgement from before a restart counted).
+The third audit passed, with two follow-ups made since: the host kept only 6.4 s of lists to match
+acknowledgements against (a guest further away than that had every nail listed again and again),
+and the wait for a guest starting again renewed itself instead of ending (25 mutations in all).
+
+## The Valley in fewer draws: whole tile columns (2026-12-03, Epic 10, #109)
+
+**What changed.** A static render unit on the near lattices is now a whole tile column: 6.4 m across and 51.2 m tall, from 12.8 m below the origin. Every level lies inside that, so a tile is one unit, at most three draws (one per surface class). Before, it was 3.2 m tall, three to four units a tile in the Valley. The far lattice's units are 25.6 m columns of the same height (they were 12.8 m tall). Code: `src/voxels/dirty.ts` (`STATIC_REGION`, `SLAB`, `collectDirty`), `src/workers/voxel-service.ts` (meshing a column, split-out slabs, unit bounds), `src/voxels/mesher.ts` (`skip`), `src/render/voxel-renderer.ts` (`setBounds`).
+
+- **The same faces.** Units are meshed as 1.6 m cubes from their corner, and the column's base, its height and the slab are multiples of that, so the faces are exactly those of the old 3.2 m units; only how they are grouped into draws changed.
+- **Hot slabs.** A moving object sinking into the ground changes which static faces show, so its unit is re-meshed and re-uploaded. A whole column costs more to re-mesh than a 3.2 m unit, so the first time that happens in a 3.2 m slab of a column, the slab is split out into a unit of its own and stays split until its tile is let go; later changes re-mesh only the slab, and the column skips the slab's cells.
+- **Bounds.** A column's box spans only its 3.2 m bands with faces (12.8 m on the far lattice), as the old units did together, so culling and the shadow cascades fit to the same heights.
+
+**Measured.**
+
+- Browser (`tests/e2e/smoke.spec.ts`, the Valley at the start, settled, 57 tiles built, 1280 × 720, SwiftShader), on feec62f and this change: **1,845 draw calls and 550 drawables before; 1,213, 1,214 and 1,234 draw calls and 335–339 drawables after** (three runs), about a third fewer. The test's ceilings are the highest run plus 2% (1,259 and 346). Triangles drawn: 1,311,430 before; 1,310,938, 1,310,986 and 1,310,998 after (the same faces; moving objects vary between runs).
+- **The first sink costs more, once.** The first time an object sinks into a slab, its whole column is re-meshed without the slab and the slab is meshed on its own, so that one frame uploads more than a 3.2 m unit did: up to about 1.8 times, in the audit of this change (the Valley, 2,853 KB before against 5,177 KB on that frame). Every later change in that slab re-meshes only the slab.
+- **Bounds reach the renderer.** The same browser test checks, for every static unit in the Valley (near and far), that the box the renderer culls and fits shadows to covers what the unit draws and reaches at most one band (3.2 m near, 12.8 m far) beyond it each way. Without `setBounds` every column keeps its whole 51.2 m box, and the test fails (a box 11.9 m beyond what its unit draws).
+- Node (`node scripts/bench-units.ts`, 5 cm): the forest at High radius 131 tiles in 131 units and 186 meshes (Low: 65, 65, 91); the works at High 119, 119, 204 (Low: 57, 57, 112); a plank dragged through the ground re-meshes 1.70 static units a frame; the far lattice 100 units and 156 meshes for the whole map.
+- `tests/unit/render-units.test.ts`: the same faces as the 3.2 m units in under half the meshes (forest, Low radius); a slab an object sinks into is split out once and then only it re-meshes; a split-out slab goes with its tile; the far lattice's columns; every column's box spans exactly its bands with faces (the shadow casters' boxes).
+
+**Pixels, a repeatable gate** (`scripts/verify-pixels.mjs` with `scripts/verify-pixels-109.json`: the River Lab from 3 views, the Timber Yard from 2, the Valley from 2 and first person in the yard; frozen, 480 × 270, SwiftShader; feec62f against this change):
+
+- **Shadows off, byte for byte:** 6 of 8 frames are identical. The other two differ in 1 pixel each (yard-0 by 5 levels, yard-fp-0 by 3), and in both that pixel changes when the base itself draws the same meshes in another order (`--sort none`): a depth tie at a triangle edge between faces that are the same, now in one mesh instead of two. `compare … --order <base captured with --sort none>` passes with 0 pixels unexplained.
+- **Shadows on, bounded:** at most 120 of 129,600 pixels differ (lab-2, largest by 20 levels; lab-1: 47), every one of them a pixel the sun's shadow changes in either build (`--shadows <base no-shadows> <head no-shadows> --max-fraction 0.001`): the cascades are fitted to the units' boxes, which are now grouped differently. The 0.1% bound is fitted to the worst frame observed (120 px, 0.093%), not derived from anything.
+- Each build captured twice is identical to itself.
+
+```
+node scripts/verify-pixels.mjs capture <base> b-ns scripts/verify-pixels-109.json --no-shadows
+node scripts/verify-pixels.mjs capture <head> h-ns scripts/verify-pixels-109.json --no-shadows
+node scripts/verify-pixels.mjs capture <base> b-ns-uns scripts/verify-pixels-109.json --no-shadows --sort none
+node scripts/verify-pixels.mjs capture <base> b scripts/verify-pixels-109.json
+node scripts/verify-pixels.mjs capture <head> h scripts/verify-pixels-109.json
+node scripts/verify-pixels.mjs compare b-ns h-ns --order b-ns-uns
+node scripts/verify-pixels.mjs compare b h --shadows b-ns h-ns --max-fraction 0.001
+```
+
+**The measuring tour for real hardware: `?bench`.** It is a tool, not a gate: these numbers mean something only on the device being measured (frame times in a headless software renderer are not representative). To run it on a phone, open the game with `?bench` added to the address (for the Valley: `?level=valley&bench`; `&benchS=10` measures 10 s a spot instead of 6) and leave the phone alone. It visits the start and each journey stage's restart point (the Valley's seven areas), waits at each until the near world stops streaming, then measures draw calls, frame time (average and 95th percentile), main-thread mesh upload per voxel frame, triangles and near tiles. The results appear in a box on the page with a Copy button (and in the console). `tests/unit/bench-tour.test.ts` and a browser test check that the tour visits its spots and shows its results.
+
+## Ice on the mountain road (2026-12-03, Epic 9, #86)
+
+The Mountain Approach's two climbing pitches now have ice on the road: two patches, u 150–162 and
+u 179–188. They stop more than 5 m short of the crevasse's channel at Epic 5's wider width, and the
+bench between the pitches is clear. A beaver on the ice has little grip: starting, stopping and
+turning all slide, and on the slope the ice pulls it downhill. A plank laid over the ice is ordinary
+footing. The first step on ice shows a hint once per run: "Ice on the road: you slide on it. Lay
+planks over it for a grip."
+
+- **How it works:** the ice is the beavers' grip only. The level says where the ice is
+  (`LevelDef.iceAt`), and the character step reads it. A beaver standing on a prop (a plank) or off
+  the patches walks as before. 42 thin slabs show it: they are drawn and built into the voxel and
+  smooth worlds, and nothing collides with them.
+- **A change from the approved design, approved by the Conductor:** the design gave the ice its own
+  low-friction collider. Measured, that made timber slide on the ice: a plank laid on it slid 3.2 m.
+  Nails into the ice were refused, and timber jittered up to 24 m at the slab seams. So timber, the
+  bucket and the ute are not affected. No route or test drives the ute over the pitches.
+- **Measured, by input, at 10 cm** (`tests/unit/valley-ice.test.ts`; each with and without the ice):
+
+| case                                                                   | with ice                         | without      |
+| ---------------------------------------------------------------------- | -------------------------------- | ------------ |
+| climbing pitch 1 (u 146 to 164)                                        | 635 ticks (10.6 s)               | 534 ticks    |
+| climbing pitch 2 (u 176 to 192)                                        | 590 ticks                        | 491 ticks    |
+| the bucket carried alone up pitch 2 and poured on the flower (stage 6) | 1,019 ticks, the run is won      | 926 ticks    |
+| the bucket carried alone from the stage start to the flag, no planks   | 1,591 ticks, the stage counts    | 1,476 ticks  |
+| standing still on the steepest part (u 156)                            | 0.82 m back in 2 s, then 0.6 m/s | 0.003 m      |
+| standing on a plank laid over the ice                                  | 0.003 m in 2 s                   |              |
+| timber set down on the icy slope, 6 s                                  | 14 and 16 mm                     | 14 and 16 mm |
+
+- **Known edge:** whether a beaver stands on a plank is decided under the middle of its feet. A
+  beaver standing with its middle off the plank's edge (0.15 m off the centre of a narrow plank)
+  slips as on the ice. Lay two planks side by side for a wide footing.
+- **Fair to a lone player:** the ice is a cost, not a wall. With no planks laid, the carry is about
+  8% slower and still counts. The tests set ceilings with a margin: 800 ticks for the climb and
+  2,000 for the carry; 740 for pitch 2 and 1,280 for stage 6.
+- **Tests also check:**
+    - the slabs' tops sit 2–4 cm above the road;
+    - no ice piece collides;
+    - the slabs are in the static voxel world at 5 cm and 10 cm and in what Voxels: Off draws;
+    - the same commands give the same beaver tick by tick;
+    - online, a guest on the ice slides as far as a solo player (0.817 m both), and the guest's
+      snapshots show its beaver within 2.6 mm of the host's.
+- **Mutations, each failing its rows:**
+    - normal grip on the ice fails the climb, the slide and the fair carry;
+    - letting a plank over the ice slip too fails the plank row.
+- **Existing walkers:** two crevasse tests in `valley-water-flags` walk the bucket up pitch 1 one
+  metre at a time, stopping at each. On the ice a stopped beaver slides back, so they failed. Over
+  the ice they now walk on without stopping, through a shared helper (`walkUpRoad`). Their asserts
+  are unchanged. Every other Valley test passes as before, the friction census included.
+
 ## The grid overlay per lattice, and the size thresholds retuned (2026-11-26, Epic 10, #108)
 
 - **Grid lines** (debug panel, Grid lines) now draw each lattice's own cells: 1 cm on the bucket, the ragdoll's head and limbs and your first-person limbs, the base size on the world, twice it on the ute, the far lattice's own size in the Valley. Before, every surface showed the base lattice. Each lattice's materials carry its inverse cell size and its root's frame (shift and yaw), so the lines on your limbs move with them between voxel frames (`VoxelClient.lockBody`).

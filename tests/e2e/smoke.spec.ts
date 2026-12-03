@@ -1013,6 +1013,82 @@ test('the Valley: one streamed map, stages advance in order and the world follow
     expect(problems).toEqual([]);
 });
 
+test('the Valley draws whole tile columns: draw calls at the start, settled (#109)', async ({ page }) => {
+    const problems = await boot(page, '?level=valley&t=0.01&quality=low&noui#cell100');
+    type V = Lab & { nearTiles(): number };
+    // run until the near world stops streaming (10 s with no new tile), then hold still
+    await lab(page, (l) => l.action('pause'));
+    let last = -1;
+    let stable = 0;
+    for (let i = 0; i < 300 && stable < 10; i++) {
+        await page.waitForTimeout(1000);
+        const n = await lab(page, (l) => (l as V).nearTiles());
+        stable = n === last ? stable + 1 : 0;
+        last = n;
+    }
+    await lab(page, (l) => l.action('pause'));
+    await page.waitForTimeout(3000);
+    const s = await lab(page, (l) => l.stats());
+    // measured 2026-12-03 at 1280 x 720 with 57 tiles built, three runs: 1,213, 1,214 and 1,234
+    // draw calls, 335, 335 and 339 drawables (moving objects and particles vary). With 3.2 m tall
+    // units (the base, feec62f) the same scene drew 1,845 and 550. The ceilings are the highest
+    // run plus 2%
+    expect(last).toBe(57);
+    expect(s.drawCalls as number).toBeLessThanOrEqual(1259);
+    expect(s.drawables as number).toBeLessThanOrEqual(346);
+    // each static unit is culled and shadowed by the box the worker sent: it covers what the unit
+    // draws, and reaches at most one band (3.2 m near, 12.8 m far) beyond it each way (a face on a
+    // band's edge belongs to the band below), not the whole 51.2 m column the unit is made as
+    type B = { far: boolean; boxMinY: number; boxMaxY: number; vMinY: number; vMaxY: number };
+    const bounds = await page.evaluate(() =>
+        (window as unknown as { __riverLab: { staticUnitBounds(): B[] } }).__riverLab.staticUnitBounds()
+    );
+    expect(bounds.filter((b) => !b.far).length).toBeGreaterThan(50);
+    expect(bounds.filter((b) => b.far).length).toBeGreaterThan(50);
+    for (const b of bounds) {
+        const band = b.far ? 12.8 : 3.2;
+        expect(b.boxMinY).toBeLessThanOrEqual(b.vMinY + 1e-3);
+        expect(b.boxMaxY).toBeGreaterThanOrEqual(b.vMaxY - 1e-3);
+        expect(b.vMinY - b.boxMinY).toBeLessThanOrEqual(band + 1e-3);
+        expect(b.boxMaxY - b.vMaxY).toBeLessThanOrEqual(band + 1e-3);
+    }
+    expect(s.voxel.rejected).toBe(0);
+    expect(s.voxel.maskRejected).toBe(0);
+    expect(problems).toEqual([]);
+});
+
+test('?bench: the measuring tour measures its spots and shows the results', async ({ page }) => {
+    // the Timber Yard has no journey stages, so the tour is its start only (the Valley adds seven);
+    // one second of measuring
+    // not boot(): the tour runs the game, so the voxel worker never goes idle
+    const problems: string[] = [];
+    page.on('console', (m) => {
+        if ((m.type() === 'error' || m.type() === 'warning') && !IGNORED.some((r) => r.test(m.text())))
+            problems.push(`${m.type()}: ${m.text()}`);
+    });
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    await page.goto('/?level=yard&t=0.01&noui&bench&benchS=1');
+    await page.waitForFunction(
+        () => (window as unknown as { __benchRows?: unknown[] }).__benchRows !== undefined,
+        null,
+        {
+            timeout: 240_000
+        }
+    );
+    const rows = await page.evaluate(
+        () =>
+            (window as unknown as { __benchRows: { spot: string; drawCalls: number; frameMsAvg: number }[] })
+                .__benchRows
+    );
+    expect(rows.map((r) => r.spot)).toEqual(['start']);
+    for (const r of rows) {
+        expect(r.drawCalls).toBeGreaterThan(0);
+        expect(r.frameMsAvg).toBeGreaterThan(0);
+    }
+    await expect(page.locator('#bench-results')).toContainText('draw calls');
+    expect(problems).toEqual([]);
+});
+
 test('local co-op: split screen renders both views, player 2 moves with their own commands @realtime', async ({
     page
 }) => {

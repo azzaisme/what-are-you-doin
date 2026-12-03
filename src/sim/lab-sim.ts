@@ -124,6 +124,8 @@ export const HANDOVER_END = 0.3;
 export const HANDOVER_TEXT = 'Can’t take the bucket across a gap or from far off: stand close, or build the crossing.';
 /** Said the first time a beaver tries to jump holding the bucket (or grab it in mid-air). */
 export const HEAVY_JUMP_TEXT = 'Too heavy to jump with the bucket: build the crossing to get it over.';
+/** The toast the first time a beaver steps on ice (#86). */
+export const ICE_TEXT = 'Ice on the road: you slide on it. Lay planks over it for a grip.';
 /** Stress bodies get a deterministic upward kick this often (ticks), so 25 bodies keep moving. */
 export const STRESS_KICK_TICKS = 150;
 
@@ -371,7 +373,11 @@ export class LabSim {
         this.reset();
     }
 
+    /** Times the level has been reset (the host starts a new run on it: two resets can be too close for the tick to tell). */
+    resets = 0;
+
     reset(): void {
+        this.resets++;
         this.tick = 0;
         this.beaverDist = 0;
         this.beaverTheta = 0;
@@ -387,6 +393,7 @@ export class LabSim {
         this.events.length = 0;
         // (tick starts again at 0: a hint given before the reset must not hold the next one back)
         this.looseHintTick = -Infinity;
+        this.iceTold = false;
         this.lostTicks = this.stuckTicks = this.goalTicks = this.plankDownTicks = 0;
         this.water.reset();
         // the first snapshot already shows a full bucket
@@ -795,6 +802,12 @@ export class LabSim {
         p.z = c.z;
         p.vy = c.vy;
         p.grounded = c.grounded;
+        p.onIce = c.onIce ?? false;
+        // the first time anyone steps on ice in a run, say what it does and what beats it (#86)
+        if (p.onIce && !this.iceTold) {
+            this.iceTold = true;
+            this.events.push({ tick: this.tick, kind: 'hint', text: ICE_TEXT });
+        }
         this.airTicks[i] = p.grounded ? 0 : Math.min(this.airTicks[i] + 1, 60000);
 
         if (!this.physicsProps) return;
@@ -1416,6 +1429,8 @@ export class LabSim {
 
     /** Tick the loose-beam hint was last given (it repeats at most every 30 s). */
     private looseHintTick = -Infinity;
+    /** The ice's toast has been shown this run (#86). */
+    private iceTold = false;
 
     /**
      * Driving onto a beam that is nailed down nowhere (Epic 5): one line saying a bare beam bridge
@@ -2035,6 +2050,8 @@ export interface PlayerState {
     yaw: number;
     pitch: number;
     grounded: boolean;
+    /** Standing on ice (#86). */
+    onIce: boolean;
     eyeLift: number;
     /** Horizontal speed and distance walked (for the voxel beaver's walk cycle). */
     speed: number;
@@ -2053,6 +2070,7 @@ function newPlayerState(x: number, z: number): PlayerState {
         yaw: 0,
         pitch: 0,
         grounded: true,
+        onIce: false,
         eyeLift: 0,
         speed: 0,
         walkDist: 0,
