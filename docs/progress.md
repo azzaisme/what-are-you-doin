@@ -24,8 +24,10 @@ checkpoints.
   longest messages and eight players: 4039 of 4096 bytes, and no piece waits more than 2 updates.
 - Ids are reused once every guest knows a nail is gone: after 70,000 nails made and broken, the
   highest id was 47.
-- **The limit is now 160 nails.** The joints' cost per tick, 40 planks each nailed down with four
-  nails: 0.48 ms, against 0.11 ms for the same planks loose (+0.37 ms).
+- **The limit is now 160 nails** (`NAIL.maxTotal`). The Valley's whole simulation step with 160
+  nails settled (44 planks and beams laid by the spawn and nailed down by the hammer): 1.2–1.45 ms,
+  against 0.8–1.05 ms with the same pieces loose (+0.2 to +0.6 ms over four runs). Physics and
+  joints alone, 40 planks with four nails each: 0.37–0.48 ms against 0.08–0.11 ms.
 - A guest that comes back (a reload, or its host gone for a moment) drops its nails and is sent them
   all again. An older version's game is refused, as before.
 
