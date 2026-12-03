@@ -998,7 +998,8 @@ pads.onJoin = (slot) => {
         if (state.mode !== 'firstPerson') setMode('firstPerson', false);
         showToast('Player 1: gamepad connected');
     } else {
-        setPlayers(slot + 1);
+        // (never fewer views than now: the debug panel may already show more players than pads)
+        setPlayers(Math.max(localViews(), slot + 1));
         showToast(`${PLAYER_NAMES[slot]} joined — split screen`);
     }
 };

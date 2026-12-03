@@ -79,6 +79,30 @@ function brightness(png: PNG, r: Rect): number {
     return sum / n;
 }
 
+/**
+ * The share of sample points (every 6 px, at the same place in each view) where views `a` and `b`
+ * differ by more than 24 in some colour channel: near 0 for two views of one camera.
+ */
+function viewDiff(png: PNG, a: Rect, b: Rect): number {
+    let diff = 0;
+    let n = 0;
+    const w = Math.floor(a.w * png.width) - 8;
+    const h = Math.floor(a.h * png.height) - 8;
+    for (let y = 4; y < h; y += 6)
+        for (let x = 4; x < w; x += 6) {
+            const i = ((Math.floor(a.y * png.height) + y) * png.width + Math.floor(a.x * png.width) + x) * 4;
+            const j = ((Math.floor(b.y * png.height) + y) * png.width + Math.floor(b.x * png.width) + x) * 4;
+            const d = Math.max(
+                Math.abs(png.data[i] - png.data[j]),
+                Math.abs(png.data[i + 1] - png.data[j + 1]),
+                Math.abs(png.data[i + 2] - png.data[j + 2])
+            );
+            if (d > 24) diff++;
+            n++;
+        }
+    return diff / n;
+}
+
 /** Where each visible crosshair and player label is (pixel centres / boxes). */
 const hud = (page: Page) =>
     page.evaluate(() => {
@@ -149,10 +173,16 @@ test('split screen for four, then three: every view draws, every HUD sits in its
     const lit = v4.rects.map((r) => brightness(png, r));
     // every quarter draws a lit scene (a view left out of the split stays black)...
     for (const [v, b] of lit.entries()) expect(b, `view ${v + 1} brightness`).toBeGreaterThan(30);
-    // ...and they are four different views
+    // ...and they are four different views: most of each pair's pixels differ (two views of one
+    // camera differ almost nowhere)
+    const pairs: string[] = [];
     for (let a = 0; a < 4; a++)
-        for (let b = a + 1; b < 4; b++)
-            expect(Math.abs(lit[a] - lit[b]), `views ${a + 1} and ${b + 1} differ`).toBeGreaterThan(0.5);
+        for (let b = a + 1; b < 4; b++) {
+            const d = viewDiff(png, v4.rects[a], v4.rects[b]);
+            pairs.push(`${a + 1}-${b + 1} ${d.toFixed(2)}`);
+            expect(d, `views ${a + 1} and ${b + 1} differ`).toBeGreaterThan(0.3);
+        }
+    console.info(`share of pixels that differ between views: ${pairs.join(', ')}`);
     // each player's crosshair at their quarter's centre, their label in their quarter
     let h = await hud(page);
     expect(h.crosshairs.length).toBe(4);
@@ -169,7 +199,8 @@ test('split screen for four, then three: every view draws, every HUD sits in its
         expect(tag.top >= r.y * h.h && tag.bottom <= (r.y + r.h) * h.h + 1, `P${v + 1} inside its view`).toBe(true);
     }
 
-    // players 2, 3 and 4 each walk on their own commands; the others stay where they are
+    // players 2, 3 and 4 each walk on their own commands, the way they face; the others (player 1
+    // too) stay where they are
     for (let v = 1; v < 4; v++) {
         const slot = v4.slots[v];
         const name = `avatar-${slot}`;
@@ -190,8 +221,13 @@ test('split screen for four, then three: every view draws, every HUD sits in its
         }
         expect(moved, `player ${v + 1} walked`).toBeGreaterThan(0.3);
         const end = await lab(page, (l) => l.entities());
+        // the way they were told (forward is -sin yaw, -cos yaw)
+        const yaw = [0, 1.57, 3.14, -1.57][v];
+        const along =
+            ((end[name].x - start[name].x) * -Math.sin(yaw) + (end[name].z - start[name].z) * -Math.cos(yaw)) / moved;
+        expect(along, `player ${v + 1} walked the way they faced`).toBeGreaterThan(0.8);
         for (const [w, other] of v4.slots.entries()) {
-            if (w === v || w === 0) continue;
+            if (w === v) continue;
             const o = `avatar-${other}`;
             expect(Math.hypot(end[o].x - start[o].x, end[o].z - start[o].z), `player ${w + 1} stayed`).toBeLessThan(
                 0.15
@@ -456,5 +492,98 @@ test('four views at full fog: each view has its own fog sky, round its own camer
                 Math.hypot(views[a].camera.x - views[b].camera.x, views[a].camera.z - views[b].camera.z),
                 `views ${a + 1} and ${b + 1} apart`
             ).toBeGreaterThan(25);
+    expect(problems).toEqual([]);
+});
+
+/** Five fake pads in `window.__pads` (none pressed); `navigator.getGamepads` lists the connected ones. */
+const FAKE_PADS = `window.__pads = [0, 1, 2, 3, 4].map((i) => ({ index: i, id: 'fake ' + i, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) })); navigator.getGamepads = () => window.__pads.map((p) => (p.connected ? p : null));`;
+
+type Pad = { connected: boolean; axes: number[]; buttons: { pressed: boolean; value: number }[] };
+
+/** Pad i presses A for 600 ms (a press is what joins a pad), then lets go. */
+async function press(page: Page, i: number): Promise<void> {
+    await page.evaluate((k) => {
+        const b = (window as unknown as { __pads: Pad[] }).__pads[k].buttons[0];
+        b.pressed = true;
+        b.value = 1;
+    }, i);
+    await page.waitForTimeout(600);
+    await page.evaluate((k) => {
+        const b = (window as unknown as { __pads: Pad[] }).__pads[k].buttons[0];
+        b.pressed = false;
+        b.value = 0;
+    }, i);
+    await page.waitForTimeout(600);
+}
+
+test('pads join and leave: four join and a fifth is refused; unplugging a pad drops that player and moves the rest up', async ({
+    page
+}) => {
+    test.setTimeout(600_000);
+    await page.addInitScript(FAKE_PADS);
+    const problems = await boot(page, '?level=yard&t=0.01&quality=low#cell100');
+    await lab(page, (l) => l.action('pause')); // play live
+    await page.waitForTimeout(3000);
+    for (let i = 0; i < 4; i++) await press(page, i);
+    const v4 = await lab(page, (l) => l.views());
+    expect(v4.slots.length, 'four pads, four views').toBe(4);
+    await press(page, 4);
+    expect((await lab(page, (l) => l.views())).slots.length, 'a fifth pad is refused').toBe(4);
+
+    // P2's pad is unplugged: P2's view and body go, P3 and P4 move up one
+    await page.evaluate(() => ((window as unknown as { __pads: Pad[] }).__pads[1].connected = false));
+    await page.waitForTimeout(1500);
+    const after = await lab(page, (l) => l.views());
+    expect(after.slots).toEqual([v4.slots[0], v4.slots[2], v4.slots[3]]);
+    expect((await lab(page, (l) => l.entities()))[`avatar-${v4.slots[1]}`].visible).toBe(false);
+
+    // pad 3 (the old P4's) now walks the old P4, and only them
+    const start = await lab(page, (l) => l.entities());
+    await page.evaluate(() => ((window as unknown as { __pads: Pad[] }).__pads[3].axes = [0, -1, 0, 0]));
+    const p4 = `avatar-${v4.slots[3]}`;
+    const p3 = `avatar-${v4.slots[2]}`;
+    let moved = 0;
+    for (let i = 0; i < 120 && moved <= 0.5; i++) {
+        await page.waitForTimeout(250);
+        const now = (await lab(page, (l) => l.entities()))[p4];
+        moved = Math.hypot(now.x - start[p4].x, now.z - start[p4].z);
+    }
+    await page.evaluate(() => ((window as unknown as { __pads: Pad[] }).__pads[3].axes = [0, 0, 0, 0]));
+    const end = await lab(page, (l) => l.entities());
+    expect(moved, 'pad 3 walks the old P4').toBeGreaterThan(0.5);
+    expect(Math.hypot(end[p3].x - start[p3].x, end[p3].z - start[p3].z), 'the old P3 stays').toBeLessThan(0.15);
+
+    // P1's pad is unplugged: the views stay, and P1 still walks on the keyboard
+    await page.evaluate(() => ((window as unknown as { __pads: Pad[] }).__pads[0].connected = false));
+    await page.waitForTimeout(1500);
+    expect((await lab(page, (l) => l.views())).slots).toEqual(after.slots);
+    const a0 = (await lab(page, (l) => l.entities()))['avatar-0'];
+    await page.keyboard.down('KeyW');
+    let walked = 0;
+    for (let i = 0; i < 120 && walked <= 0.5; i++) {
+        await page.waitForTimeout(250);
+        const now = (await lab(page, (l) => l.entities()))['avatar-0'];
+        walked = Math.hypot(now.x - a0.x, now.z - a0.z);
+    }
+    await page.keyboard.up('KeyW');
+    expect(walked, 'P1 walks on W').toBeGreaterThan(0.5);
+    expect(problems).toEqual([]);
+});
+
+test('a pad that joins while the debug panel shows three players keeps the three views', async ({ page }) => {
+    test.setTimeout(300_000);
+    await page.addInitScript(FAKE_PADS);
+    const problems = await boot(page, '?level=yard&t=0.01&quality=low#cell100');
+    await lab(page, (l) => l.action('pause'));
+    await page.waitForTimeout(3000);
+    await lab(page, (l) => l.setPlayers(3));
+    await press(page, 0);
+    await press(page, 1);
+    expect((await lab(page, (l) => l.views())).slots.length).toBe(3);
+    // a third pad takes player 3's view, and a fourth adds a view
+    await press(page, 2);
+    expect((await lab(page, (l) => l.views())).slots.length).toBe(3);
+    await press(page, 3);
+    expect((await lab(page, (l) => l.views())).slots.length).toBe(4);
     expect(problems).toEqual([]);
 });
