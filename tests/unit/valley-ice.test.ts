@@ -7,6 +7,7 @@ import {
     CREVASSE,
     ICE,
     ROUTE_YAW,
+    SUMMIT_U,
     VALLEY_STAGES,
     roadT,
     routeToWorld,
@@ -19,7 +20,7 @@ import type * as ValleyMod from '../../src/levels/valley.ts';
 import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
-import { ICE_TEXT, LabSim } from '../../src/sim/lab-sim.ts';
+import { EYE_HEIGHT, ICE_TEXT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { RecordingWorld } from '../../src/smooth/recorder.ts';
 import { pose, quatFromYawPitchRoll, quatRotate, vec3 } from '../../src/voxels/math.ts';
@@ -81,6 +82,9 @@ const STEEP = 156;
 const BENCH = 165.5;
 /** The fair carry's ceiling, ticks (measured: 1,591 on ice, 1,476 without; about 25% margin). */
 const CEIL_FAIR = 2000;
+/** Pitch 2's climb and stage 6's carry: ceilings, ticks (measured: 590 and 1,019 on ice, 491 and 926 without). */
+const CEIL_PITCH2 = 740;
+const CEIL_STAGE6 = 1280;
 
 describe('ice on the mountain road (#86)', () => {
     it('the ice is level data: two patches on the pitches, clear of the crevasse’s channel and the bench', () => {
@@ -177,6 +181,56 @@ describe('ice on the mountain road (#86)', () => {
         expect(ice).toBeGreaterThan(dry * 1.1);
         expect(ice).toBeLessThan(800);
     }, 120_000);
+
+    it('pitch 2 and stage 6 by input: the climb and the lone carry to the summit are slower on ice, and under a ceiling', () => {
+        const climbs: number[] = [];
+        const carries: { took: number; step: number; falls: number }[] = [];
+        for (const level of [valleyLevel, noIce]) {
+            // the climb: pitch 2 (u 176 to 192), empty-handed
+            const s = run(level, 6);
+            const pl = new Player(s);
+            standAt(pl, 176);
+            pl.step({}, 20);
+            climbs.push(walkUpRoad(pl, 192));
+            expect(routeU(pl.p.x, pl.p.z)).toBeGreaterThanOrEqual(192);
+            // the carry: the bucket from stage 6's start up pitch 2 to the flower, alone, no planks
+            const c = run(level, 6);
+            const cp = new Player(c);
+            const st = VALLEY_STAGES[6];
+            c.physics.place(c.bucket.id, pose(st.bucket.x, st.bucket.y + 0.02, st.bucket.z));
+            cp.step({}, 30);
+            standAt(cp, routeU(st.bucket.x, st.bucket.z) - 1.1);
+            cp.step({}, 20);
+            expect(cp.grabBucket(), 'picked up at the stage start').toBe(true);
+            cp.pitch = 0;
+            cp.step({}, 30);
+            const t0 = c.tick;
+            // up the road to the ring of stones, then by the flower, look at it and pour
+            walkUpRoad(cp, SUMMIT_U - 3);
+            const stand = routeToWorld(SUMMIT_U - 2.4, 0);
+            expect(cp.walkTo(stand.x, stand.z, 0.3), 'by the flower').toBe(true);
+            expect(c.physics.heldIdOf(0), 'still carrying it').toBe(c.bucket.id);
+            const f = st.flower!;
+            cp.lookAt(f.x, c.player.y + EYE_HEIGHT - 0.3, f.z, 40);
+            cp.togglePour();
+            for (let i = 0; i < 900 && !c.progress.goalReached; i++) cp.step();
+            carries.push({ took: c.tick - t0, step: c.progress.step, falls: c.progress.falls });
+        }
+        const [ice, dry] = climbs;
+        const [iceCarry, dryCarry] = carries;
+        console.log(
+            `ice pitch 2: climbed (u 176 to 192) in ${ice} ticks on ice, ${dry} without; stage 6 carried in ${iceCarry.took} ticks on ice (stage ${iceCarry.step}), ${dryCarry.took} without (stage ${dryCarry.step})`
+        );
+        for (const r of carries) {
+            expect(r.step, 'the flower drank: the run is won').toBe(7);
+            expect(r.falls).toBe(0);
+        }
+        expect(ice).toBeGreaterThan(dry * 1.1);
+        expect(iceCarry.took).toBeGreaterThan(dryCarry.took);
+        // (measured, see the log line: ceilings with about 25% margin)
+        expect(ice).toBeLessThan(CEIL_PITCH2);
+        expect(iceCarry.took).toBeLessThan(CEIL_STAGE6);
+    }, 180_000);
 
     it('stood still on the icy slope, a beaver slides back down, steadily (more than 0.5 m in 2 s, under 1 m/s at 6 s); on the bench, not at all', () => {
         const steep = standStill(valleyLevel, STEEP);

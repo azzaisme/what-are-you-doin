@@ -19,17 +19,22 @@ planks over it for a grip."
   bucket and the ute are not affected. No route or test drives the ute over the pitches.
 - **Measured, by input, at 10 cm** (`tests/unit/valley-ice.test.ts`; each with and without the ice):
 
-| case                                                                 | with ice                         | without      |
-| -------------------------------------------------------------------- | -------------------------------- | ------------ |
-| climbing pitch 1 (u 146 to 164)                                      | 635 ticks (10.6 s)               | 534 ticks    |
-| the bucket carried alone from the stage start to the flag, no planks | 1,591 ticks, the stage counts    | 1,476 ticks  |
-| standing still on the steepest part (u 156)                          | 0.82 m back in 2 s, then 0.6 m/s | 0.003 m      |
-| standing on a plank laid over the ice                                | 0.003 m in 2 s                   |              |
-| timber set down on the icy slope, 6 s                                | 14 and 16 mm                     | 14 and 16 mm |
+| case                                                                   | with ice                         | without      |
+| ---------------------------------------------------------------------- | -------------------------------- | ------------ |
+| climbing pitch 1 (u 146 to 164)                                        | 635 ticks (10.6 s)               | 534 ticks    |
+| climbing pitch 2 (u 176 to 192)                                        | 590 ticks                        | 491 ticks    |
+| the bucket carried alone up pitch 2 and poured on the flower (stage 6) | 1,019 ticks, the run is won      | 926 ticks    |
+| the bucket carried alone from the stage start to the flag, no planks   | 1,591 ticks, the stage counts    | 1,476 ticks  |
+| standing still on the steepest part (u 156)                            | 0.82 m back in 2 s, then 0.6 m/s | 0.003 m      |
+| standing on a plank laid over the ice                                  | 0.003 m in 2 s                   |              |
+| timber set down on the icy slope, 6 s                                  | 14 and 16 mm                     | 14 and 16 mm |
 
+- **Known edge:** whether a beaver stands on a plank is decided under the middle of its feet. A
+  beaver standing with its middle off the plank's edge (0.15 m off the centre of a narrow plank)
+  slips as on the ice. Lay two planks side by side for a wide footing.
 - **Fair to a lone player:** the ice is a cost, not a wall. With no planks laid, the carry is about
   8% slower and still counts. The tests set ceilings with a margin: 800 ticks for the climb and
-  2,000 for the carry.
+  2,000 for the carry; 740 for pitch 2 and 1,280 for stage 6.
 - **Tests also check:**
     - the slabs' tops sit 2–4 cm above the road;
     - no ice piece collides;

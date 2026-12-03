@@ -94,7 +94,7 @@ function walkRoad(pl: Player, from: number, to: number, cu = NaN): void {
             // on the mountain road's ice (#86) a beaver can't stop at each metre without sliding
             // back: it walks on over it
             expect(
-                walkUpRoad(pl, next, lane),
+                walkUpRoad(pl, next, lane, { moveZ: 0.6 }),
                 `walking up the icy road to u ${next.toFixed(1)}`
             ).toBeGreaterThanOrEqual(0);
             continue;
