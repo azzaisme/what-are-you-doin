@@ -37,6 +37,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { LevelDef } from '../../src/levels/level.ts';
 import { timberYardLevel } from '../../src/levels/timber-yard.ts';
 import { valleyLevel } from '../../src/levels/valley.ts';
+import { NAIL_LISTED_KEPT } from '../../src/net/nail-sync.ts';
 import { GuestSession, HostSession, LAG_WINDOW_MS, listGames } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { PlaytestLog } from '../../src/playtest/telemetry.ts';
@@ -122,11 +123,14 @@ describe('release soak: ten minutes, four players', () => {
                                 acks: Map<string, number>;
                                 recent: unknown[];
                                 encoder: { listedAt: Map<number, number[]> };
+                                nailSync: { listedAt: Map<number, unknown> };
                             };
                             // snapshot times for the last LAG_WINDOW_MS (one every 3 ticks), listings
                             // for 128 snapshots, one ack per guest, three messages
                             expect(h.sentAt.size, at).toBeLessThanOrEqual((LAG_WINDOW_MS / 1000) * 20 + 1);
                             expect(h.encoder.listedAt.size, at).toBeLessThanOrEqual(129);
+                            // the nails' listings: NAIL_LISTED_KEPT (20 s of snapshots), however long the session
+                            expect(h.nailSync.listedAt.size, at).toBeLessThanOrEqual(NAIL_LISTED_KEPT);
                             expect(h.acks.size, at).toBeLessThanOrEqual(1);
                             expect(h.recent.length, at).toBeLessThanOrEqual(3);
                             expect(guest.events.length, at).toBeLessThanOrEqual(3);

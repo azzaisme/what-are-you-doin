@@ -13,12 +13,13 @@ Valley: walking, sprinting, jumping, grabbing and throwing by their commands eve
   last two, against a 10 % limit that catches a leak of about 6 KB a second.
 - The yard is also hosted, with a guest that acknowledges. In ten minutes 12,000 snapshots reached
   it, and the host's history stayed bounded: the snapshot times kept for measuring lag, the listings
-  kept for acknowledgements, the acks and the recent messages.
+  kept for acknowledgements (the entities' and the nails'), the acks and the recent messages.
 - The game's messages and the hazards' outcomes grow only with what happens (about 15 and 0.2 a
   minute here, each held under 60): they are read by position and kept whole on purpose.
 - The playtest log keeps at most 4000 entries, however long the session.
 - Each bound fails when what keeps it is taken out (the host's lag window never pruned, the
-  acknowledgement listings never dropped, the log's cap removed, a hazard outcome every tick), and
+  acknowledgement listings never dropped, the nails' listings never dropped, the log's cap removed,
+  a hazard outcome every tick), and
   so do a planted heap leak and a collider that's never removed.
 
 **The same in the browser** (`tests/e2e/release-checks.spec.ts`): ten minutes in the yard, two
