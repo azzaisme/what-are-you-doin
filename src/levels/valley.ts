@@ -6,7 +6,7 @@
  *   2 Shallow Creek        bridge the collapsed footbridge (2.6 m)
  *   3 Forest Road          carry long beams from the log dump over the washed-out culvert (2.7 m)
  *   4 Gorge                two spans to an old stone pier in the middle (2 x 2.2 m)
- *   5 Old Industrial Works stack crates to get up the 1.5 m retaining wall
+ *   5 Old Industrial Works hoist a loading skid up the 1.5 m retaining wall as a ramp (#86)
  *   6 Mountain Approach    bridge the crevasse across the switchback road (2.6 m)
  *   7 Flower Summit        set the bucket down by the flower
  *
@@ -154,6 +154,16 @@ const WORKS_DRUM_OUT = -0.4;
 /** The hoist frame: its posts this far behind the drum, and either side of the skid's line (m). */
 const WORKS_HOIST_BACK = 0.9;
 const WORKS_HOIST_HALF = 1.0;
+/** The hoist operator's steps (#86): across the road from the skid, three hops up the wall's face. */
+const WORKS_STEPS_T = -6;
+const WORKS_STEP_DEPTH = 0.36;
+/** Their treads slope out from the wall (rad): more than a bucket's friction holds, less than a beaver's climb. */
+const WORKS_STEP_SLOPE = (35 * Math.PI) / 180;
+/** The treads' middles (route u) and their middle heights: hops of 0.45 m from the lower yard. */
+export const WORKS_STEPS = [0, 1, 2].map((k) => ({
+    u: WALL.u - 0.2 - 0.3 * (2 - k),
+    y: WALL.low + 0.45 * (k + 1) - 0.04
+}));
 /** The works winch's drum height (m): a hoist frame over the lip, so the rope lifts the skid's end. */
 const WORKS_DRUM_HEIGHT = 2.0;
 /** The crevasse across the mountain road. */
@@ -620,6 +630,24 @@ function valleyPieces(): StaticPiece[] {
     P.push(piece('wall-coping', boxS(13, 0.08, 0.3), WALL.u + 0.2, WALL.high + 0.08, 0, concrete, { priority: 3 }));
     // the works winch (#86), set back from the wall's lip in the upper yard, its rope down to the skid
     P.push(...hoistPieces(WORKS_WINCH, WORKS_HOIST_BACK, WORKS_HOIST_HALF));
+    // the hoist operator's iron steps up the wall (#86), off to the side: a beaver hops them
+    // empty-handed (each is a hop, and no beaver hops with the bucket); their treads slope out, so a
+    // bucket set on one slides off (no lifting it from the top, as the old crate stair allowed)
+    for (const [k, step] of WORKS_STEPS.entries())
+        P.push(
+            piece(
+                `works-step-${k}`,
+                boxS(0.35, 0.04, WORKS_STEP_DEPTH / 2),
+                step.u,
+                step.y,
+                WORKS_STEPS_T,
+                solid(M.Steel, 1),
+                {
+                    pitch: WORKS_STEP_SLOPE,
+                    priority: 3
+                }
+            )
+        );
     for (const [ru, rtt, s] of [
         [WALL.u - 0.9, -3.2, 0.25],
         [WALL.u - 1.5, 2.4, 0.2],
@@ -1456,7 +1484,7 @@ export const VALLEY_ROAD_CLOSURE: RoadClosureSpec = (() => {
 })();
 
 /** How many of each prop the Valley uses (sim/lab-entities.ts sizes its pools from these). */
-export const VALLEY_PROPS = { planks: 12, beams: 12, crates: 6 };
+export const VALLEY_PROPS = { planks: 12, beams: 12, crates: 0 };
 
 function valleyProps(): PropPlacement[] {
     const P: PropPlacement[] = yardProps().map((p) => ({ name: p.name, pose: fromYard(p.pose) }));
@@ -1470,10 +1498,6 @@ function valleyProps(): PropPlacement[] {
         P.push({ name: `extra-plank-${5 + n}`, pose: atUT(gu - 3, gt + 0.4, 0.06 + n * 0.105, 0, FLAT) });
     // the road closure's barrier (hidden until the closure sets it across the road)
     P.push({ name: 'barrier', pose: VALLEY_ROAD_CLOSURE.barrier });
-    // the works: six crates in the lower yard
-    const [cu, ct] = STAGING[2];
-    for (let n = 0; n < 6; n++)
-        P.push({ name: `crate-${n}`, pose: atUT(cu + (n % 3) * 0.7, ct + Math.floor(n / 3) * 0.8, 0.26, n * 0.3) });
     // the works' loading skid (#86), flat in the lower yard, along the road, for the works winch
     P.push({ name: 'skid', pose: atUT(WORKS_SKID.u, WORKS_SKID.t, SKID_HALF.y + 0.01, Math.PI / 2) });
     // the mountain: three beams and three planks
@@ -1568,7 +1592,7 @@ export const VALLEY_STAGES: LevelStage[] = [
     },
     {
         name: 'Old Industrial Works',
-        objective: 'Stack crates up the wall: set the bucket on one, lift it from the top',
+        objective: 'Hoist the skid up the wall with the winch, and carry the bucket up the ramp',
         goal: square(CHECKPOINTS[4].u, CHECKPOINTS[4].t, 3),
         start: restart(96, 1),
         bucket: bucketAt(96, 1.8),

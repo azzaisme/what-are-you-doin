@@ -8,6 +8,7 @@ import {
     VALLEY_STAGES,
     WALL,
     WORKS_SKID,
+    WORKS_STEPS,
     WORKS_WINCH,
     routeT,
     routeToWorld,
@@ -17,7 +18,7 @@ import {
 } from '../../src/levels/valley.ts';
 import { ACTION_DROP, neutralCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
-import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
+import { EYE_HEIGHT, HEAVY_JUMP_TEXT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { WINCH_PULL, drumHeightOf } from '../../src/sim/winch.ts';
 import type { Winch } from '../../src/sim/winch.ts';
@@ -44,8 +45,13 @@ const overLip = (s: LabSim) => {
     const e = skidEnd(s);
     return routeU(e.x, e.z) > WALL.u && e.y > WALL.high + OVER_LIP;
 };
-/** Time ceilings (ticks; measured: crates 2,386, ramp alone 6,221, ramp as a pair 5,265; about 25% over). */
-const CEIL = { crates: 3000, solo: 7800, duo: 6600 };
+/**
+ * The fairness bar: the Works by its old crate stair, alone, by input from the stage start (2,386 ticks,
+ * measured before the crates went, #86). The winch routes are measured against it.
+ */
+const CRATES_BAR = 2386;
+/** Time ceilings (ticks; measured: the winch route alone 7,445, as a pair 6,525; about 25% over). */
+const CEIL = { solo: 9300, duo: 8200 };
 
 const drum = () => ({ x: WORKS_WINCH.x, y: WORKS_WINCH.y + drumHeightOf(WORKS_WINCH), z: WORKS_WINCH.z });
 
@@ -67,18 +73,8 @@ function skidEnd(s: LabSim): { x: number; y: number; z: number } {
     return { x: k.pose.p.x + o.x, y: k.pose.p.y + o.y, z: k.pose.p.z + o.z };
 }
 
-/** Set-up: the stage's crate stair against the wall (as the crates route builds it), the bucket full at the stage's start. */
+/** Set-up: the bucket full at the stage's start. */
 function setUp(s: LabSim): void {
-    const crate = (n: number, u: number, t: number, level: number) => {
-        const w = routeToWorld(u, t);
-        const e = s.entities.find((x) => x.name === `crate-${n}`)!;
-        s.physics.place(e.id, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z));
-    };
-    const su = WALL.u - 0.42;
-    crate(0, su - 0.5, 0, 0);
-    crate(1, su, 0, 0);
-    crate(2, su, 0, 1);
-    crate(3, su, 1, 0);
     const b = VALLEY_STAGES[4].bucket;
     s.physics.place(s.bucket.id, pose(b.x, b.y + 0.02, b.z));
     for (let i = 0; i < 60; i++) s.step(neutralCommand(s.tick));
@@ -92,21 +88,21 @@ function standAt(pl: Player, u: number, t: number): void {
     pl.step({}, 30);
 }
 
-/** By input: up the crate stair (hopping each step) onto the wall's coping. */
-function climbStair(pl: Player): void {
-    const s = pl.s;
-    const su = WALL.u - 0.42;
-    const start = routeToWorld(su - 1.4, 0);
-    expect(pl.walkTo(start.x, start.z, 0.3, 1200), 'to the foot of the stair').toBe(true);
-    for (const [u, y] of [
-        [su - 0.5, WALL.low + 0.5],
-        [su, WALL.low + 1],
-        [WALL.u + 0.3, WALL.high]
-    ] as const) {
-        const w = routeToWorld(u, 0);
+/** The operator's steps' lane (across the road), and their foot. */
+const STEPS_T = -6;
+
+/**
+ * By input: up the hoist operator's iron steps, a hop onto each tread, and over the coping onto the
+ * upper yard. `hops` jumps are pressed (none get the bucket up: no beaver hops with it). Whether it got up.
+ */
+function climbSteps(pl: Player): boolean {
+    const foot = routeToWorld(WORKS_STEPS[0].u - 1.2, STEPS_T);
+    expect(pl.walkTo(foot.x, foot.z, 0.3, 2400, 0.6), 'to the foot of the steps').toBe(true);
+    for (const [u, y] of [...WORKS_STEPS.map((k) => [k.u, k.y] as const), [WALL.u + 0.5, WALL.high] as const]) {
+        const w = routeToWorld(u, STEPS_T);
         for (
             let i = 0;
-            i < 200 && !(Math.abs(routeU(pl.p.x, pl.p.z) - u) < 0.15 && pl.p.y > y - 0.05 && pl.p.grounded);
+            i < 240 && !(pl.p.y > y - 0.1 && pl.p.grounded && Math.abs(routeU(pl.p.x, pl.p.z) - u) < 0.3);
             i++
         ) {
             const dx = w.x - pl.p.x;
@@ -119,8 +115,12 @@ function climbStair(pl: Player): void {
         }
         pl.step({}, 20);
     }
-    expect(pl.p.y, 'up on the wall').toBeGreaterThan(WALL.high - 0.05);
-    void s;
+    return pl.p.y > WALL.high - 0.05;
+}
+
+/** By input: up the steps; it must get there. */
+function climbStair(pl: Player): void {
+    expect(climbSteps(pl), 'up the steps onto the wall').toBe(true);
 }
 
 /** By input: from the upper yard, at the hoist, look at its drum and grab (take the hook, or crank, or stop). */
@@ -223,13 +223,17 @@ function pickUp(pl: Player): void {
 const WAIT = { u: WALL.u - 7, t: -1.5 };
 
 /** By input: carries the held bucket to WAIT and sets it down there. */
-function setAside(pl: Player): void {
+function setAside(pl: Player, sidestep = true): void {
     const w = routeToWorld(WAIT.u, WAIT.t);
     expect(pl.walkTo(w.x, w.z, 0.4, 2400, 0.5), 'to set it aside').toBe(true);
     pl.step({ grab: true });
     for (let i = 0; i < 150 && pl.s.physics.heldIdOf(pl.slot) >= 0; i++) pl.step();
     pl.step({}, 30);
     expect(pl.s.physics.heldIdOf(pl.slot), 'set down').toBe(-1);
+    if (!sidestep) return;
+    // (and steps back and aside from it, out of its way)
+    const off = routeToWorld(WAIT.u - 1, WAIT.t - 1.6);
+    expect(pl.walkTo(off.x, off.z, 0.3, 600), 'stepped aside').toBe(true);
 }
 
 /** The stage's start, by the bucket. */
@@ -354,35 +358,9 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         expect(w.carrying, 'still carrying the hook').toBe(0);
     }, 120_000);
 
-    it('solo, by input: the crate route against the ramp route, both counted at the flag with the bucket’s water', () => {
-        // the crates route: set on a crate, climb, lift it from the top, carry it to the flag
-        const a = run();
-        setUp(a);
-        const pa = new Player(a);
-        standAt(pa, START.u, START.t);
-        const ta = a.tick;
-        pickUp(pa);
-        const ap = routeToWorld(WALL.u - 2.52, 1);
-        expect(pa.walkTo(ap.x, ap.z, 0.3, 2400, 0.5), 'by the stair').toBe(true);
-        const su = WALL.u - 0.42;
-        const cw = routeToWorld(su, 1);
-        pa.lookAt(cw.x, WALL.low + 1, cw.z, 20);
-        const by = routeToWorld(su - 0.95, 1);
-        pa.walkTo(by.x, by.z, 0.15, 600, 0.3);
-        pa.lookAt(cw.x, WALL.low + 1, cw.z, 20);
-        pa.step({}, 40);
-        pa.step({ grab: true });
-        for (let i = 0; i < 150 && a.physics.heldIdOf(0) >= 0; i++) pa.step();
-        pa.step({}, 30);
-        climbStair(pa);
-        const edge = routeToWorld(WALL.u + 0.2, 0.8);
-        pa.walkTo(edge.x, edge.z, 0.15, 600, 0.3);
-        expect(pa.grabBucket(), 'reached from the top').toBe(true);
-        pa.step({}, 30);
-        toFlag(pa);
-        const crates = { took: a.tick - ta, step: a.progress.step, litres: a.water.volume };
-        // the ramp route: up the stair, take the hook, down, hook the skid, up the stair, crank, down,
-        // pick up the bucket, up the ramp, to the flag
+    it('solo, by input: the winch route from the stage start, counted at the flag with the bucket’s water; against the old crate time', () => {
+        // up the steps, take the hook, down, hook the skid, up the steps, crank, let go, down, pick up
+        // the bucket, up the ramp, to the flag
         const b = run();
         setUp(b);
         const pb = new Player(b);
@@ -404,16 +382,56 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         toFlag(pb);
         const solo = { took: b.tick - tb, step: b.progress.step, litres: b.water.volume, crank };
         console.log(
-            `works solo: crates ${crates.took} ticks (${crates.litres.toFixed(2)} L at the flag); ramp ${solo.took} ticks, ${solo.crank} of them cranking (${solo.litres.toFixed(2)} L)`
+            `works solo: the winch route ${solo.took} ticks, ${solo.crank} of them cranking (${solo.litres.toFixed(2)} L at the flag); the old crate stair took ${CRATES_BAR}`
         );
-        for (const r of [crates, solo]) {
-            expect(r.step, 'the flag counted it').toBe(5);
-            expect(r.litres).toBeGreaterThanOrEqual(FLAG_LITRES);
-        }
-        expect(crates.took).toBeLessThan(CEIL.crates);
+        expect(solo.step, 'the flag counted it').toBe(5);
+        expect(solo.litres).toBeGreaterThanOrEqual(FLAG_LITRES);
+        expect(b.progress.falls).toBe(0);
         expect(solo.took).toBeLessThan(CEIL.solo);
-        expect(a.progress.falls + b.progress.falls).toBe(0);
     }, 300_000);
+
+    it('the operator’s steps: an empty-handed beaver hops up them; carrying the bucket it can’t (no hop), and a bucket set on a tread slides off', () => {
+        const s = run();
+        setUp(s);
+        const pl = new Player(s);
+        // empty-handed, by input: up
+        standAt(pl, WORKS_STEPS[0].u - 2, STEPS_T);
+        expect(climbSteps(pl), 'empty-handed: up the steps').toBe(true);
+        // with the bucket, by input: the same presses get it nowhere (and the hint says why)
+        const c = run();
+        setUp(c);
+        const pc = new Player(c);
+        const bw = routeToWorld(WORKS_STEPS[0].u - 2.2, STEPS_T);
+        c.physics.place(c.bucket.id, pose(bw.x, WALL.low + 0.02, bw.z));
+        standAt(pc, WORKS_STEPS[0].u - 3.3, STEPS_T);
+        expect(pc.grabBucket()).toBe(true);
+        pc.pitch = 0;
+        pc.step({}, 20);
+        expect(climbSteps(pc), 'with the bucket: not up').toBe(false);
+        expect(pc.p.y, 'still in the lower yard').toBeLessThan(WALL.low + 0.2);
+        expect(c.physics.heldIdOf(0), 'still holding it').toBe(c.bucket.id);
+        expect(c.events.some((e) => e.text === HEAVY_JUMP_TEXT)).toBe(true);
+        // a bucket set on any tread (set-up: let go just over its middle) slides off to the yard floor ...
+        // (a fresh run: no one holding it, no one under the steps)
+        const d = run();
+        for (const k of WORKS_STEPS) {
+            const w = routeToWorld(k.u, STEPS_T);
+            d.physics.place(d.bucket.id, pose(w.x, k.y + 0.25, w.z));
+            for (let i = 0; i < 180; i++) d.step(neutralCommand(d.tick));
+            const b = d.bucket.pose.p;
+            const up = quatRotate(d.bucket.pose.q, 0, 1, 0, vec3());
+            console.log(
+                `works steps: a bucket let go over the tread at ${(k.y - WALL.low).toFixed(2)} m ends ${(b.y - WALL.low).toFixed(2)} m over the yard floor, ${((Math.acos(Math.max(-1, Math.min(1, up.y))) * 180) / Math.PI).toFixed(0)}° from upright, ${d.water.volume.toFixed(2)} L in it`
+            );
+            // (it can't stand on a tread: it tips off it, and its water goes)
+            expect(up.y, 'tipped over, not standing on the tread').toBeLessThan(0.7);
+            expect(b.y, 'below the tread').toBeLessThan(k.y - 0.05);
+        }
+        // ... so from the top of the wall, by input, there is nothing within reach to lift
+        const pd = new Player(d);
+        standAt(pd, WALL.u + 0.6, STEPS_T);
+        expect(pd.grabBucket(), 'out of reach from the top').toBe(false);
+    }, 180_000);
 
     it('a pair, by input: one hooks the skid and fetches the bucket below while the other cranks above; up the ramp to the flag', () => {
         const s = run();
@@ -444,7 +462,7 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         const c0 = s.tick;
         // while the crank winds on, below brings the bucket up to wait by the ramp's foot
         pickUp(below);
-        setAside(below);
+        setAside(below, false);
         expect(overLip(s), 'still cranking when below is ready').toBe(false);
         expect(worksWinch(s).cranking).toBe(1);
         finishCrank(above);
@@ -457,7 +475,9 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         upRamp(below);
         toFlag(below);
         const took = s.tick - t0;
-        console.log(`works duo: ${took} ticks, ${crank} cranking (${s.water.volume.toFixed(2)} L at the flag)`);
+        console.log(
+            `works duo: ${took} ticks, ${crank} of them cranking (${s.water.volume.toFixed(2)} L at the flag); the old crate stair took ${CRATES_BAR}`
+        );
         expect(s.progress.step).toBe(5);
         expect(s.water.volume).toBeGreaterThanOrEqual(FLAG_LITRES);
         expect(took).toBeLessThan(CEIL.duo);

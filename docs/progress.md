@@ -1,5 +1,65 @@
 # Progress log
 
+## The Works: a winch hauls a loading skid up the wall as a ramp (2026-12-03, Epic 9, #86)
+
+The Old Industrial Works now has its own tool: a hand winch on a hoist frame over the retaining
+wall's lip. The owner picked this as the area's only way up for the bucket, so the six crates are
+gone.
+
+- **How it plays:**
+    - A loading skid lies in the lower yard: 130 kg, 3.2 × 1.2 m. One beaver can't drag it: pulled by
+      one grip for 3 s, it moved 0.000 m.
+    - Up on the wall, take the winch's hook, walk it down and hook the skid's end. Back at the top,
+      crank. The end rides up the wall's face.
+    - Once the end is over the lip, lift the pawl (Q). The rope runs free and the skid rests on the
+      coping on its own, a 34° ramp. In 5 s at rest it moved less than 1 cm.
+    - Beavers carry the bucket up the ramp. The character climbs slopes up to 50°.
+    - The ratchet holds while you stop cranking and walk away.
+- **The operator's way up:** three iron steps at the side of the wall, each a hop of 0.45 m.
+    - An empty-handed beaver hops up them.
+    - No beaver can hop while carrying the bucket, so it can't go up them.
+    - Their treads slope out at 35°. A bucket let go over any tread tips off it, upside down on the
+      yard floor and empty, so the old "set it down and lift it from the top" trick is gone.
+- **What I tried first, measured:**
+    - A low drum set back from the edge: the skid's end jammed under the coping's 0.1 m overhang at
+      the gearing's full 3.9 kN.
+    - Leaving the skid hanging on the rope: it swayed under a walking beaver, who drifted off its side.
+    - A skid 0.7 m wide was too narrow for a beaver 0.6 m across.
+- **Times, by input, from the stage start, carrying the bucket to the flag:**
+
+| route                                                                 | ticks                  | litres at the flag |
+| --------------------------------------------------------------------- | ---------------------- | ------------------ |
+| the old crate stair, alone (before the crates went: the fairness bar) | 2,386                  | 9.90               |
+| the winch, alone                                                      | 7,445 (1,168 cranking) | 10.00              |
+| the winch, as a pair (one fetches the bucket while the other cranks)  | 6,525                  | 9.87               |
+
+- **The winch is slower than the crates were**, about 3×. Most of the time goes on climbing up and
+  down to work the hook, and on the crank itself (0.25 m/s). The tests set ceilings 25% over:
+  9,300 and 8,200 ticks.
+- **Code:**
+    - Levels can now have several winches (`LevelDef.winches`). The Valley has the Timber Yard's and
+      the works hoist. A beaver carries one hook at a time.
+    - A winch can have a taller drum (`WinchSpot.drumHeight`).
+    - Online, the works rope isn't drawn on guests yet: that comes with the net change after #164.
+- **Tests** (`tests/unit/works-winch.test.ts`):
+    - the skid's weight;
+    - the haul by input, its peak tension (1,035 N), the ratchet, and the ramp at rest;
+    - the bucket refused by the hook;
+    - the steps both ways, by input;
+    - the solo and pair routes;
+    - determinism.
+- **Changed tests:**
+    - `valley-water-flags`: its Works test now carries the bucket up the ramp (all 10 L reach the
+      flag).
+    - Its objective test now checks the new text and no mention of crates.
+    - Its crate-stack handover test now adds its two crate stacks in its set-up, because the Valley
+      no longer places crates.
+- **Mutations, each failing its row:**
+    - only the first winch built;
+    - the default low drum;
+    - a 25 kg skid;
+    - flat treads.
+
 ## The Valley in fewer draws: whole tile columns (2026-12-03, Epic 10, #109)
 
 **What changed.** A static render unit on the near lattices is now a whole tile column: 6.4 m across and 51.2 m tall, from 12.8 m below the origin. Every level lies inside that, so a tile is one unit, at most three draws (one per surface class). Before, it was 3.2 m tall, three to four units a tile in the Valley. The far lattice's units are 25.6 m columns of the same height (they were 12.8 m tall). Code: `src/voxels/dirty.ts` (`STATIC_REGION`, `SLAB`, `collectDirty`), `src/workers/voxel-service.ts` (meshing a column, split-out slabs, unit bounds), `src/voxels/mesher.ts` (`skip`), `src/render/voxel-renderer.ts` (`setBounds`).
