@@ -1458,8 +1458,12 @@ export class PhysicsWorld {
 
     // ------------------------------------------------------------------------------- step
 
+    /** Bodies the last step put back at their spawn (lost below LIMITS.killY or out of the box). */
+    readonly lostLastStep: number[] = [];
+
     step(): void {
         const t0 = now();
+        this.lostLastStep.length = 0;
         this.weighStanding();
         for (const h of this.stepHooks) h.before();
         this.world.step();
@@ -1499,6 +1503,7 @@ export class PhysicsWorld {
                 p.z > this.killBox.maxZ;
             if (lost) {
                 this.place(pb.id, pb.spawn);
+                this.lostLastStep.push(pb.id);
                 s.recovered++;
             }
         }

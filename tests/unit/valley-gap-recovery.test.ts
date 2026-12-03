@@ -12,6 +12,8 @@ import {
     routeU,
     valleyLevel
 } from '../../src/levels/valley.ts';
+import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
+import { MemoryHub } from '../../src/net/transport.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
 import { LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
@@ -74,10 +76,14 @@ const bucketAtStart = (s: LabSim, stage: number) => {
  * across, looks down into the gap and tosses it in (the throw key). Then nobody acts; returns the
  * lowest the bucket got and the tick it was recovered (or NaN within `ticks`).
  */
-function tossIntoGap(s: LabSim, cu: number, ticks = 300): { lowest: number; recoveredAfter: number } {
+function tossIntoGap(
+    s: LabSim,
+    cu: number,
+    ticks = 300,
+    pl: Player = new Player(s)
+): { lowest: number; recoveredAfter: number } {
     const t = roadT(cu);
     const [[a]] = gapsAt(cu);
-    const pl = new Player(s);
     putBucket(s, a - 1.1, t);
     stand(pl, a - 2.2, t);
     expect(pl.grabBucket(), 'picked up on the near rim').toBe(true);
@@ -85,7 +91,7 @@ function tossIntoGap(s: LabSim, cu: number, ticks = 300): { lowest: number; reco
     pl.pitch = 0;
     for (let i = 0; i < 400 && routeU(pl.p.x, pl.p.z) < a - 0.5; i++) pl.step({ moveZ: 0.4 });
     pl.step({}, 20);
-    expect(s.physics.heldIdOf(0), 'still held at the edge').toBe(s.bucket.id);
+    expect(s.physics.heldIdOf(pl.slot), 'still held at the edge').toBe(s.bucket.id);
     pl.pitch = -1.2;
     pl.step({}, 20);
     pl.step({ throw: true });
@@ -130,6 +136,62 @@ describe('a bucket down in a gap’s bed comes back (#152)', () => {
             ]);
             expect(s.water.volume).toBeCloseTo(spare ?? 0, 6);
         }, 60_000);
+
+    it('online: a guest tosses it into the crevasse by input; the host recovers it and the guest sees it back at the start', async () => {
+        const hub = new MemoryHub();
+        const host = run(5);
+        const hs = await HostSession.start(hub.transport('host'), host, 'valley', 'gapr');
+        const ad = listGames(hub.channel('lobby', 'watcher'))[0];
+        let clock = 0;
+        const gsim = new LabSim({ level: valleyLevel, hazards: false });
+        const gs = await GuestSession.join(hub.transport('guest'), gsim, ad, { now: () => clock });
+        let guestCmd = neutralCommand(0, host.players[1].yaw);
+        const g: Player = new Player(host, 1, (c) => {
+            guestCmd = c;
+            gs.sendInput(guestCmd);
+            host.step(neutralCommand(0, host.player.yaw), hs.commandFor(1), [hs.commandFor(2), hs.commandFor(3)]);
+            hs.afterStep((slot) => host.interactionIds(slot));
+            clock += 1000 / 60;
+        });
+        g.step({}, 10);
+        expect(host.isSlotActive(1)).toBe(true);
+        // the host stands well back on the road; the guest does the carrying and the toss
+        stand(new Player(host), CREVASSE.u - 8, roadT(CREVASSE.u));
+        const { lowest, recoveredAfter } = tossIntoGap(host, CREVASSE.u, 300, g);
+        expect(lowest).toBeLessThan(rimsAt(CREVASSE.u) - 0.5);
+        // (measured: this toss lands hard enough to pass the crevasse's floor; it comes back through
+        // the fell-through path, about 1 s after the toss, rather than after lying 1.5 s in the bed)
+        expect(recoveredAfter).toBeLessThan(180);
+        g.step({}, 30);
+        expect(host.progress.recoveries).toBe(1);
+        // the guest is told, and its snapshots show the bucket back at the Mountain Approach start
+        expect(
+            gs.events.some((e) => e.text.includes('A spare bucket (3 L) is waiting at the Mountain Approach start'))
+        ).toBe(true);
+        const out = pose();
+        expect(gsim.ring.sample(gsim.bucket.slot, gsim.ring.newestTick / 60, out, new Float64Array(10))).toBe(true);
+        const b = VALLEY_STAGES[5].bucket;
+        expect(Math.hypot(out.p.x - b.x, out.p.z - b.z), 'guest sees it at the stage start').toBeLessThan(4);
+        gs.leave();
+        hs.stop();
+    }, 180_000);
+
+    it('fell right through a gap’s floor: the physics’ safety net puts it back at the stage start, with the spare and the toast', () => {
+        // (a hard fall into the narrow crevasse can pass its floor: the online toss above does. The
+        // physics then puts a lost body back at its first spawn, the Timber Yard's stump; on a journey
+        // the bucket goes to the stage start like any lost bucket.) Set-up: the bucket below the
+        // physics' kill line under the crevasse.
+        const s = run(5);
+        const w = routeToWorld(CREVASSE.u, roadT(CREVASSE.u));
+        s.physics.place(s.bucket.id, pose(w.x, -7, w.z));
+        for (let i = 0; i < 10; i++) s.step(neutralCommand(s.tick));
+        expect(s.progress.recoveries).toBe(1);
+        expect(bucketAtStart(s, 5), 'at the Mountain Approach start, not the yard stump').toBe(true);
+        expect(texts(s)).toEqual([
+            'The bucket fell in. A spare bucket (3 L) is waiting at the Mountain Approach start.'
+        ]);
+        expect(s.water.volume).toBeCloseTo(VALLEY_STAGES[5].spareLitres ?? 0, 6);
+    }, 60_000);
 
     it('mutation: without the gap check (the old rule, lostY alone), the bucket lies in the crevasse bed for good', () => {
         const old: LevelDef = { ...valleyLevel, rules: { ...valleyLevel.rules!, lostAt: undefined } };
@@ -190,11 +252,25 @@ describe('what is not down in a gap stays where it is (#152 controls)', () => {
         expect(s.bucket.pose.p.y, 'still up on the beams').toBeGreaterThan(beam.y);
     }, 60_000);
 
-    it('the gorge: a bucket on the old stone pier is never recovered', () => {
-        const s = run(3);
-        const t = roadT(GORGE.u);
-        putBucket(s, GORGE.u, t, hAt(GORGE.u, t) + 0.05);
-        expect(idle(s)).toBe(0);
+    it('the gorge: a bucket set on the old stone pier (its cap: the centre and two corners) is never recovered', () => {
+        // the pier stands mid-gorge at t 0, its cap 0.1 m above the rims; the bucket is set on the cap
+        // (not at the terrain height there, the gorge's bed, inside the pier's stone)
+        const rim = rimsAt(GORGE.u);
+        const capTop = rim + 0.1;
+        const spots: [number, number][] = [
+            [GORGE.u, 0],
+            [GORGE.u - GORGE.pierHalfU + 0.2, -GORGE.pierHalfT + 0.3],
+            [GORGE.u + GORGE.pierHalfU - 0.2, GORGE.pierHalfT - 0.3]
+        ];
+        for (const [u, t] of spots) {
+            const s = run(3);
+            putBucket(s, u, t, capTop + 0.25);
+            expect(idle(s), `on the cap at u ${u.toFixed(2)}, t ${t.toFixed(2)}`).toBe(0);
+            // still up on the cap, not fallen through or respawned
+            const b = s.bucket.pose.p;
+            expect(b.y, 'still on the pier').toBeGreaterThan(rim);
+            expect(Math.abs(routeU(b.x, b.z) - GORGE.u), 'over the pier').toBeLessThan(GORGE.pierHalfU + 0.1);
+        }
     }, 60_000);
 
     it('the culvert: a bucket on a ute-carrying bridge (a four-beam deck, the ute parked on it) is never recovered', () => {

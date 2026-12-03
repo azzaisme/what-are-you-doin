@@ -17,7 +17,13 @@ that falls in the creek.
     - The gaps come from the level's own list of crossings (where each runs and how wide it is), and
       the rims are read from the ground either side. A retuned crossing, like the culvert Epic 5 is
       reworking, needs no change here.
-    - A bucket on a bridge, the gorge's pier or a detour piece is above that line, so it stays.
+    - A bucket on a bridge or the gorge's pier is above that line, so it stays. On a detour piece the
+      gap rule doesn't fire either; #87's own rule sends it back after about 20 ticks.
+- **A fall right through the floor:** a hard fall into the narrow crevasse can pass through its
+  floor (found while testing online: a guest's toss went 9.5 m down, through the bed and below the
+  physics' −6 m safety line). The physics then put it back at its very first spawn, the Timber Yard's
+  stump, silently: no toast, no spare, the wrong stage. Now, on a journey, a bucket the physics puts
+  back goes to the stage start like any lost bucket, with the toast and the spare.
     - A bucket someone is holding never counts.
 - **Tests** (`tests/unit/valley-gap-recovery.test.ts`, by input; set-up places players, the
   bucket, bridges and the ute):
@@ -32,8 +38,16 @@ that falls in the creek.
     - Never recovered:
         - a bucket on either rim, 0.6 m from the edge, at all three crossings;
         - a bucket resting on a two-beam bridge over the crevasse;
-        - a bucket on the gorge's stone pier;
+        - a bucket set on the gorge's stone pier, on its cap (the centre and two corners), still up on
+          it afterwards. (The first version set it at the terrain height there, inside the pier, so it
+          fell through and proved nothing; the audit caught it. Counting anything over the pier as lost
+          now fails this test.)
         - a bucket in the ute's tray, with the ute parked on a four-beam deck over the culvert.
+    - Online, by input: a guest tosses the bucket into the crevasse; the host recovers it, the guest
+      gets the spare-bucket toast, and its snapshots show the bucket back at the Mountain Approach
+      start. Without the fell-through routing (or on the old rules) it fails.
+    - The fell-through path itself: a bucket the physics puts back on a journey goes to the stage
+      start with the toast and the spare. Without the routing, it fails.
 
 ## Foot detours over three Valley crossings, and the bucket still has to go over the bridge (2026-11-27, Epic 9, #87)
 

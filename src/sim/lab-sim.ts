@@ -967,7 +967,10 @@ export class LabSim {
         // left on a detour's stepping piece (#87) for a third of a second: as good as fallen in
         const stuck = free && this.detours.length ? this.bucketOnDetour() : null;
         this.stuckTicks = stuck ? this.stuckTicks + 1 : 0;
-        if (this.lostTicks > 90 || this.stuckTicks > 20) {
+        // fell right through (a fast fall into a narrow gap can pass its floor, #152): the physics put
+        // it back at its first spawn; on a journey it goes to the stage start like any lost bucket
+        const fellThrough = this.stage !== null && pw.lostLastStep.includes(bk.id);
+        if (this.lostTicks > 90 || this.stuckTicks > 20 || fellThrough) {
             const how = this.stuckTicks > 20 ? `can't be carried on the ${stuck}` : 'fell in';
             this.lostTicks = this.stuckTicks = 0;
             this.progress.recoveries++;

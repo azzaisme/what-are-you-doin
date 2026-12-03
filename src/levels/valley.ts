@@ -1632,7 +1632,7 @@ const GAP_RIM_OUT = 0.6;
 /**
  * Down in a crossing's gap (#152): inside a channel (CHANNELS, so a retuned crossing needs no change
  * here) and well below the lower of its two rims, read from the ground either side. A bucket lying on
- * a bridge, the gorge's pier or a detour piece is above that.
+ * a bridge or the gorge's pier is above that (a detour piece has its own rule, #87).
  */
 function lostInGap(x: number, y: number, z: number): boolean {
     const u = routeU(x, z);
