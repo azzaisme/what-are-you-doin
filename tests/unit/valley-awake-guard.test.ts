@@ -19,8 +19,8 @@ beforeAll(() => initPhysics());
 
 /** Average awake dynamic bodies over the run (measured: 1.00, the same every run: the sim is deterministic). */
 const AWAKE_BOUND = 1.5;
-/** Physics ms per tick, averaged over the run (measured: 0.62 to 0.74 in six runs here; a wide margin
- * for slower CI machines). */
+/** Physics ms per tick, the run's median tick (measured: see the log line; a wide margin for slower or
+ * loaded machines). */
 const PHYSICS_MS_CEILING = 5;
 
 describe('a late Valley run keeps far bodies asleep (#89)', () => {
@@ -38,16 +38,20 @@ describe('a late Valley run keeps far bodies asleep (#89)', () => {
         for (let i = 0; i < 300; i++) s.step(neutralCommand(s.tick));
         const n = 3600;
         let awake = 0;
-        let ms = 0;
+        const ms: number[] = [];
         for (let i = 0; i < n; i++) {
             s.step(neutralCommand(s.tick));
             awake += pw.stats.activeBodies;
-            ms += pw.stats.tickMs;
+            ms.push(pw.stats.tickMs);
         }
         const avgAwake = awake / n;
-        const avgMs = ms / n;
-        console.log(`awake guard: ${avgAwake.toFixed(2)} awake on average, ${avgMs.toFixed(3)} physics ms/tick`);
+        // the median tick: a loaded machine's stalls (GC, other processes) land in the tail, not here
+        ms.sort((a, b) => a - b);
+        const medianMs = ms[n >> 1];
+        console.log(
+            `awake guard: ${avgAwake.toFixed(2)} awake on average, ${medianMs.toFixed(3)} physics ms/tick (median)`
+        );
         expect(avgAwake).toBeLessThanOrEqual(AWAKE_BOUND);
-        expect(avgMs).toBeLessThan(PHYSICS_MS_CEILING);
+        expect(medianMs).toBeLessThan(PHYSICS_MS_CEILING);
     }, 300_000);
 });

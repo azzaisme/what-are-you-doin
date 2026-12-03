@@ -23,7 +23,8 @@ culvert, gorge and crevasse, 8 beams; the player at the summit):
   frozen bridge ignoring the flood). Revisit if phone profiling shows physics over budget.
 - **The guard** (`tests/unit/valley-awake-guard.test.ts`): the same late run, hazards on, a minute.
   Awake bodies average at most 1.5 (measured 1.00, the same in every run: the sim is deterministic),
-  and physics stays under 5 ms a tick (measured 0.62 to 0.74 in six runs). Two mutations fail it:
+  and the median tick's physics stays under 5 ms (measured 0.55 to 0.58; the median, not the mean,
+  so a loaded machine's stalls can't fail it). Two mutations fail it:
   wind acting on sleeping and resting bodies (2.14 awake on average), and a hook waking every body
   each tick (38.0).
 - The all-awake figure above is recorded here, not asserted.
