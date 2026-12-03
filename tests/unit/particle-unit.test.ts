@@ -275,7 +275,8 @@ describe('particles are drawn in a unit of their own (#161)', { timeout: 180_000
         for (const [i, j, k] of top.values())
             list.push((i + 0.5) * GRID_SIZE, (j + 1.5) * GRID_SIZE, (k + 0.5) * GRID_SIZE, LEAF[n++ & 1]);
         const resting = () => ({ pts: new Float32Array(list), count: list.length / 4 });
-        expect(list.length / 4, 'particles on the rim').toBeGreaterThan(20);
+        // 12 cells at 10 cm, more at 5 cm
+        expect(list.length / 4, 'particles on the rim').toBeGreaterThan(8);
         b.step(0, false);
         for (let f = 0; f < 6; f++) {
             const by = BY - f * GRID_SIZE;
