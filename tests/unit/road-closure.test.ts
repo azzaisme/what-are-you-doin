@@ -804,6 +804,60 @@ describe('the road closure (#77): the sign swaps and a barrier closes the forest
         expect(runs.filter((r) => r.held && r.clear)).toHaveLength(10);
     }, 600_000);
 
+    it('two carrying it round the corner, one lets go at the turn: the other holds on every time, whatever the tick phase', () => {
+        // the hand-speed cap is for a lone holder: here it comes on mid-corner, as the second lets go
+        const runs = Array.from({ length: 10 }, (_, idle) => {
+            const s = closed();
+            inputs(s).step({}, idle);
+            s.setSlotActive(1, true);
+            takeHold(s, 1, -1.6);
+            takeHold(s, 0, -2.3, false);
+            expect(s.physics.holders(s.closure.barrier.id)).toBe(2);
+            const out = at(CLOSURE_AT.barrierU - 2.5, roadT(CLOSURE_AT.barrierU) - 10.5);
+            const back1 = at(CLOSURE_AT.barrierU - 2.5, roadT(CLOSURE_AT.barrierU) - 2.3);
+            const towards = (p: { x: number; z: number }, g: { x: number; z: number }) =>
+                Math.atan2(-(g.x - p.x), -(g.z - p.z));
+            // together, straight back down the road
+            for (let i = 0; i < S(20); i++) {
+                const me = s.players[0];
+                if (Math.hypot(back1.x - me.x, back1.z - me.z) < 0.3) break;
+                s.step(
+                    { ...neutralCommand(s.tick), yaw: towards(me, back1), pitch: -0.2, moveZ: 1 },
+                    { ...neutralCommand(s.tick), yaw: towards(s.players[1], back1), pitch: -0.2, moveZ: 1 }
+                );
+            }
+            expect(s.physics.holders(s.closure.barrier.id), `idle ${idle}: both still on it at the turn`).toBe(2);
+            // at the turn, player 2 lets go; player 1 turns and walks on, forward, out to the side
+            s.step(neutralCommand(s.tick), { ...neutralCommand(s.tick), grab: true });
+            let held = true;
+            let worst = 0;
+            // the longest run of ticks the grip was stretched past its break distance (it lets go at 0.4 s)
+            let over = 0;
+            let longest = 0;
+            try {
+                inputs(s, 0).walkTo(out.x, out.z, false, () => {
+                    worst = Math.max(worst, s.physics.stats.grabError);
+                    over = s.physics.stats.grabError > s.physics.breakDistance ? over + 1 : 0;
+                    longest = Math.max(longest, over);
+                    if (s.physics.holders(s.closure.barrier.id) === 0) {
+                        held = false;
+                        throw new Error('let go');
+                    }
+                    if (!s.hazards.road!.blocking(s.physics, s.closure.barrier.id)) throw new Error('clear');
+                });
+            } catch (e) {
+                if (!['clear', 'let go'].includes((e as Error).message)) throw e;
+            }
+            return { held, clear: !s.hazards.road!.blocking(s.physics, s.closure.barrier.id), worst, longest };
+        });
+        console.log(
+            `two to one: ${runs.map((r) => `${r.held ? 'held' : 'LOST'} ${r.worst.toFixed(2)} m, ${r.longest} ticks over`).join(', ')}`
+        );
+        expect(runs.filter((r) => r.held && r.clear)).toHaveLength(10);
+        // measured: stretched past the break distance for 18 ticks at most, of the 24 (0.4 s) that let go
+        for (const r of runs) expect(r.longest).toBeLessThan(S(0.4));
+    }, 600_000);
+
     it('a snag still lets go: walked on through a gap in the old fence line, the barrier catches on the posts and the grip goes every time', () => {
         const runs = Array.from({ length: 10 }, (_, idle) => forwardDrag(idle, 'snag'));
         console.log(
