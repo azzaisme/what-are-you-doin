@@ -13,13 +13,27 @@ checkpoints.
 - A nail is listed until every guest has acknowledged it in its current state (where it is, and
   how hard it's working). **A settled structure costs nothing:** with 160 nails and two guests, the
   nail bytes went 1645, 449, then 0 from the third update on.
-- **A break or a strain change reaches every guest the next update**, ahead of everything else. A
-  whole structure collapsing at once (34 nails gone, the 120 around it groaning, in one tick) took
-  435 bytes, and the update stayed inside the room's 4 KiB with every piece moving (4042 bytes).
+- **A break or a strain change reaches every guest that has the nail the next update**, ahead of
+  everything else, even while another guest is still catching up (that one gets the nail later,
+  with its strain). A whole structure collapsing at once (34 nails gone, the 120 around it groaning,
+  in one tick) took 435 bytes, and the update stayed inside the room's 4 KiB with every piece
+  moving (4042 bytes).
 - **A late joiner gets its nails nearest first**, from a share of each update kept for nails (520
   bytes) while the pieces catch up too: 152 nails in 4 updates (40, 80, 121, 152) with every piece
   moving. Until then it only misses some nail heads: guests run no physics, and nothing else on a
   guest uses nails.
+- **Whatever a guest does, what's sent stays bounded.** A guest that acknowledges nothing for 3 s
+  (a frozen tab, a page that left, a peer that never answers) is dropped, and starts again from
+  nothing when it's back (the host tells it). Gone nails wait only for the guests still known, never
+  more than 256 of them, so nail ids stay below 416 and can't run out. With a peer that never
+  acknowledges and 1,600 nails made and broken, at most 100 waited, and the pieces kept their full
+  share of each update (2,498 bytes; before this, 27).
+- **No ghost nails.** A guest the host loses for a moment keeps what it had and is sent the breaks it
+  missed. A guest whose host went missing asks for everything again, and a new page under an old
+  name is told apart.
+- **Restarting the level while online** used to stall guests until the restarted game's clock
+  passed where it had been (they dropped every update as old). A restart is now a new run: guests
+  start their updates and nails again at once.
 - **The worst case still fits:** 160 nails no guest ever acknowledges, every piece moving, the
   longest messages and eight players: 4039 of 4096 bytes, and no piece waits more than 2 updates.
 - Ids are reused once every guest knows a nail is gone: after 70,000 nails made and broken, the
@@ -28,12 +42,13 @@ checkpoints.
   nails settled (44 planks and beams laid by the spawn and nailed down by the hammer): 1.2–1.45 ms,
   against 0.8–1.05 ms with the same pieces loose (+0.2 to +0.6 ms over four runs). Physics and
   joints alone, 40 planks with four nails each: 0.37–0.48 ms against 0.08–0.11 ms.
-- A guest that comes back (a reload, or its host gone for a moment) drops its nails and is sent them
-  all again. An older version's game is refused, as before.
+- An older version's game is refused, as before.
 
-Each new test fails with what it guards taken out: acks ignored, no share for nails, records sent
-before breaks, an old ack counted for a newer strain, ids never reused, a nail drawn before its
-piece, and a returning guest not sent its nails again (both ways).
+The first version was audited and failed on two of these: a guest that never acknowledged made gone
+nails pile up until the pieces had no room left, and a guest the host lost for a moment could keep
+nails that had broken. Each new test fails with what it guards taken out (sixteen mutations, among
+them acks ignored, gone nails freed early, a quiet guest never dropped, no cap on gone nails, a
+strain owed only when every guest has the nail, and a restart not starting a new run).
 
 ## Ice on the mountain road (2026-12-03, Epic 9, #86)
 
