@@ -409,8 +409,8 @@ describe('guests that stall, vanish or restart (the #164 audit)', () => {
             `a guest that never acks, 1600 nails broken: at most ${worstTomb} tombstones, ${o.hs.nailSync.idsInUse} ids in use ` +
                 `at the end (highest ${o.hs.nailSync.highestId}); entity bytes after the first 100 at least ${leastEntity}`
         );
-        // (live nails and the tombstones the cap allows: the guest is dropped only after
-        // NAIL_STALE_TICKS, 20 s, so until then the cap is what bounds them)
+        // (ids in use are live nails, at most 160, and tombstones: past 256 the oldest goes and
+        // whoever lacks it, this peer, is dropped, so the cap bounds them whenever the peer is)
         expect(o.hs.nailSync.idsInUse).toBeLessThanOrEqual(NAIL.maxTotal + NAIL_TOMBSTONES_MAX);
         expect(worstTomb).toBeLessThanOrEqual(NAIL_TOMBSTONES_MAX);
         expect(o.hs.nailSync.highestId).toBeLessThan(NAIL.maxTotal + NAIL_TOMBSTONES_MAX);
@@ -561,6 +561,48 @@ describe('guest generations, resets and high latency (the #164 re-audit)', () =>
         expect(missing).toBe(0);
         expect(canon(a.nails)).toEqual(full);
     }, 300_000);
+
+    it('3500+300 ms one way and 10 % loss, 156 nails, one joint replaced every 2 s for 3 min: acks still match (no reset, no endless re-listing)', async () => {
+        const o = await new Online({ latencyMs: 3500, jitterMs: 300, loss: 0.1 }).start();
+        const a = await o.join();
+        const g = o.s.joints.graph;
+        const ids = o.s.entities.filter((e) => e.asset.animChannels === 0).map((e) => e.id);
+        const pairs: [number, number][] = [];
+        const conns: number[] = [];
+        for (let k = 0; k + 1 < ids.length && g.nailCount + 4 <= 156; k += 2) {
+            const c = four(g, ids[k], ids[k + 1]);
+            if (c) {
+                pairs.push([ids[k], ids[k + 1]]);
+                conns.push(c.id);
+            }
+        }
+        for (let k = 0; k < 400; k++) o.snapshot();
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+        expect(a.nails.length).toBe(156);
+        let fewest = Infinity;
+        let worstTomb = 0;
+        for (let n = 0; n < 90; n++) {
+            const j = n % conns.length;
+            g.remove(conns[j]);
+            conns[j] = four(g, pairs[j][0], pairs[j][1])!.id;
+            for (let k = 0; k < 40; k++) {
+                o.snapshot();
+                fewest = Math.min(fewest, a.nails.length);
+                worstTomb = Math.max(worstTomb, o.hs.nailSync.tombstones);
+            }
+        }
+        const gen = ((o.state.ng as Record<string, number> | null) ?? {})['guest-0'] ?? 0;
+        // settled again: the guest ends exact, and nothing is listed any more
+        for (let k = 0; k < 400; k++) o.snapshot();
+        console.info(
+            `3500+300 ms, 10 % loss, 90 joints replaced: generation ${gen}, fewest nails ${fewest}, ` +
+                `at most ${worstTomb} tombstones, nail bytes settled ${o.hs.lastNailBytes}`
+        );
+        expect(gen).toBe(0);
+        expect(worstTomb).toBeLessThan(NAIL_TOMBSTONES_MAX);
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+        expect(o.hs.lastNailBytes).toBe(0);
+    }, 600_000);
 });
 
 describe('the nail encoder alone', () => {
@@ -636,6 +678,48 @@ describe('the nail encoder alone', () => {
         expect(worst).toBeLessThanOrEqual(NAIL_TOMBSTONES_MAX);
         expect(resets).toBeGreaterThan(0);
         expect(canon(dec.marks())).toEqual(canon(nailMarks(g, idx)));
+    });
+
+    it('a guest told to reset that never confirms holds gone nails for NAIL_STALE_TICKS once, then is dropped, and nothing more is held for it', () => {
+        const g = new JointGraph();
+        const enc = new NailSyncEncoder();
+        const dh = new NailSyncDecoder();
+        const conns: Connection[] = [];
+        for (let k = 0; k < 20; k++) conns.push(four(g, 2 * k + 1, 2 * k + 2)!);
+        const dropped: string[] = [];
+        let t = 0;
+        // a healthy guest that acknowledges every update; 'z' was told to reset and never says so
+        const update = () => {
+            t += 3;
+            enc.sync(g, idx, () => 0);
+            dh.apply(
+                enc.encode(t, ['h'], 4000, () => 0, ['z']),
+                100
+            );
+            enc.ack('h', t);
+            dropped.push(...enc.takeDropped());
+        };
+        for (let k = 0; k < 10; k++) update();
+        let heldDuring = 0;
+        let lingeringAfter = 0;
+        // a joint breaks every 10 s for 3 min
+        for (let n = 0; n < 18; n++) {
+            g.remove(conns[n].id);
+            for (let k = 0; k < 200; k++) {
+                update();
+                // (more than 3 updates after a break the healthy guest has acknowledged it)
+                if (k > 3 && enc.tombstones > 0) {
+                    if (t < NAIL_STALE_TICKS) heldDuring++;
+                    else if (t > NAIL_STALE_TICKS + 30) lingeringAfter++;
+                }
+            }
+        }
+        // held while the reset was fresh; then the guest was dropped, once, and the hold was over
+        expect(heldDuring).toBeGreaterThan(0);
+        expect(dropped).toEqual(['z']);
+        expect(lingeringAfter).toBe(0);
+        expect(enc.tombstones).toBe(0);
+        expect(canon(dh.marks())).toEqual(canon(nailMarks(g, idx)));
     });
 
     it('a tombstone stays until the lagging guest acks it too', () => {

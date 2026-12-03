@@ -26,19 +26,25 @@ checkpoints.
   (a frozen tab, a page that left, a peer that never answers) is dropped, and starts again from
   nothing when it's back (the host tells it). 20 s is a round trip, so a slow but healthy connection
   is never dropped: at 1.5–1.8 s each way with a tenth of updates lost, a guest went 60 s without a
-  reset and never lacked a nail. Gone nails wait only for the guests still known, never more than
+  reset and never lacked a nail. The host remembers 20 s of its lists to match acknowledgements
+  against, so at 3.5–3.8 s each way, with a joint replaced every 2 s for 3 minutes, every
+  acknowledgement still counted: no reset, at most 16 gone nails waiting, and nothing listed once it
+  settled. Gone nails wait only for the guests still known, never more than
   256 of them, so nail ids stay below 576 and can't run out. With a peer that never acknowledges and
   1,600 nails made and broken, 256 waited (the cap) and the pieces kept at least 2,228 bytes of each
   update (before this, 27).
 - **No ghost nails.** A guest the host loses for a moment keeps what it had and is sent the breaks it
   missed. A guest whose host went missing asks for everything again, and a new page under an old
   name is told apart. While a guest is starting again, gone nails wait for it too (it may pick up
-  nails sent to another guest meanwhile).
+  nails sent to another guest meanwhile), for 20 s at most: a guest that hasn't confirmed by then is
+  made to start again, and nothing more waits for it until it has.
 - **Restarting the level while online** used to stall guests until the restarted game's clock
   passed where it had been (they dropped every update as old). A restart is now a new run: guests
   start their updates and nails again at once, even after two restarts a moment apart.
 - **The worst case still fits:** 160 nails no guest ever acknowledges, every piece moving, the
   longest messages and eight players: 4039 of 4096 bytes, and no piece waits more than 2 updates.
+  Under the most must-sends there can be (256 gone nails and a strain change on all 160 at once), the
+  audit measured a piece waiting 4.
 - Ids are reused once every guest knows a nail is gone: after 70,000 nails made and broken, the
   highest id was 47.
 - **The limit is now 160 nails** (`NAIL.maxTotal`). The Valley's whole simulation step with 160
@@ -51,10 +57,13 @@ The first version was audited and failed on two of these: a guest that never ack
 nails pile up until the pieces had no room left, and a guest the host lost for a moment could keep
 nails that had broken. The re-audit failed the fix on two more: a guest the host lost for a moment
 after it had once started again ended with no nails at all, and a 3 s limit dropped slow but healthy
-guests over and over. Each new test fails with what it guards taken out (21 mutations, among them
+guests over and over. Each new test fails with what it guards taken out (among them
 acks ignored, gone nails freed early, a quiet guest never dropped, no cap on gone nails, a strain
 owed only when every guest has the nail, a restart not starting a new run, a guest starting again on
 any change of its generation, a 3 s limit, and an acknowledgement from before a restart counted).
+The third audit passed, with two follow-ups made since: the host kept only 6.4 s of lists to match
+acknowledgements against (a guest further away than that had every nail listed again and again),
+and the wait for a guest starting again renewed itself instead of ending (25 mutations in all).
 
 ## The Valley in fewer draws: whole tile columns (2026-12-03, Epic 10, #109)
 

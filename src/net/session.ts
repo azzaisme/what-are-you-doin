@@ -790,7 +790,9 @@ export class GuestSession {
             this.lastNails = '';
         }
         // the host dropped what it knew of this guest's nails: start again from nothing, and say so
-        // (only a newer generation: the host lists the guests it sees now, so a missing one is no news)
+        // (only a newer generation: the host lists the guests it sees now, so a missing one is no news.
+        // Generations only go up for as long as this host does: a host's page that reloads is a new
+        // peer id, so a new host to this guest, never the same one counting from 0 again)
         const gens = st.ng && typeof st.ng === 'object' ? (st.ng as Record<string, unknown>) : {};
         const gen = num(gens[this.ch.me]);
         if (gen > this.nailGen) {

@@ -46,8 +46,6 @@ export const NAIL_HEADER_BYTES = 7;
 const B_GROUND = 0xffff;
 const MAX_ID = 0xfffe;
 const MM = 0.001;
-/** Snapshots whose listings are remembered, to match acknowledgements against (as for entities). */
-const LISTED_KEPT = 128;
 /**
  * A guest that acknowledges nothing for this long (ticks, 20 s) is dropped and starts again: a round
  * trip, not a one-way delay, so long, in line with the session's other windows (the host waits 20 s
@@ -55,6 +53,12 @@ const LISTED_KEPT = 128;
  * meanwhile, whatever a guest does.
  */
 export const NAIL_STALE_TICKS = 1200;
+/**
+ * Snapshots whose listings are remembered, to match acknowledgements against: as many as
+ * NAIL_STALE_TICKS holds (one every 3 ticks), so an ack that arrives within that round trip still
+ * counts. (Fewer, and past their span no ack would match: nails would be listed again and again.)
+ */
+export const NAIL_LISTED_KEPT = NAIL_STALE_TICKS / 3;
 /** Tombstones kept at most: past this, the guests still lacking the oldest are dropped. */
 export const NAIL_TOMBSTONES_MAX = 256;
 
@@ -119,6 +123,8 @@ export class NailSyncEncoder {
     private readonly known = new Map<string, number>();
     /** Guests told to reset that haven't confirmed -> since when (tick). */
     private readonly resetting = new Map<string, number>();
+    /** Guests whose hold ran out while still unconfirmed: none again until they confirm (or leave). */
+    private readonly holdSpent = new Set<string>();
     private dropped: string[] = [];
 
     /** The ids in use (live and tombstoned): what a guest could hold. */
@@ -289,10 +295,19 @@ export class NailSyncEncoder {
         resetting: readonly string[] = []
     ): Uint8Array {
         // guests told to reset that haven't confirmed: gone nails are kept, and listed, for them
-        // (they may apply records meant for others before they confirm), for NAIL_STALE_TICKS at most
-        for (const g of resetting) if (!this.resetting.has(g)) this.resetting.set(g, tick);
-        for (const [g, since] of this.resetting)
-            if (!resetting.includes(g) || tick - since > NAIL_STALE_TICKS) this.resetting.delete(g);
+        // (they may apply records meant for others before they confirm), for NAIL_STALE_TICKS at
+        // most. Then the guest is dropped (a new generation: it must reset and confirm again), and
+        // nothing more is held for it until it has confirmed or left.
+        for (const g of this.holdSpent) if (!resetting.includes(g)) this.holdSpent.delete(g);
+        for (const g of resetting) if (!this.resetting.has(g) && !this.holdSpent.has(g)) this.resetting.set(g, tick);
+        for (const [g, since] of this.resetting) {
+            if (!resetting.includes(g)) this.resetting.delete(g);
+            else if (tick - since > NAIL_STALE_TICKS) {
+                this.resetting.delete(g);
+                this.holdSpent.add(g);
+                this.drop(g);
+            }
+        }
         const holdGone = this.resetting.size > 0;
         // guests: known from their first update; dropped once they have acknowledged nothing for
         // NAIL_STALE_TICKS, here or not
@@ -348,7 +363,7 @@ export class NailSyncEncoder {
             gone: gone.map((g) => ({ id: g.id, gen: g.gen }))
         });
         for (const t of this.listedAt.keys()) {
-            if (this.listedAt.size <= LISTED_KEPT) break;
+            if (this.listedAt.size <= NAIL_LISTED_KEPT) break;
             this.listedAt.delete(t);
         }
         return writeSection(records, strains, gone);
