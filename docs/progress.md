@@ -478,9 +478,8 @@ bucket. The creek is unchanged: it is the Timber Yard's loose-beam lesson, and t
 
 ### Nails
 
-The required worst case is **46** of the level's 64: the culvert's nailed deck 34, the crevasse 6, the
-gorge 6. The culvert's loose 15-plank deck takes 8 instead. Epic 10 is making nail marks ack-listed
-and raising the cap.
+The required worst case is **46** of the level's 160 (#164): the culvert's nailed deck 34, the
+crevasse 6, the gorge 6. The culvert's loose 15-plank deck takes 8 instead.
 
 ### Tests changed for the new widths (no assert loosened; each new number measured)
 
@@ -579,16 +578,15 @@ failed.
       short of a soft, skewed bank.
 
 - **A bucket** resting on a headwall or on the deck is never taken for lost (Epic 9's crossing floors).
-- **Network:** with all 159 entities moving and 64 nails, the host state is 4045 UTF-8 bytes and no
-  entity waits more than 2 snapshots. 2 holds up to 174 entities, and the wait reaches 3 at 182.
+- **Network** (on e79c3c8, NET_PROTOCOL 4): with all 159 entities moving and 160 nails (the cap) that
+  no guest acknowledges, the host state is 4042 UTF-8 bytes and no entity waits more than 2 snapshots
+  (`net-headroom`).
 
 ### Findings
 
-- **The level's 64-nail cap (`NAIL.maxTotal`).** The nailed deck takes 34 of 64. A full Valley run
-  with proper builds at every crossing needs about 66–82, so it is over the cap whatever the culvert
-  uses. Nails cost about 14.5 bytes each on the wire.
-    - Ruled: Epic 10 makes nail marks ack-listed (free on the wire once every guest confirms them) and
-      raises the cap. D1 lands after that.
+- **The level's nail cap (`NAIL.maxTotal`).** It was 64 when D1 was built: the nailed deck took 34
+  of it, and a full Valley run with proper builds at every crossing needs about 66–82.
+    - Ruled: Epic 10 made nail marks ack-listed and raised the cap to 160 (#164). D1 landed after it.
 - **The wheels are raycasts:** a wheel over a gap between planks loses its support. Decks must be
   closely boarded. With 8 spaced planks the ute dragged on its chassis.
 - **Fixed in passing:** the headwall boxes had their u and t axes swapped (a piece's local x runs

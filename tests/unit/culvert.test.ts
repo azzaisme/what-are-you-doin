@@ -117,7 +117,7 @@ const DUMP_PLANKS = Array.from({ length: CULVERT_PLANKS }, (_, n) => `extra-plan
  * - 'bare pair': the two beams on the headwalls (on their inner halves, as close to the wheels as
  *   they seat), nailed down to them (two nails through each end), nothing across;
  * - 'loose deck': that pair with `planks` of the dump's planks laid across it, close, loose;
- * - 'nailed deck': the same planks each nailed to both beams (a nail into each: 13 planks take 34 nails of the level's 64).
+ * - 'nailed deck': the same planks each nailed to both beams (a nail into each: 13 planks take 34 nails of the level's 160).
  */
 function built(build: Build, v: Variant, planks = 0): LabSim {
     const s = new LabSim({ level: valleyLevel, hazards: false });
