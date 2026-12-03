@@ -165,6 +165,54 @@ test('every uploaded vertex lies on the global 10 cm grid and render units never
     expect(r.misaligned).toBe(0);
 });
 
+test('the grid overlay draws every lattice at its own cell size, in its own frame (#108)', async ({ page }) => {
+    const problems = await boot(page, '?level=lab&t=0.01&noui');
+    type G = { cell: number; invCell: number[]; frame: number[][]; root: number[] };
+    type L = Lab & { gridLattices(): G[] };
+    await lab(page, (l) => l.set('gridLines', true));
+    const base = (await lab(page, (l) => l.stats())).cellCm / 100;
+    const g = await page.evaluate(() => (window as unknown as { __riverLab: L }).__riverLab.gridLattices());
+    // your limbs and the bucket at 1 cm, the world at the base size, the ute at twice it
+    expect(g.map((x) => x.cell).sort((a, b) => a - b)).toEqual([0.01, 0.01, base, 2 * base]);
+    for (const x of g) {
+        expect(x.invCell.length).toBeGreaterThan(0);
+        for (const v of x.invCell) expect(v).toBeCloseTo(1 / x.cell, 6);
+    }
+    // in first person, turning between voxel frames moves your limbs' lattice (VoxelClient.lockBody):
+    // its overlay follows its root, and every other lattice stays at the origin
+    if (await lab(page, (l) => l.paused())) await lab(page, (l) => l.action('pause')); // resume
+    const plank = (await lab(page, (l) => l.entities())).plank;
+    await page.evaluate(
+        ([x, z]) => (window as unknown as { __riverLab: Lab }).__riverLab.setFirstPerson(x, z + 1.6, 0, -0.3),
+        [plank.x, plank.z]
+    );
+    await ticks(page, 60);
+    const samples = await page.evaluate(async () => {
+        const w = window as unknown as { __riverLab: L };
+        const out: G[][] = [];
+        for (let i = 0; i < 40; i++) {
+            w.__riverLab.look(0.05 * i, -0.3);
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
+            out.push(w.__riverLab.gridLattices());
+        }
+        return out;
+    });
+    let moved = 0;
+    for (const frame of samples)
+        for (const x of frame) {
+            const turned = Math.hypot(x.root[0], x.root[2]) > 1e-4 || Math.abs(Math.sin(x.root[3] / 2)) > 1e-4;
+            if (turned) moved++;
+            for (const f of x.frame) {
+                for (let k = 0; k < 3; k++) expect(f[k]).toBeCloseTo(x.root[k], 4);
+                // the same turn (the root's Euler angle comes back in another 2 pi range)
+                expect(Math.abs(Math.sin((f[3] - x.root[3]) / 2))).toBeLessThan(1e-4);
+            }
+        }
+    // the frames above covered your lattice while it was moved
+    expect(moved).toBeGreaterThan(0);
+    expect(problems).toEqual([]);
+});
+
 test('objects on different lattices resolve by priority: the 1 cm bucket in the 5 cm paw (#107)', async ({ page }) => {
     // the Epic 1 scripted River Lab: the beaver walks its loop with the bucket hanging from its paw
     const problems = await boot(page, '?level=lab&props=scripted&t=4&noui');
