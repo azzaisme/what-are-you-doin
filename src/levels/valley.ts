@@ -24,6 +24,7 @@
  * Pure module (no engine).
  */
 
+import { SKID_HALF } from '../assets/props.ts';
 import { BARRIER_HALF } from '../assets/road-closure.ts';
 import type { RoadClosureSpec } from '../sim/hazard-road.ts';
 import { crossingFrame } from '../sim/hazards.ts';
@@ -97,6 +98,7 @@ import {
     yardSurfaceMaterial
 } from './timber-yard.ts';
 import { waterButt } from './water-butt.ts';
+import { hoistPieces } from './winch.ts';
 
 // ------------------------------------------------------------------------------- the route frame
 
@@ -145,6 +147,15 @@ export const GORGE = { u: 85, hw: 2.8, pierHalfU: 0.6, pierHalfT: 1.3 };
 const gorgeU = (t: number) => GORGE.u + 1.2 * Math.sin(0.06 * t);
 /** The works' retaining wall: the lower yard at 3.8 m, the upper at 5.3 m. */
 export const WALL = { u: 118, low: 3.8, high: 5.3 };
+/** Where the works' loading skid lies at the start (#86): its middle, in the lower yard. */
+export const WORKS_SKID = { u: 111.5, t: 4 };
+/** How far out past the wall's face the works hoist's drum hangs (m, along the road). */
+const WORKS_DRUM_OUT = -0.4;
+/** The hoist frame: its posts this far behind the drum, and either side of the skid's line (m). */
+const WORKS_HOIST_BACK = 0.9;
+const WORKS_HOIST_HALF = 1.0;
+/** The works winch's drum height (m): a hoist frame over the lip, so the rope lifts the skid's end. */
+const WORKS_DRUM_HEIGHT = 2.0;
 /** The crevasse across the mountain road. */
 export const CREVASSE = { u: 170, hw: 1.2, bed: -0.35 };
 const crevasseU = (t: number) => CREVASSE.u + 0.8 * Math.sin(0.07 * t);
@@ -607,6 +618,8 @@ function valleyPieces(): StaticPiece[] {
     // ---- 5: the old industrial works
     // the retaining wall's concrete coping along the road, and a fallen ramp's rubble (low)
     P.push(piece('wall-coping', boxS(13, 0.08, 0.3), WALL.u + 0.2, WALL.high + 0.08, 0, concrete, { priority: 3 }));
+    // the works winch (#86), set back from the wall's lip in the upper yard, its rope down to the skid
+    P.push(...hoistPieces(WORKS_WINCH, WORKS_HOIST_BACK, WORKS_HOIST_HALF));
     for (const [ru, rtt, s] of [
         [WALL.u - 0.9, -3.2, 0.25],
         [WALL.u - 1.5, 2.4, 0.2],
@@ -1304,6 +1317,16 @@ const VALLEY_WINCH: WinchSpot = (() => {
     return { x: w.x, z: w.z, y: YARD_WINCH.y, yaw: YARD_WINCH.yaw + ROUTE_YAW };
 })();
 
+/**
+ * The works winch (#86): on the upper yard, set back from the retaining wall's lip in line with the
+ * loading skid below, its drum's axle across the road. Cranked, it hauls the skid's end up the wall
+ * and over the coping, and the skid leans there as a ramp.
+ */
+export const WORKS_WINCH: WinchSpot = (() => {
+    const w = routeToWorld(WALL.u - WORKS_DRUM_OUT, WORKS_SKID.t);
+    return { x: w.x, z: w.z, y: WALL.high, yaw: ROUTE_YAW, drumHeight: WORKS_DRUM_HEIGHT };
+})();
+
 /** The Timber Yard's logging stand and sawmill, where the yard is (area 1). */
 const VALLEY_FORESTRY: ForestryDef = (() => {
     const y = YARD_FORESTRY;
@@ -1451,6 +1474,8 @@ function valleyProps(): PropPlacement[] {
     const [cu, ct] = STAGING[2];
     for (let n = 0; n < 6; n++)
         P.push({ name: `crate-${n}`, pose: atUT(cu + (n % 3) * 0.7, ct + Math.floor(n / 3) * 0.8, 0.26, n * 0.3) });
+    // the works' loading skid (#86), flat in the lower yard, along the road, for the works winch
+    P.push({ name: 'skid', pose: atUT(WORKS_SKID.u, WORKS_SKID.t, SKID_HALF.y + 0.01, Math.PI / 2) });
     // the mountain: three beams and three planks
     const [mu, mt] = STAGING[3];
     for (let n = 0; n < 3; n++) P.push({ name: `beam-${9 + n}`, pose: atUT(mu - 0.45 + n * 0.45, mt, 0.08, 0, FLAT) });
@@ -1791,7 +1816,7 @@ export const valleyLevel: LevelDef = {
     },
     props: valleyProps(),
     forestry: VALLEY_FORESTRY,
-    winch: VALLEY_WINCH,
+    winches: [VALLEY_WINCH, WORKS_WINCH],
     hazards: { ...VALLEY_HAZARDS, roadClosure: VALLEY_ROAD_CLOSURE },
     rules: {
         objective: 'Bring water to the flower on the summit',

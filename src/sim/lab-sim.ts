@@ -182,8 +182,8 @@ export class LabSim {
     joints!: JointSystem;
     /** Ropes (#52; hazards, #75): rebuilt with the physics. */
     ropes!: RopeSystem;
-    /** The level's hand winch, if it has one (#52): rebuilt with the physics. */
-    winch: Winch | null = null;
+    /** The level's hand winches (#52; the works', #86): rebuilt with the physics. */
+    winches: Winch[] = [];
     private readonly winchEvents: WinchEvent[] = [];
     /** The drivable ute's physics (levels whose ute is 'drivable'), or null. */
     vehicle: UteVehicle | null = null;
@@ -452,9 +452,9 @@ export class LabSim {
         this.joints = new JointSystem(pw);
         this.ropes = new RopeSystem(pw);
         // (its hook never goes into the bucket: the bucket crosses only over what is built, #132)
-        this.winch = this.level.winch
-            ? new Winch(pw, this.ropes, this.level.winch, (id) => id !== this.bucket.id)
-            : null;
+        this.winches = (this.level.winches ?? []).map(
+            (spot) => new Winch(pw, this.ropes, spot, (id) => id !== this.bucket.id)
+        );
         this.seats.fill(-1);
         this.uteSafeSet = false;
         this.uteTipped = 0;
@@ -652,14 +652,15 @@ export class LabSim {
                 if (k === 0) this.driveInput = { ...NO_DRIVE };
             }
         }
-        if (this.winch) {
-            this.winch.step(
-                (k) =>
-                    this.playerActive(k)
-                        ? { x: this.players[k].x, y: this.players[k].y + EYE_HEIGHT, z: this.players[k].z }
-                        : null,
-                this.winchEvents
-            );
+        if (this.winches.length > 0) {
+            for (const w of this.winches)
+                w.step(
+                    (k) =>
+                        this.playerActive(k)
+                            ? { x: this.players[k].x, y: this.players[k].y + EYE_HEIGHT, z: this.players[k].z }
+                            : null,
+                    this.winchEvents
+                );
             this.winchMessages();
         }
         if (this.physicsProps) this.hazards.step(this);
@@ -677,6 +678,21 @@ export class LabSim {
         this.applyRules();
         const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
         this.physicsMs = t1 - t0;
+    }
+
+    /** The level's first winch (the Timber Yard's), or null: what the net and the drawing still show. */
+    get winch(): Winch | null {
+        return this.winches[0] ?? null;
+    }
+
+    /**
+     * A grab at the winches: carrying one's hook, it goes to that winch alone (a beaver carries one
+     * hook at a time); otherwise to the winch the player looks at. Whether a winch took it.
+     */
+    private winchGrab(i: number, eye: Vec3, yaw: number, pitch: number, held: number): boolean {
+        const carried = this.winches.find((w) => w.carrying === i);
+        if (carried) return carried.grab(i, eye, yaw, pitch, held, this.winchEvents);
+        return this.winches.some((w) => w.grab(i, eye, yaw, pitch, held, this.winchEvents));
     }
 
     /** Clicks of the winch's stalled ratchet so far (its sound). */
@@ -821,7 +837,7 @@ export class LabSim {
         const eye = { x: p.x, y: p.y + EYE_HEIGHT, z: p.z };
         if (
             cmd.action === ACTION_DROP &&
-            !this.winch?.drop(i, eye, cmd.yaw, cmd.pitch, pw.heldIdOf(i), this.winchEvents)
+            !this.winches.some((w) => w.drop(i, eye, cmd.yaw, cmd.pitch, pw.heldIdOf(i), this.winchEvents))
         )
             pw.release(i);
         if (cmd.action === ACTION_NAIL) this.joints.nail(eye, cmd.yaw, cmd.pitch, i, this.tick);
@@ -832,7 +848,7 @@ export class LabSim {
             // holding the axe, a grab at a tree or a log is a blow; with empty hands, at a tree, a bite;
             // a hanging bucket is set down rather than dropped (letGo), again while lowering drops it
             const held = pw.heldIdOf(i);
-            if (this.winch?.grab(i, eye, cmd.yaw, cmd.pitch, held, this.winchEvents)) {
+            if (this.winchGrab(i, eye, cmd.yaw, cmd.pitch, held)) {
                 // the winch: its hook taken, hooked into a piece, or its crank turned or let go
             } else if (held >= 0) {
                 if (this.forestry.strike(i, eye, p, cmd.yaw, cmd.pitch, held)) ev.missed = true;

@@ -33,6 +33,16 @@ export interface WinchSpot {
     y: number;
     /** The crank's side: the winch faces this way (rad, like a player's yaw). */
     yaw: number;
+    /**
+     * The drum's height above the ground (m; default WINCH.drumHeight): the works' hoist frame (#86)
+     * holds its drum up over the wall's lip, so the rope lifts what it hauls up the wall's face.
+     */
+    drumHeight?: number;
+}
+
+/** A winch's drum height above its ground (m). */
+export function drumHeightOf(s: WinchSpot): number {
+    return s.drumHeight ?? WINCH.drumHeight;
 }
 
 export const WINCH = {
@@ -103,7 +113,7 @@ export class Winch {
 
     /** The drum's centre (world): where the rope leaves the winch. */
     get drum(): Vec3 {
-        return { x: this.spot.x, y: this.spot.y + WINCH.drumHeight, z: this.spot.z };
+        return { x: this.spot.x, y: this.spot.y + drumHeightOf(this.spot), z: this.spot.z };
     }
 
     get hooked(): number {

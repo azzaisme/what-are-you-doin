@@ -77,7 +77,7 @@ import { initPhysics } from './sim/physics/world.ts';
 import { ANIM_MAX } from './sim/snapshots.ts';
 import { WATER } from './sim/water.ts';
 import { weatherCovers, weatherFog } from './sim/weather.ts';
-import { WINCH, decodeWinchRope, encodeWinchRope } from './sim/winch.ts';
+import { decodeWinchRope, drumHeightOf, encodeWinchRope } from './sim/winch.ts';
 import type { WinchRopeEnd } from './sim/winch.ts';
 import type { CameraControlsApi } from './types/engine-scripts.ts';
 import { CreditsPanel } from './ui/credits.ts';
@@ -1836,7 +1836,7 @@ function updateNails(time: number): void {
 
 /** The winch's rope (Epic 5, #52): the host's own, or what it sent a guest. */
 function updateWinchRope(time: number): void {
-    const w = level.winch;
+    const w = level.winches?.[0];
     let end: WinchRopeEnd | null = null;
     if (guestSession) end = guestSession.winchRope;
     else if (sim.winch) {
@@ -1847,7 +1847,7 @@ function updateWinchRope(time: number): void {
             sim.avatars.length
         );
     }
-    const drum = w ? { x: w.x, y: w.y + WINCH.drumHeight, z: w.z } : null;
+    const drum = w ? { x: w.x, y: w.y + drumHeightOf(w), z: w.z } : null;
     winchRope.update(drum, end, sim.ring, time, (k) => (k < sim.avatars.length ? sim.avatars[k].slot : -1));
 }
 
