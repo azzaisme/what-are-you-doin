@@ -1,5 +1,39 @@
 # Progress log
 
+## The Valley in fewer draws: whole tile columns (2026-12-03, Epic 10, #109)
+
+**What changed.** A static render unit on the near lattices is now a whole tile column: 6.4 m across and 51.2 m tall, from 12.8 m below the origin. Every level lies inside that, so a tile is one unit, at most three draws (one per surface class). Before, it was 3.2 m tall, three to four units a tile in the Valley. The far lattice's units are 25.6 m columns of the same height (they were 12.8 m tall). Code: `src/voxels/dirty.ts` (`STATIC_REGION`, `SLAB`, `collectDirty`), `src/workers/voxel-service.ts` (meshing a column, split-out slabs, unit bounds), `src/voxels/mesher.ts` (`skip`), `src/render/voxel-renderer.ts` (`setBounds`).
+
+- **The same faces.** Units are meshed as 1.6 m cubes from their corner, and the column's base, its height and the slab are multiples of that, so the faces are exactly those of the old 3.2 m units; only how they are grouped into draws changed.
+- **Hot slabs.** A moving object sinking into the ground changes which static faces show, so its unit is re-meshed and re-uploaded. A whole column costs more to re-mesh than a 3.2 m unit, so the first time that happens in a 3.2 m slab of a column, the slab is split out into a unit of its own and stays split until its tile is let go; later changes re-mesh only the slab, and the column skips the slab's cells.
+- **Bounds.** A column's box spans only its 3.2 m bands with faces (12.8 m on the far lattice), as the old units did together, so culling and the shadow cascades fit to the same heights.
+
+**Measured.**
+
+- Browser (`tests/e2e/smoke.spec.ts`, the Valley at the start, settled, 57 tiles built, 1280 × 720, SwiftShader), on feec62f and this change: **1,845 draw calls and 550 drawables before; 1,213, 1,214 and 1,234 draw calls and 335–339 drawables after** (three runs), about a third fewer. The test's ceilings are the highest run plus 2% (1,259 and 346). Triangles drawn: 1,311,430 before; 1,310,938, 1,310,986 and 1,310,998 after (the same faces; moving objects vary between runs).
+- **The first sink costs more, once.** The first time an object sinks into a slab, its whole column is re-meshed without the slab and the slab is meshed on its own, so that one frame uploads more than a 3.2 m unit did: up to about 1.8 times, in the audit of this change (the Valley, 2,853 KB before against 5,177 KB on that frame). Every later change in that slab re-meshes only the slab.
+- **Bounds reach the renderer.** The same browser test checks, for every static unit in the Valley (near and far), that the box the renderer culls and fits shadows to covers what the unit draws and reaches at most one band (3.2 m near, 12.8 m far) beyond it each way. Without `setBounds` every column keeps its whole 51.2 m box, and the test fails (a box 11.9 m beyond what its unit draws).
+- Node (`node scripts/bench-units.ts`, 5 cm): the forest at High radius 131 tiles in 131 units and 186 meshes (Low: 65, 65, 91); the works at High 119, 119, 204 (Low: 57, 57, 112); a plank dragged through the ground re-meshes 1.70 static units a frame; the far lattice 100 units and 156 meshes for the whole map.
+- `tests/unit/render-units.test.ts`: the same faces as the 3.2 m units in under half the meshes (forest, Low radius); a slab an object sinks into is split out once and then only it re-meshes; a split-out slab goes with its tile; the far lattice's columns; every column's box spans exactly its bands with faces (the shadow casters' boxes).
+
+**Pixels, a repeatable gate** (`scripts/verify-pixels.mjs` with `scripts/verify-pixels-109.json`: the River Lab from 3 views, the Timber Yard from 2, the Valley from 2 and first person in the yard; frozen, 480 × 270, SwiftShader; feec62f against this change):
+
+- **Shadows off, byte for byte:** 6 of 8 frames are identical. The other two differ in 1 pixel each (yard-0 by 5 levels, yard-fp-0 by 3), and in both that pixel changes when the base itself draws the same meshes in another order (`--sort none`): a depth tie at a triangle edge between faces that are the same, now in one mesh instead of two. `compare … --order <base captured with --sort none>` passes with 0 pixels unexplained.
+- **Shadows on, bounded:** at most 120 of 129,600 pixels differ (lab-2, largest by 20 levels; lab-1: 47), every one of them a pixel the sun's shadow changes in either build (`--shadows <base no-shadows> <head no-shadows> --max-fraction 0.001`): the cascades are fitted to the units' boxes, which are now grouped differently. The 0.1% bound is fitted to the worst frame observed (120 px, 0.093%), not derived from anything.
+- Each build captured twice is identical to itself.
+
+```
+node scripts/verify-pixels.mjs capture <base> b-ns scripts/verify-pixels-109.json --no-shadows
+node scripts/verify-pixels.mjs capture <head> h-ns scripts/verify-pixels-109.json --no-shadows
+node scripts/verify-pixels.mjs capture <base> b-ns-uns scripts/verify-pixels-109.json --no-shadows --sort none
+node scripts/verify-pixels.mjs capture <base> b scripts/verify-pixels-109.json
+node scripts/verify-pixels.mjs capture <head> h scripts/verify-pixels-109.json
+node scripts/verify-pixels.mjs compare b-ns h-ns --order b-ns-uns
+node scripts/verify-pixels.mjs compare b h --shadows b-ns h-ns --max-fraction 0.001
+```
+
+**The measuring tour for real hardware: `?bench`.** It is a tool, not a gate: these numbers mean something only on the device being measured (frame times in a headless software renderer are not representative). To run it on a phone, open the game with `?bench` added to the address (for the Valley: `?level=valley&bench`; `&benchS=10` measures 10 s a spot instead of 6) and leave the phone alone. It visits the start and each journey stage's restart point (the Valley's seven areas), waits at each until the near world stops streaming, then measures draw calls, frame time (average and 95th percentile), main-thread mesh upload per voxel frame, triangles and near tiles. The results appear in a box on the page with a Copy button (and in the console). `tests/unit/bench-tour.test.ts` and a browser test check that the tour visits its spots and shows its results.
+
 ## Ice on the mountain road (2026-12-03, Epic 9, #86)
 
 The Mountain Approach's two climbing pitches now have ice on the road: two patches, u 150–162 and
