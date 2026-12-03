@@ -282,6 +282,91 @@ clients. This chunk is tests only: no game code changed.
   `placePlayer` casts from just above the terrain, which over the creek is the creek bed, below the
   abutment; the tests stand them on its top by hand.
 
+## Split screen for up to four players on one screen (2026-11-23, Epic 10, #22)
+
+Local co-op used to stop at two players. Now up to four can share one screen. It's still one
+world and one simulation, with a view per player.
+
+### What changed for players
+
+- **Plug in up to four controllers.** Each new pad that presses a button joins as the next player
+  (P2, P3, P4), and the screen splits:
+    - two players: top and bottom;
+    - three players: player 1 across the top, players 2 and 3 side by side below;
+    - four players: quarters.
+- **Each view has its own crosshair, prompt and coloured P-label**, placed inside that view.
+  Thin lines divide the views.
+- **Unplugging a pad** removes that player's view and body. Players after them move up one place,
+  so the screen never shows a gap. If player 1's pad leaves, player 1 stays (they still have the
+  keyboard and mouse).
+- A fifth pad is ignored. Online guests stay at one view, as before.
+
+### Tests (actual)
+
+| Test                                                                                                                                                                                                                                                                                                                                                                        | Result         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `tests/unit/local-players.test.ts`: four pads join; a fifth is refused; a middle pad leaving moves the rest up; player 1 leaving keeps the others in place; rejoin                                                                                                                                                                                                          | pass           |
+| `tests/e2e/split-screen.spec.ts`: four views are each lit and each different; four crosshairs at the quarter centres; P1–P4 each inside their quarter; players 2, 3 and 4 each walk on their own commands while the others stay put; the three-view layout; back to one view with the extra bodies gone (the voxel objects back to the count with one player) and no errors | pass (2.1 min) |
+| Existing two-player co-op and split-screen nail-outline tests                                                                                                                                                                                                                                                                                                               | pass           |
+
+### Cost per extra view (measured in this container)
+
+The yard at low quality, 1280×720, after 12 s at each count. The container draws with a software
+GPU (SwiftShader), so its frame times aren't real-hardware numbers. Draw calls are the fair
+comparison.
+
+| Views | Draw calls | Avg frame (software GPU) |
+| ----- | ---------- | ------------------------ |
+| 1     | 2007       | 1269 ms                  |
+| 2     | 2624       | 1316 ms                  |
+| 3     | 3666       | 1396 ms                  |
+| 4     | 4745       | 1490 ms                  |
+
+Each extra view adds about 600–1100 draw calls, because each view culls and draws the scene
+again. Going back to one view returned to 2029 draw calls.
+
+**Where it goes: the sun's shadows.** The engine draws the sun's shadow map again for every camera.
+A second run, averaging 5 samples at each count, with the sun's shadows switched on and off:
+
+| Views | Yard, shadows on | Yard, shadows off | Valley, shadows on | Valley, shadows off |
+| ----- | ---------------- | ----------------- | ------------------ | ------------------- |
+| 1     | 1991             | 727               | 1529               | 825                 |
+| 2     | 2443             | 1052              | 1362               | 988                 |
+| 3     | 3286             | 1343              | 1539               | 1165                |
+| 4     | 4137             | 1612              | 1530               | 1178                |
+
+On the yard, about two thirds of the draw calls are shadows. Four views without them (1612) cost
+less than one view with them (1991). The Valley's shadow count barely grows with views; its
+shadowed ground near the camera is already merged into few pieces. Four views on a real phone GPU
+are untested.
+
+**What changed for it: fewer shadow cascades at three and four views.** One or two views keep
+each preset's shadows exactly as before.
+
+- **Low:** three views draw one cascade instead of two; four views draw no sun shadows.
+- **High:** three and four views draw two cascades instead of three.
+- There is no cap on the number of views.
+
+Yard, Low, draw calls (averaged over 5 samples):
+
+| Views | 2 cascades | 1 cascade | Off  | Now               |
+| ----- | ---------- | --------- | ---- | ----------------- |
+| 1     | 1991       | 1515      | 727  | 1991 (2 cascades) |
+| 2     | 2443       | 1840      | 1052 | 2443 (2 cascades) |
+| 3     | 3286       | 2525      | 1343 | 2525 (1 cascade)  |
+| 4     | 4137       | 3188      | 1612 | 1612 (off)        |
+
+Four views with one cascade still cost 1.6 times one view, so four views on Low go without.
+
+Cutting each view's draw calls (#109) pays again for every view: shadows are drawn per camera.
+No phone GPU was measured.
+
+Tests:
+
+- `tests/unit/split-shadows.test.ts`: one and two views keep each preset unchanged; three and four
+  views on each preset.
+- The four-view browser test reads the sun's settings at 1, 2, 4, 3 and back to 1 views on Low.
+
 ## Foot detours over three Valley crossings, and the bucket still has to go over the bridge (2026-11-27, Epic 9, #87)
 
 Three narrow paths now go round the Valley's crossings, for beavers on foot:
