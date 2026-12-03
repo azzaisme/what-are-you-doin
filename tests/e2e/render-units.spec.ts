@@ -142,11 +142,13 @@ test('the Valley, walked twice from stage start to stage start: no emptied unit 
     );
     // none left empty: each emptied unit freed once it has been empty for DYNAMIC_EMPTY_MS
     expect(end.pendingEmpty).toBe(0);
-    // and as many as there are things to draw there: the world is live (the beaver wanders, props
-    // settle, and the two visits are hundreds of ticks apart), so within 5, not to the unit; where
-    // they had piled up to 251 they are back by the start count. The exact return to the starting
-    // count is pinned in tests/unit/dynamic-units.test.ts, where nothing else moves.
-    expect(Math.abs(end.dynamicUnits - start.dynamicUnits)).toBeLessThanOrEqual(5);
+    // and as many as there are things to draw there: where they had piled up to 251 they are back by
+    // the start count. Measured with particles in a unit of their own (#161): back to the start
+    // count in all 8 runs (made 150, freed 150 each); the one unit not in the start set was the
+    // windsock, swung from one region into the next. Before, particle cells left in more regions
+    // than at the start ended 4 to 9 over in 6 runs (129e6e0, e35914f; at e35914f 31 of 32 extra
+    // units held only particles). Within 1, for the windsock. The exact return is pinned in tests/unit/dynamic-units.test.ts.
+    expect(Math.abs(end.dynamicUnits - start.dynamicUnits)).toBeLessThanOrEqual(1);
     expect(end.unitsDestroyed - start.unitsDestroyed, 'units were freed on the way').toBeGreaterThan(0);
     // the player's own body left its units here and came back into them
     const g = await lab(page, (l) => l.verifyGrid());
@@ -167,14 +169,14 @@ async function churn(page: Page, seconds: number): Promise<{ made: number; freed
 }
 
 // Measured: freed at once, an emptied unit was made again about 14 times a second here; kept 2 s
-// (DYNAMIC_EMPTY_MS), about 6.5; kept 5 s, 4.9; kept 10 s, 3.2. What drifts into new units in the
-// idle yard is the particle cells (wind-blown leaves and dust: 640 of the new units' contents over
-// 30 s, against 14 for the windsock swinging over a border, and nothing else), so a longer wait only
-// trades memory for the same flow. The guard is that rate staying under 10 a second. It is a
-// coarse one: freed at once, the idle yard measured 9.6 a second on another machine (the ute phase
-// still caught it). The robust guard against freeing too soon is the jiggle test in
+// (DYNAMIC_EMPTY_MS), about 6.5. What drifted into new units in the idle yard was the particle
+// cells (wind-blown leaves and dust: 640 of the new units' contents over 30 s, against 14 for the
+// windsock swinging over a border, and nothing else). Particles now draw in one unit of their own
+// (#161): over 3 runs the idle yard made 0.16 a second and freed 0.13-0.16, the ute 0.16-0.17 both
+// (e35914f, before: 6.84 / 7.82 and 7.82 / 7.78). The guard is under 1 a second, about 6 times the
+// highest run. The robust guard against freeing too soon is the jiggle test in
 // tests/unit/dynamic-units.test.ts (freed at once: 598 made and freed in 300 frames, against 2).
-test('the idle yard, then the ute idling across a unit border: units made and freed under 10 a second', async ({
+test('the idle yard, then the ute idling across a unit border: units made and freed under 1 a second', async ({
     page
 }) => {
     test.setTimeout(600_000);
@@ -192,8 +194,8 @@ test('the idle yard, then the ute idling across a unit border: units made and fr
             `the ute idling across a border ${ute.made.toFixed(2)} / ${ute.freed.toFixed(2)}`
     );
     for (const c of [idle, ute]) {
-        expect(c.made).toBeLessThan(10);
-        expect(c.freed).toBeLessThan(10);
+        expect(c.made).toBeLessThan(1);
+        expect(c.freed).toBeLessThan(1);
     }
     expect(problems).toEqual([]);
 });
