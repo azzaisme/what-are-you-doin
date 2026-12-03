@@ -9,8 +9,9 @@
 import { Color, Entity, Script, Vec2, Vec3 } from 'playcanvas';
 import { CameraControls } from 'playcanvas/scripts/esm/camera-controls.mjs';
 
+import type { VoxelAsset } from './assets/asset.ts';
 import { BEAVER_ARM_REACH, BEAVER_LEAN, BEAVER_WALK_AMOUNT, BEAVER_WALK_PHASE } from './assets/beaver.ts';
-import { CELL_TIERS, assetTier, tierCellCm } from './assets/cell-tier.ts';
+import { CELL_TIERS, assetBounds, assetTier, tierCellCm } from './assets/cell-tier.ts';
 import type { CellTier } from './assets/cell-tier.ts';
 import { SAW_MODE, TREE_CUT, TREE_SWAY, TREE_TILT_X, TREE_TILT_Z } from './assets/forestry.ts';
 import { BUCKET_CAPACITY } from './assets/props.ts';
@@ -276,6 +277,17 @@ const smooth = new SmoothRenderer(app, scene.worldLayer, lanes.find((l) => l.wor
 let smoothBuild: Promise<void> | null = null;
 let smoothBuildMs = 0;
 let smoothParticleSource = 0;
+/** How far an asset's parts reach from its root at rest (m): the farthest corner of its bounds. */
+const reachOf = new Map<VoxelAsset, number>();
+function assetReach(a: VoxelAsset): number {
+    let r = reachOf.get(a);
+    if (r === undefined) {
+        const b = assetBounds(a);
+        r = Math.hypot(Math.max(-b.minX, b.maxX), Math.max(-b.minY, b.maxY), Math.max(-b.minZ, b.maxZ));
+        reachOf.set(a, r);
+    }
+    return r;
+}
 /** Tests: the next smooth build sends the worker level data that is not a level, so it fails. */
 let smoothBuildFault = false;
 function buildSmoothWorld(): Promise<void> {
@@ -2803,10 +2815,22 @@ window.__riverLab = {
         const objects = sim.entities.filter(
             (e) => e.asset.parts.length > 0 && e.visible && !/^tree-\d+$/.test(e.name) && (own < 0 || e.slot !== own)
         );
+        // a shown part lies within its asset's reach (its parts' farthest corner at rest) of the sim's
+        // pose for the object, with 0.5 m for motion between the render time and now
+        const misplaced = objects
+            .filter((e) => {
+                const reach = assetReach(e.asset) + 0.5;
+                const p = e.pose.p;
+                return smooth
+                    .shownPartPositions(e.name)
+                    .some((q) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) > reach);
+            })
+            .map((e) => e.name);
         return {
             static: smooth.staticShown(),
             objects: objects.length,
             missing: objects.filter((e) => smooth.visibleParts(e.name) === 0).map((e) => e.name),
+            misplaced,
             particles: smooth.lastParticles,
             particleTriangles: smooth.particleTriangles(),
             particleSource: smoothParticleSource

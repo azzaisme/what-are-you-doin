@@ -333,6 +333,18 @@ export class SmoothRenderer {
         return n;
     }
 
+    /** World positions of an object's parts shown now (tests: they are where the sim has the object). */
+    shownPartPositions(name: string): { x: number; y: number; z: number }[] {
+        const o = this.objects.find((x) => this.names.get(x.id) === name);
+        if (!o) return [];
+        return o.parts
+            .filter((p) => p.entity.enabled)
+            .map((p) => {
+                const v = p.entity.getPosition();
+                return { x: v.x, y: v.y, z: v.z };
+            });
+    }
+
     /** Particle cubes drawn now: the triangles of the particle meshes shown (12 a cube). */
     particleTriangles(): number {
         let n = 0;

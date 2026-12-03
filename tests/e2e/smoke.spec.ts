@@ -2034,6 +2034,7 @@ type VoxLab = Lab & {
         static: { units: number; triangles: number };
         objects: number;
         missing: string[];
+        misplaced: string[];
         particles: number;
         particleTriangles: number;
         particleSource: number;
@@ -2063,6 +2064,8 @@ async function expectSmoothWorld(page: Page, minStaticTriangles: number, particl
     expect(c.static.triangles).toBeGreaterThan(minStaticTriangles);
     expect(c.objects).toBeGreaterThan(0);
     expect(c.missing).toEqual([]);
+    // and every part shown is where the sim has its object
+    expect(c.misplaced).toEqual([]);
     if (particles) {
         // the scene makes particles (leaves on the wind), and they are drawn
         await page.waitForFunction(
@@ -2239,12 +2242,17 @@ test('Voxels: Off: the falling tree leans as a smooth tree and still sheds its n
     // the tell, read from the same channels: the static tree is hidden, the marker draws it leaning,
     // and its needles fall as particles
     let needles = 0;
+    let drawn = { particles: 0, particleTriangles: 0 };
     for (let i = 0; i < 40 && needles === 0; i++) {
         await page.waitForTimeout(250);
-        const m = await vox(page, (l) => l.voxels().particleMaterials);
-        needles = (m['pine-needle'] ?? 0) + (m['pine-needle-light'] ?? 0);
+        const m = await vox(page, (l) => ({ materials: l.voxels().particleMaterials, coverage: l.smoothCoverage() }));
+        needles = (m.materials['pine-needle'] ?? 0) + (m.materials['pine-needle-light'] ?? 0);
+        drawn = m.coverage;
     }
     expect(needles).toBeGreaterThan(0);
+    // in the same frame, every particle is drawn: a cube (12 triangles) each, needles among them
+    expect(drawn.particles).toBeGreaterThanOrEqual(needles);
+    expect(drawn.particleTriangles).toBe(12 * drawn.particles);
     expect(await vox(page, (l) => l.smoothStand(1))).toEqual({ tree: false, stump: false });
     expect(await vox(page, (l) => l.smoothParts('tree-1'))).toBeGreaterThan(3);
     await page.screenshot({ path: 'test-results/voxels-off-falling-tree.png' });

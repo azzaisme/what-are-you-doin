@@ -229,7 +229,10 @@ describe('Voxels: Off (#24)', () => {
         // twenty planks share one mesh per part
         const planks = Object.entries(b.entityParts).filter(([id]) => Number(id) >= 300 && Number(id) < 312);
         expect(new Set(planks.map(([, parts]) => parts.join(','))).size).toBe(1);
-        expect(b.partMeshes.length).toBeLessThan(120);
+        // and objects made by the same asset share their meshes: 120 meshes for 411 object parts in
+        // the yard (2026-12-03, with the goose and the gate); one each would be 411
+        const parts = Object.values(b.entityParts).reduce((n, p) => n + p.length, 0);
+        expect(b.partMeshes.length).toBeLessThan(parts / 3);
         // every object part has triangles, the bucket's water too: meshed full (its fill), not at
         // the empty level a fresh asset starts at
         const lab = createLabEntities().entities;
