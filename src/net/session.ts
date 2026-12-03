@@ -220,13 +220,29 @@ export class HostSession {
     /** Bytes of the last nail section sent (0: none). */
     lastNailBytes = 0;
     /** Lists what moved lately and refreshes the rest in turn, within the room's size limit. */
-    private readonly encoder = new SnapshotEncoder();
+    private encoder = new SnapshotEncoder();
     /** The nails, ack-listed like the entities (NET_PROTOCOL 4). */
-    readonly nailSync = new NailSyncEncoder();
+    nailSync = new NailSyncEncoder();
     /** Whether the last update carried a nail section (an empty one then clears the field). */
     private nailsSent = false;
-    /** guest peer id -> the nail-reset count it last showed (a change: send it every nail again) */
-    private readonly nailResets = new Map<string, number>();
+    /**
+     * guest peer id -> its nail generation: bumped when the host drops what it knew of that guest's
+     * nails (the guest went quiet, or asked); the guest resets on it and confirms (`nrs`), and is
+     * listed for again only then
+     */
+    private readonly nailGen = new Map<string, number>();
+    /** guest peer id -> the reset requests it has made (`nrq`: its host went missing and came back) */
+    private readonly nailRequests = new Map<string, number>();
+    /** guest peer id -> its page's nail nonce (`ns`): another page under the same id starts again */
+    private readonly nailPages = new Map<string, number>();
+    /** The generations last published (`ng`), as JSON. */
+    private nailGenSent = '';
+    /**
+     * Restarts of the level while hosting: the tick starts again from 0, so every guest starts its
+     * snapshots and nails again, and acknowledgements of an older run don't count.
+     */
+    private run = 0;
+    private lastPublished = -1;
     /** How long a dropped guest's player is kept (tests shorten it). */
     rejoinGraceTicks = REJOIN_GRACE_TICKS;
     /** The winch's rope as last sent (Epic 5, #52). */
@@ -289,11 +305,22 @@ export class HostSession {
         const back: number[] = [];
         for (const g of guests) {
             const ak = g.state.ak;
-            // a guest that reset its nails (it rejoined) is sent every nail again, before its acks count
-            const nr = typeof g.state.nr === 'number' ? g.state.nr : 0;
-            if ((this.nailResets.get(g.id) ?? 0) !== nr) this.nailSync.forget(g.id);
-            this.nailResets.set(g.id, nr);
-            if (typeof ak === 'number' && Number.isInteger(ak) && ak >= 0) {
+            // a guest whose host went missing and came back asks to be sent every nail again
+            const nrq = typeof g.state.nrq === 'number' ? g.state.nrq : 0;
+            const ns = typeof g.state.ns === 'number' ? g.state.ns : 0;
+            const page = this.nailPages.get(g.id);
+            if (page !== undefined && page !== ns) {
+                // another page under this id: nothing it has is known
+                this.nailRequests.set(g.id, nrq);
+                this.resetNails(g.id);
+            } else if ((this.nailRequests.get(g.id) ?? 0) !== nrq) {
+                this.nailRequests.set(g.id, nrq);
+                this.resetNails(g.id);
+            }
+            this.nailPages.set(g.id, ns);
+            // (an acknowledgement of a snapshot from before a restart does not count)
+            const run = typeof g.state.akr === 'number' ? g.state.akr : 0;
+            if (run === this.run && typeof ak === 'number' && Number.isInteger(ak) && ak >= 0) {
                 if (this.acks.get(g.id) !== ak) {
                     this.encoder.ack(g.id, ak);
                     this.nailSync.ack(g.id, ak);
@@ -439,6 +466,12 @@ export class HostSession {
         return undefined;
     }
 
+    /** Forgets what a guest has of the nails: it resets on the host's word, then gets them all again. */
+    private resetNails(guest: string): void {
+        this.nailSync.forget(guest);
+        this.nailGen.set(guest, (this.nailGen.get(guest) ?? 0) + 1);
+    }
+
     /** Call after every simulation step: publishes a snapshot every SNAPSHOT_EVERY ticks. */
     afterStep(hud: (slot: number) => HudSlot): void {
         const sim = this.sim;
@@ -452,6 +485,14 @@ export class HostSession {
         // held places expire and waiting newcomers time out without any network event
         if (this.dropped.size || this.waiting.size) this.reconcile();
         if (sim.tick % SNAPSHOT_EVERY !== 0) return;
+        // the level restarted (the tick went back): everything is sent again, as a new run
+        if (sim.tick < this.lastPublished) {
+            this.run++;
+            this.encoder = new SnapshotEncoder();
+            this.nailSync = new NailSyncEncoder();
+            this.acks.clear();
+        }
+        this.lastPublished = sim.tick;
         const now = this.now();
         this.sentAt.set(sim.tick, now);
         for (const [t, at] of this.sentAt) if (now - at > LAG_WINDOW_MS || t > sim.tick) this.sentAt.delete(t);
@@ -464,6 +505,19 @@ export class HostSession {
             huds.push(row);
         }
         const extra: Record<string, unknown> = {};
+        if (this.run > 0) extra.run = this.run;
+        // the nail generations of the guests here (none until one is reset)
+        const peers = this.ch.peers();
+        const gens: Record<string, number> = {};
+        for (const p of peers) {
+            const gen = this.nailGen.get(p.id);
+            if (!p.isMe && gen) gens[p.id] = gen;
+        }
+        const gensKey = JSON.stringify(gens);
+        if (gensKey !== this.nailGenSent) {
+            extra.ng = gensKey === '{}' ? null : gens;
+            this.nailGenSent = gensKey;
+        }
         // the winch's rope, only when it changes (taken, hooked, wound in)
         if (sim.winch) {
             const index = new Map(sim.entities.map((e, i) => [e.id, i]));
@@ -494,9 +548,11 @@ export class HostSession {
         const chars = PRESENCE_LIMIT - PRESENCE_MARGIN - used;
         const players = sim.players;
         // every guest of this version: playing, watching a full game, or waiting to rejoin
-        const guests = this.ch
-            .peers()
-            .filter((p) => !p.isMe && p.state.role === 'guest' && p.state.v === NET_PROTOCOL)
+        const guestPeers = peers.filter((p) => !p.isMe && p.state.role === 'guest' && p.state.v === NET_PROTOCOL);
+        const guests = guestPeers.map((p) => p.id);
+        // nails are listed for a guest once it has confirmed its latest reset (none: generation 0)
+        const nailGuests = guestPeers
+            .filter((p) => (typeof p.state.nrs === 'number' ? p.state.nrs : 0) === (this.nailGen.get(p.id) ?? 0))
             .map((p) => p.id);
         const nearest = (i: number) => {
             const p = sim.entities[i].pose.p;
@@ -512,7 +568,7 @@ export class HostSession {
             (c) => sim.joints.strainLevel(c)
         );
         const nailShare =
-            this.nailSync.mustBytes(guests) + Math.min(this.nailSync.pendingRecordBytes(guests), NAIL_RESERVE);
+            this.nailSync.mustBytes(nailGuests) + Math.min(this.nailSync.pendingRecordBytes(nailGuests), NAIL_RESERVE);
         const bytes = this.encoder.encode(
             sim.tick,
             sim.entities,
@@ -523,10 +579,12 @@ export class HostSession {
         // the nails take what the entities left
         const nails = this.nailSync.encode(
             sim.tick,
-            guests,
+            nailGuests,
             snapshotBudget(chars - base64Chars(bytes.length)),
             nearest
         );
+        // guests that went quiet too long start again (the next update tells them)
+        for (const g of this.nailSync.takeDropped()) this.nailGen.set(g, (this.nailGen.get(g) ?? 0) + 1);
         const nailsEmpty = nails.length === NAIL_HEADER_BYTES;
         if (!nailsEmpty) extra.nl = toBase64Chunks(nails);
         else if (this.nailsSent) extra.nl = null; // (presence keeps a field until it is cleared)
@@ -590,7 +648,7 @@ export class GuestSession {
     readonly hostId: string;
     private readonly sim: LabSim;
     private readonly ch: NetChannel;
-    private readonly decoder: SnapshotDecoder;
+    private decoder: SnapshotDecoder;
     private readonly unsub: () => void;
     private lastChunks = '';
     private input: GuestInput = emptyInput();
@@ -604,8 +662,12 @@ export class GuestSession {
     /** The host's nails this guest has (display data: nail heads not yet arrived are not drawn). */
     private readonly nailDecoder = new NailSyncDecoder();
     private lastNails = '';
-    /** Times this guest has reset its nails (it tells the host, which then sends them all again). */
-    private nailResets = 0;
+    /** Times this guest has asked to be sent every nail again (`nrq`: its host went missing). */
+    private nailRequests = 0;
+    /** The host's nail generation for this guest that it has reset to (`ng`, confirmed as `nrs`). */
+    private nailGen = 0;
+    /** The host's run (a level restart starts a new one): snapshots and nails start again. */
+    private run = 0;
 
     get nails(): NailMark[] {
         return this.nailDecoder.marks();
@@ -648,7 +710,14 @@ export class GuestSession {
         sim.ring.clear();
         this.unsub = ch.onChange(() => this.receive());
         const token = opts.token && readToken(opts.token);
-        ch.setState({ role: 'guest', v: NET_PROTOCOL, in: this.input, ...(token ? { rj: token } : {}) });
+        // (a page of its own: a new page under an old id is sent every nail, whatever the old one had)
+        ch.setState({
+            role: 'guest',
+            v: NET_PROTOCOL,
+            in: this.input,
+            ns: Math.floor(Math.random() * 0x7fffffff),
+            ...(token ? { rj: token } : {})
+        });
         this.receive();
     }
 
@@ -684,14 +753,12 @@ export class GuestSession {
             return;
         }
         if (this.lostAt !== null) {
-            // back after the host went missing: its nail acks for this guest may be gone, so start
-            // from nothing and say so (the host sends every nail again). (lostAt is cleared first:
-            // setting state calls back into receive.)
+            // back after the host went missing: it may have dropped what it knew of this guest's
+            // nails, so ask for them all again (it answers with a new generation, below). (lostAt
+            // is cleared first: setting state can call back into receive.)
             this.lostAt = null;
-            this.nailDecoder.reset();
-            this.lastNails = '';
-            this.nailResets++;
-            this.ch.setState({ nr: this.nailResets });
+            this.nailRequests++;
+            this.ch.setState({ nrq: this.nailRequests });
             return this.receive();
         }
         const st = h.state;
@@ -702,6 +769,27 @@ export class GuestSession {
         if (st.layout !== this.layout || (st.v !== undefined && st.v !== NET_PROTOCOL)) {
             this.incompatible = true;
             return;
+        }
+        // the host restarted the level: its ticks start again, so do this guest's snapshots and nails
+        const run = num(st.run);
+        if (run !== this.run) {
+            this.run = run;
+            this.decoder = new SnapshotDecoder(this.sim.entities.length);
+            this.sim.ring.clear();
+            this.newestTick = -1;
+            this.offset = null;
+            this.lastChunks = '';
+            this.nailDecoder.reset();
+            this.lastNails = '';
+        }
+        // the host dropped what it knew of this guest's nails: start again from nothing, and say so
+        const gens = st.ng && typeof st.ng === 'object' ? (st.ng as Record<string, unknown>) : {};
+        const gen = num(gens[this.ch.me]);
+        if (gen !== this.nailGen) {
+            this.nailGen = gen;
+            this.nailDecoder.reset();
+            this.lastNails = '';
+            this.ch.setState({ nrs: gen });
         }
         const slots = st.slots && typeof st.slots === 'object' ? (st.slots as Record<string, unknown>) : {};
         const mine = slots[this.ch.me];
@@ -768,7 +856,7 @@ export class GuestSession {
         if (!this.decoder.apply(bytes, this.sim.ring)) return;
         this.received++;
         this.newestTick = tick;
-        this.ch.setState({ ak: tick });
+        this.ch.setState({ ak: tick, akr: this.run });
         // clock: the host's tick now is about (tick) at this arrival time
         const est = tick - (this.now() / 1000) * SIM_HZ;
         if (this.offset === null || est - this.offset > 6 || this.offset - est > 30) this.offset = est;

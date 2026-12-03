@@ -7,13 +7,22 @@
  * - **Listed** until every guest of this version has acknowledged a snapshot that listed it in its
  *   current state (geometry and strain). A settled structure costs nothing per update.
  * - **Must-sends** go first, every update, until acknowledged: a nail gone (a break, a reset) as a
- *   tombstone, and a strain change of a nail every guest already has (3 bytes).
+ *   tombstone, and a strain change of a nail some guest already has (3 bytes; a guest that lacks the
+ *   nail ignores it, and gets the strain with the nail).
  * - **Records** (13 bytes) fill what is left: stalest first (never listed first), then nearest a
  *   player. A late joiner has acknowledged nothing, so it gets every nail, nearest structures first.
  *
- * Ids: the host numbers nails 0..65534 and reuses an id only after its tombstone has been
- * acknowledged by every guest and forgotten (the lowest free id first), so ids stay below the live
- * nails plus unacknowledged tombstones, and a guest never mistakes an old nail for a new one.
+ * Guests: a guest is known from its first update until it has gone `NAIL_STALE_TICKS` (3 s) without
+ * acknowledging anything, present or not (a frozen tab, a page that left, a peer that never acks).
+ * Then it is dropped: its acknowledgements are forgotten, and the session has it start again from
+ * nothing (`takeDropped`; it resets on the host's word before it is listed for again). A guest away
+ * for less keeps what it had, and is sent the tombstones it missed. Tombstones wait only for the
+ * known guests, and never more than `NAIL_TOMBSTONES_MAX`: past that, the guests still lacking the
+ * oldest are dropped. So what must be sent stays bounded whatever a guest does.
+ *
+ * Ids: the host numbers nails from 0 and reuses an id only after its tombstone has been
+ * acknowledged by every known guest and forgotten (the lowest free id first). Live nails are at
+ * most `NAIL.maxTotal` (160) and tombstones at most 256, so ids stay below 416: they cannot run out.
  *
  * Entity references (a, b) are indices in the simulation's entity list: the same on every device
  * running the same build (the session's layout hash checks it), and never reordered in a session.
@@ -37,6 +46,10 @@ const MAX_ID = 0xfffe;
 const MM = 0.001;
 /** Snapshots whose listings are remembered, to match acknowledgements against (as for entities). */
 const LISTED_KEPT = 128;
+/** A guest that acknowledges nothing for this long (ticks, 3 s) is dropped and starts again. */
+export const NAIL_STALE_TICKS = 180;
+/** Tombstones kept at most: past this, the guests still lacking the oldest are dropped. */
+export const NAIL_TOMBSTONES_MAX = 256;
 
 const clampI16 = (v: number) => Math.max(-32768, Math.min(32767, Math.round(v)));
 const level = (s: number) => Math.max(0, Math.min(2, Math.round(s)));
@@ -95,7 +108,9 @@ export class NailSyncEncoder {
     private epoch = 0;
     private strainOfKey = new Map<string, number>();
     last: NailSectionStats = { records: 0, strains: 0, gone: 0, deferred: 0 };
-    private prevGuests: string[] = [];
+    /** Guests known (present, or away for less than NAIL_STALE_TICKS) -> their last ack's tick. */
+    private readonly known = new Map<string, number>();
+    private dropped: string[] = [];
 
     /** The ids in use (live and tombstoned): what a guest could hold. */
     get idsInUse(): number {
@@ -111,6 +126,7 @@ export class NailSyncEncoder {
             this.free.sort((p, q) => q - p);
             return this.free.pop()!;
         }
+        // (cannot happen: ids stay below the live nails plus NAIL_TOMBSTONES_MAX)
         if (this.nextId > MAX_ID) throw new Error('nail ids exhausted');
         return this.nextId++;
     }
@@ -185,6 +201,7 @@ export class NailSyncEncoder {
      * game. Its acknowledgements are forgotten.
      */
     forget(guest: string): void {
+        this.known.delete(guest);
         for (const e of this.byId.values()) {
             e.has.delete(guest);
             e.strainHas.delete(guest);
@@ -192,8 +209,29 @@ export class NailSyncEncoder {
         for (const g of this.gone.values()) g.has.delete(guest);
     }
 
+    /** Drops a guest: it is forgotten, and the session has it start again (see takeDropped). */
+    private drop(guest: string): void {
+        this.forget(guest);
+        this.dropped.push(guest);
+    }
+
+    /** The guests dropped since the last call: each must reset its nails before it is listed for again. */
+    takeDropped(): string[] {
+        const d = this.dropped;
+        this.dropped = [];
+        return d;
+    }
+
+    /** Tombstones kept (some known guest still lacks them). */
+    get tombstones(): number {
+        return this.gone.size;
+    }
+
     /** A guest has the snapshot of `tick`: everything that snapshot's nail section listed. */
     ack(guest: string, tick: number): void {
+        const at = this.known.get(guest);
+        if (at === undefined) return; // (dropped: it starts again first)
+        this.known.set(guest, Math.max(at, tick));
         const l = this.listedAt.get(tick);
         if (!l) return;
         for (const r of l.records) {
@@ -212,13 +250,13 @@ export class NailSyncEncoder {
         }
     }
 
-    /** Bytes the must-sends take now (header included), for the guests given. */
+    /** Bytes the must-sends take now (header included): for the guests given and those still known. */
     mustBytes(guests: readonly string[]): number {
+        const all = [...new Set([...guests, ...this.known.keys()])];
         let n = NAIL_HEADER_BYTES;
-        for (const g of this.gone.values()) if (guests.some((x) => !g.has.has(x))) n += NAIL_GONE_BYTES;
-        for (const e of this.byId.values())
-            if (guests.every((x) => e.has.has(x)) && guests.some((x) => !e.strainHas.has(x))) n += NAIL_STRAIN_BYTES;
-        return n;
+        for (const g of this.gone.values()) if (all.some((x) => !g.has.has(x))) n += NAIL_GONE_BYTES;
+        for (const e of this.byId.values()) if (strainOwed(e, all)) n += NAIL_STRAIN_BYTES;
+        return Math.min(n, NAIL_HEADER_BYTES + NAIL_TOMBSTONES_MAX * NAIL_GONE_BYTES + 160 * NAIL_STRAIN_BYTES);
     }
 
     /** Bytes of the records some guest still lacks (what a reserve for nails would be spent on). */
@@ -234,25 +272,32 @@ export class NailSyncEncoder {
      * and nearest first. `near(a)` is the distance from entity index `a` to the nearest player.
      */
     encode(tick: number, guests: readonly string[], budget: number, near: (a: number) => number = () => 0): Uint8Array {
-        // a guest that has left starts from nothing if it comes back
-        for (const g of this.prevGuests) if (!guests.includes(g)) this.forget(g);
-        this.prevGuests = [...guests];
-        // tombstones every guest has are forgotten, and their ids free
+        // guests: known from their first update; dropped once they have acknowledged nothing for
+        // NAIL_STALE_TICKS, here or not
+        for (const g of guests) if (!this.known.has(g)) this.known.set(g, tick);
+        for (const [g, at] of this.known) if (tick - at > NAIL_STALE_TICKS) this.drop(g);
+        // too many tombstones: whoever still lacks the oldest is dropped
+        while (this.gone.size > NAIL_TOMBSTONES_MAX) {
+            const oldest = this.gone.values().next().value!;
+            for (const g of [...this.known.keys()]) if (!oldest.has.has(g)) this.drop(g);
+            this.gone.delete(oldest.id);
+            this.free.push(oldest.id);
+        }
+        const all = [...this.known.keys()];
+        // tombstones every known guest has are forgotten, and their ids free
         for (const [id, g] of this.gone)
-            if (guests.every((x) => g.has.has(x))) {
+            if (all.every((x) => g.has.has(x))) {
                 this.gone.delete(id);
                 this.free.push(id);
             }
         let room = Math.max(0, budget - NAIL_HEADER_BYTES);
         const gone: Gone[] = [];
         for (const g of this.gone.values())
-            if (guests.some((x) => !g.has.has(x)) && room >= NAIL_GONE_BYTES) {
+            if (all.some((x) => !g.has.has(x)) && room >= NAIL_GONE_BYTES) {
                 gone.push(g);
                 room -= NAIL_GONE_BYTES;
             }
-        const strainWanted = [...this.byId.values()].filter(
-            (e) => guests.every((x) => e.has.has(x)) && guests.some((x) => !e.strainHas.has(x))
-        );
+        const strainWanted = [...this.byId.values()].filter((e) => strainOwed(e, all));
         strainWanted.sort((p, q) => near(p.a) - near(q.a) || p.id - q.id);
         const strains: Entry[] = [];
         for (const e of strainWanted)
@@ -286,6 +331,11 @@ export class NailSyncEncoder {
         }
         return writeSection(records, strains, gone);
     }
+}
+
+/** Whether some guest that has the nail lacks its current strain. */
+function strainOwed(e: Entry, guests: readonly string[]): boolean {
+    return guests.some((x) => e.has.has(x) && !e.strainHas.has(x));
 }
 
 function writeSection(records: readonly Entry[], strains: readonly Entry[], gone: readonly Gone[]): Uint8Array {

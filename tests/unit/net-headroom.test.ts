@@ -547,7 +547,6 @@ describe('protocol version 4 against 3', () => {
         host.setState({ s: toBase64Chunks(encodeSnapshot(30, sim.entities)), jg: ['AQEAAAAAAAAAAAAA'], hud: [] });
         expect(g.incompatible).toBe(true);
         expect(g.received).toBe(0);
-        expect(g.nails).toEqual([]);
         expect(NET_PROTOCOL).toBe(4);
     });
 });

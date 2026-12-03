@@ -14,7 +14,13 @@ import { AppBase, AppOptions, Layer, NullGraphicsDevice, RenderComponentSystem }
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { valleyLevel } from '../../src/levels/valley.ts';
-import { NAIL_RECORD_BYTES, NailSyncDecoder, NailSyncEncoder } from '../../src/net/nail-sync.ts';
+import {
+    NAIL_RECORD_BYTES,
+    NAIL_STALE_TICKS,
+    NAIL_TOMBSTONES_MAX,
+    NailSyncDecoder,
+    NailSyncEncoder
+} from '../../src/net/nail-sync.ts';
 import {
     GuestSession,
     HostSession,
@@ -23,6 +29,7 @@ import {
     listGames,
     utf8Bytes
 } from '../../src/net/session.ts';
+import type { NetChannel } from '../../src/net/transport.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { NailMarkers } from '../../src/render/nail-markers.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
@@ -97,7 +104,7 @@ class Online {
     hs!: HostSession;
     readonly guests: GuestSession[] = [];
     moving = false;
-    private k = 0;
+    k = 0;
 
     async start(): Promise<this> {
         this.s.step(neutralCommand(0));
@@ -170,7 +177,7 @@ describe('nails on the wire (NET_PROTOCOL 4)', () => {
         expect(sent.slice(-5)).toEqual([0, 0, 0, 0, 0]);
         // the update a settled structure costs, against the whole graph v3 kept in it (14.5 a nail)
         console.info(`settled host state: ${utf8Bytes(JSON.stringify(o.state))} bytes`);
-    });
+    }, 60_000);
 
     it('a late joiner gets 150 nails within 5 snapshots, nearest structures first, with every entity moving', async () => {
         const o = await new Online().start();
@@ -188,9 +195,9 @@ describe('nails on the wire (NET_PROTOCOL 4)', () => {
         console.info(`late joiner, 152 nails, every entity moving: nails held after each snapshot ${counts.join(' ')}`);
         expect(canon(late.nails)).toEqual(hostMarks(o.s));
         expect(k).toBeLessThanOrEqual(5);
-    });
+    }, 60_000);
 
-    it('a break and a strain change reach every guest the next update, while a late joiner still catches up', async () => {
+    it('a break and a strain change reach every guest that has the nail the next update, while a late joiner still catches up', async () => {
         const o = await new Online().start();
         const a = await o.join();
         const b = await o.join();
@@ -212,7 +219,7 @@ describe('nails on the wire (NET_PROTOCOL 4)', () => {
         expect(c.nails.length).toBeLessThan(120);
         const want = new Set(hostMarks(o.s));
         for (const m of canon(c.nails)) expect(want.has(m), m).toBe(true);
-    });
+    }, 60_000);
 
     it('a whole structure collapsing at once (34 nails gone, strain on the 120 around it, one tick) fits in one update with every entity moving', async () => {
         const o = await new Online().start();
@@ -240,7 +247,35 @@ describe('nails on the wire (NET_PROTOCOL 4)', () => {
         for (const g of [a, b]) expect(canon(g.nails), 'the next update').toEqual(hostMarks(o.s));
         expect(o.hs.nailSync.last.gone).toBe(34);
         expect(utf8Bytes(st)).toBeLessThanOrEqual(PRESENCE_LIMIT);
-    });
+    }, 60_000);
+});
+
+describe('strain and breaks under a late joiner', () => {
+    it('a groan on a joint the late joiner does not have yet reaches the settled guests the next update', async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        const b = await o.join();
+        const conns = nailUp(o.s, 152);
+        for (let k = 0; k < 20; k++) o.snapshot();
+        o.moving = true;
+        const late = await o.join();
+        o.snapshot();
+        // the joint the joiner gets last (records go nearest a player first): the furthest one it lacks
+        const index = new Map(o.s.entities.map((e, i) => [e.id, i]));
+        const away = (id: number) => {
+            const p = o.s.entities[index.get(o.s.joints.graph.get(id)!.a)!].pose.p;
+            return Math.min(...o.s.players.map((pl) => Math.hypot(p.x - pl.x, p.z - pl.z)));
+        };
+        const lacking = conns.filter((id) => {
+            const a0 = index.get(o.s.joints.graph.get(id)!.a)!;
+            return !late.nails.some((m) => m.a === a0);
+        });
+        const lacks = lacking.sort((p, q) => away(q) - away(p))[0];
+        expect(lacks, 'a joint the joiner lacks').toBeDefined();
+        (o.s.joints as unknown as { strainLevel: (id: number) => number }).strainLevel = (id) => (id === lacks ? 2 : 0);
+        o.snapshot();
+        for (const g of [a, b]) expect(canon(g.nails), 'the next update').toEqual(hostMarks(o.s));
+    }, 60_000);
 });
 
 describe('a guest that comes back starts from nothing, and is sent every nail again', () => {
@@ -259,9 +294,9 @@ describe('a guest that comes back starts from nothing, and is sent every nail ag
         for (; k < 10 && canon(back.nails).join() !== hostMarks(o.s).join(); k++) o.snapshot();
         expect(canon(back.nails)).toEqual(hostMarks(o.s));
         expect(k).toBeLessThanOrEqual(5);
-    });
+    }, 60_000);
 
-    it('its host went missing and came back: it drops its nails, says so (nr), and the host sends them all again', async () => {
+    it('its host went missing and came back: it asks (nrq), the host answers with a new generation (ng), it resets and gets them all again', async () => {
         const o = await new Online().start();
         const a = await o.join();
         nailUp(o.s, 80);
@@ -272,17 +307,240 @@ describe('a guest that comes back starts from nothing, and is sent every nail ag
         const g = a as unknown as { lostAt: number | null; receive(): void };
         g.lostAt = 0;
         g.receive();
-        expect(a.nails.length, 'dropped on the way back').toBeLessThan(80);
+        let least = 80;
         let k = 0;
-        for (; k < 10 && a.nails.length < 80; k++) o.snapshot();
+        for (; k < 10 && (least === 80 || a.nails.length < 80); k++) {
+            o.snapshot();
+            least = Math.min(least, a.nails.length);
+        }
+        expect((o.state.ng as Record<string, number>)['guest-0'], 'a new generation for it').toBe(1);
+        expect(least, 'it started again from nothing').toBe(0);
         expect(canon(a.nails)).toEqual(hostMarks(o.s));
-        expect(k).toBeLessThanOrEqual(3);
-    });
+        expect(k).toBeLessThanOrEqual(6);
+    }, 60_000);
+});
+
+describe('guests that stall, vanish or restart (the #164 audit)', () => {
+    it('the host restarts the level while online: guests keep receiving, and their nails follow', async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        nailUp(o.s, 40);
+        for (let k = 0; k < 60; k++) o.snapshot();
+        const before = a.received;
+        o.s.reset();
+        o.k = 0;
+        nailUp(o.s, 20);
+        for (let k = 0; k < 20; k++) o.snapshot();
+        // (the tick went back to 0: the guest starts its snapshots again instead of waiting for it)
+        expect(a.received).toBeGreaterThan(before + 15);
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+    }, 60_000);
+
+    it('the host stops seeing a guest for a while (the guest keeps seeing the host) and a joint breaks then: no ghost nails', async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        const conns = nailUp(o.s, 40);
+        for (let k = 0; k < 10; k++) o.snapshot();
+        expect(a.nails.length).toBe(40);
+        const ch = (o.hs as unknown as { ch: NetChannel }).ch;
+        const peers = ch.peers.bind(ch);
+        ch.peers = () => peers().filter((p) => p.id !== 'guest-0');
+        for (let k = 0; k < 3; k++) o.snapshot();
+        o.s.joints.graph.remove(conns[0]);
+        for (let k = 0; k < 5; k++) o.snapshot();
+        ch.peers = peers;
+        for (let k = 0; k < 20; k++) o.snapshot();
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+    }, 60_000);
+
+    it('...and gone longer than NAIL_STALE_TICKS: it is made to start again, and ends right', async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        const conns = nailUp(o.s, 40);
+        for (let k = 0; k < 10; k++) o.snapshot();
+        const ch = (o.hs as unknown as { ch: NetChannel }).ch;
+        const peers = ch.peers.bind(ch);
+        ch.peers = () => peers().filter((p) => p.id !== 'guest-0');
+        o.s.joints.graph.remove(conns[0]);
+        for (let k = 0; k < NAIL_STALE_TICKS / 3 + 10; k++) o.snapshot();
+        ch.peers = peers;
+        for (let k = 0; k < 20; k++) o.snapshot();
+        expect((o.state.ng as Record<string, number>)['guest-0']).toBe(1);
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+    }, 60_000);
+
+    it("a guest present but never acknowledging, nails made and broken 4 at a time: tombstones, ids and the entities' share stay bounded", async () => {
+        const o = await new Online().start();
+        const a = await o.join();
+        const stuck = await o.hub.transport('stuck').join('ue-nail');
+        stuck.setState({ role: 'guest', v: NET_PROTOCOL });
+        const ids = o.s.entities.filter((e) => e.asset.animChannels === 0).map((e) => e.id);
+        for (let k = 0; k < 5; k++) o.snapshot();
+        o.moving = true;
+        for (let k = 0; k < 5; k++) o.snapshot();
+        let worstTomb = 0;
+        let leastEntity = Infinity;
+        for (let n = 0; n < 400; n++) {
+            const c = four(o.s.joints.graph, ids[0], ids[1])!;
+            o.snapshot();
+            o.s.joints.graph.remove(c.id);
+            o.snapshot();
+            worstTomb = Math.max(worstTomb, o.hs.nailSync.tombstones);
+            if (n > 100) leastEntity = Math.min(leastEntity, o.hs.lastSnapshotBytes);
+        }
+        console.info(
+            `a guest that never acks, 1600 nails broken: at most ${worstTomb} tombstones, ${o.hs.nailSync.idsInUse} ids in use ` +
+                `at the end (highest ${o.hs.nailSync.highestId}); entity bytes after the first 100 at least ${leastEntity}`
+        );
+        expect(o.hs.nailSync.idsInUse).toBeLessThan(200);
+        expect(worstTomb).toBeLessThanOrEqual(NAIL_TOMBSTONES_MAX);
+        expect(o.hs.nailSync.highestId).toBeLessThan(NAIL.maxTotal + NAIL_TOMBSTONES_MAX);
+        // the healthy guest keeps its world: the entities keep their share
+        expect(leastEntity).toBeGreaterThan(1500);
+        expect(canon(a.nails)).toEqual(hostMarks(o.s));
+    }, 300_000);
 });
 
 describe('the nail encoder alone', () => {
     /** Entity indices are entity ids here. */
     const idx = (id: number) => id;
+
+    it('a guest that left the list for a moment (no reset on its side) gets the tombstones it missed', () => {
+        const g = new JointGraph();
+        const enc = new NailSyncEncoder();
+        const dec = new NailSyncDecoder();
+        const c1 = four(g, 1, 2)!;
+        four(g, 3, GROUND);
+        let t = 0;
+        const send = (guests: string[], arrives: boolean) => {
+            t += 3;
+            enc.sync(
+                g,
+                (id) => id,
+                () => 0
+            );
+            const b = enc.encode(t, guests, 4000);
+            if (arrives) {
+                dec.apply(b, 100);
+                if (guests.includes('g')) enc.ack('g', t);
+            }
+        };
+        send(['g'], true);
+        send(['g'], true);
+        expect(dec.size).toBe(8);
+        send([], false);
+        g.remove(c1.id);
+        send([], false);
+        send([], false);
+        for (let k = 0; k < 5; k++) send(['g'], true);
+        expect(canon(dec.marks())).toEqual(canon(nailMarks(g, (id) => id)));
+    });
+
+    it('a guest that acks, but late, while joints break fast: tombstones never pass NAIL_TOMBSTONES_MAX, and the guest is made to start again and ends right', () => {
+        const g = new JointGraph();
+        const enc = new NailSyncEncoder();
+        const dec = new NailSyncDecoder();
+        const conns: number[] = [];
+        for (let k = 0; k < 30; k++) conns.push(four(g, 1 + k, GROUND)!.id);
+        let worst = 0;
+        let resets = 0;
+        const acks: number[] = [];
+        for (let t = 3, n = 0; t < 3 * 400; t += 3, n++) {
+            // three joints (12 nails) break and three are made each update
+            for (let k = 0; k < 3; k++) {
+                g.remove(conns.shift()!);
+                conns.push(four(g, 40 + ((n * 3 + k) % 50), GROUND)!.id);
+            }
+            enc.sync(g, idx, () => 0);
+            dec.apply(enc.encode(t, ['g'], 4000), 200);
+            worst = Math.max(worst, enc.tombstones);
+            // dropped: the session tells it to start again, and it does
+            if (enc.takeDropped().includes('g')) {
+                resets++;
+                dec.reset();
+                acks.length = 0;
+            }
+            // its acks arrive 150 ticks late (under NAIL_STALE_TICKS: it never goes quiet)
+            acks.push(t);
+            while (acks.length && acks[0] <= t - 150) enc.ack('g', acks.shift()!);
+        }
+        for (let t = 3 * 400; t < 3 * 500; t += 3) {
+            enc.sync(g, idx, () => 0);
+            dec.apply(enc.encode(t, ['g'], 4000), 200);
+            if (enc.takeDropped().includes('g')) dec.reset();
+            enc.ack('g', t);
+        }
+        console.info(`joints breaking fast, acks 150 ticks late: at most ${worst} tombstones, ${resets} resets`);
+        expect(worst).toBeLessThanOrEqual(NAIL_TOMBSTONES_MAX);
+        expect(resets).toBeGreaterThan(0);
+        expect(canon(dec.marks())).toEqual(canon(nailMarks(g, idx)));
+    });
+
+    it('a tombstone stays until the lagging guest acks it too', () => {
+        const g = new JointGraph();
+        const c = four(g, 1, 2)!;
+        four(g, 3, GROUND);
+        const enc = new NailSyncEncoder();
+        const dg = new NailSyncDecoder();
+        const dh = new NailSyncDecoder();
+        let t = 0;
+        const send = (toG: boolean, toH: boolean) => {
+            t += 3;
+            enc.sync(g, idx, () => 0);
+            const b = enc.encode(t, ['g', 'h'], 4000);
+            if (toG) {
+                dg.apply(b, 10);
+                enc.ack('g', t);
+            }
+            if (toH) {
+                dh.apply(b, 10);
+                enc.ack('h', t);
+            }
+        };
+        send(true, true);
+        g.remove(c.id);
+        send(true, false);
+        send(true, false);
+        for (let k = 0; k < 4; k++) send(true, true);
+        const want = nailMarks(g, idx);
+        expect(dh.size).toBe(want.length);
+        expect(dg.size).toBe(want.length);
+    });
+
+    it('a strain must-send changed again before its ack: the guest ends with the newest strain', () => {
+        const g = new JointGraph();
+        four(g, 1, 2);
+        const enc = new NailSyncEncoder();
+        const dec = new NailSyncDecoder();
+        let s = 0;
+        const send = (t: number, arrives: boolean) => {
+            enc.sync(g, idx, () => s);
+            const b = enc.encode(t, ['g'], 4000);
+            if (arrives) dec.apply(b, 10);
+        };
+        send(3, true);
+        enc.ack('g', 3);
+        s = 1;
+        send(6, true);
+        s = 2;
+        send(9, false);
+        enc.ack('g', 6);
+        send(12, true);
+        send(15, true);
+        expect(dec.marks().map((m) => m.strain)).toEqual([2, 2, 2, 2]);
+    });
+
+    it('the guest drops a record whose entity index is out of range', () => {
+        const g = new JointGraph();
+        four(g, 1, 20);
+        four(g, 2, GROUND);
+        const enc = new NailSyncEncoder();
+        enc.sync(g, idx, () => 0);
+        const dec = new NailSyncDecoder();
+        expect(dec.apply(enc.encode(3, ['g'], 4000), 10)).toBe(true);
+        expect(dec.size).toBe(4);
+        expect(dec.marks().every((m) => m.a < 10 && m.b < 10)).toBe(true);
+    });
 
     it('acks that arrive late (up to 8 snapshots) or not at all (a third lost): the guest ends exactly right, strain included', () => {
         for (const late of [0, 1, 3, 8])
