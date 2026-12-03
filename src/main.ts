@@ -2022,7 +2022,8 @@ const EMPTY_FRAME_STATS = {
     totalMs: 0,
     dynamicCells: 0,
     chunks: build.chunks,
-    particles: 0
+    particles: 0,
+    particleOverrides: 0
 };
 
 function collectStats() {
@@ -2066,6 +2067,11 @@ function collectStats() {
         /** Dynamic render units made and freed since the start (every lattice): churn at unit borders. */
         unitsCreated: pipeline.renderers.reduce((n, r) => n + r.churn.created, 0),
         unitsDestroyed: pipeline.renderers.reduce((n, r) => n + r.churn.destroyed, 0),
+        /** Mesh data uploaded so far (bytes, every lattice), and the particle unit's share (#161). */
+        uploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.bytes, 0),
+        staticUploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.staticBytes, 0),
+        particleUploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.particleBytes, 0),
+        particleUnit: pipeline.renderers.map((r) => r.particleUnit()).find((p) => p !== null) ?? null,
         quadsTotal: t.quads,
         quadsDynamic: t.quadsDynamic,
         // with Voxels: Off, what the smooth meshes draw instead

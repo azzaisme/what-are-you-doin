@@ -40,6 +40,8 @@ export interface UnitMesh {
 
 /** Dynamic object id of the particle cells (one object, single cells, lowest priority). */
 export const PARTICLE_OBJECT_ID = 990;
+/** The render unit that draws every particle cell (#161): a dynamic unit, apart from the 1.6 m regions. */
+export const PARTICLE_UNIT_KEY = -1;
 
 export interface FrameStats {
     frame: number;
@@ -83,6 +85,11 @@ export interface FrameStats {
     chunks: number;
     /** Particle cells drawn this voxel frame (leaves, chips, splashes). */
     particles: number;
+    /**
+     * Since the start: cells where a particle came to stand over static ground, or left it (each
+     * re-meshes that static unit, as any object sinking into the ground does).
+     */
+    particleOverrides: number;
 }
 
 /** Streamed levels: the near tiles built so far (sent when the set changes). */

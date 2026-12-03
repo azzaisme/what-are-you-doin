@@ -196,6 +196,16 @@ export class VoxelWorld {
     dynStaticOverlapCells = 0;
     /** Cells (keys) where a mask currently hides one of this lattice's objects. */
     private readonly latticeHiddenCells = new Set<number>();
+    /**
+     * The object whose cells are drawn apart (the particles, #161), or -1. The dyn cells it wins are
+     * kept in `splitCells` (keys): dynamic regions leave them out, a unit of their own draws them.
+     */
+    splitId = -1;
+    readonly splitCells = new Set<number>();
+    /** Set when `splitCells` changes; whoever draws them clears it. */
+    splitChanged = false;
+    /** Override changes (a dyn cell over a static one, appearing or going) whose winner was the split object, since the start. */
+    splitOverrideChanges = 0;
 
     // ------------------------------------------------------------------------------- chunks
 
@@ -706,6 +716,7 @@ export class VoxelWorld {
             const c = this.chunks[key >>> 12];
             const li = key & (CHUNK_VOLUME - 1);
             let winner = 0;
+            let winnerId = -1;
             let cover = 0;
             let masked = false;
             for (let o = 0; o < n; o++) {
@@ -717,8 +728,20 @@ export class VoxelWorld {
                     if (cover === 0) masked = true;
                     continue;
                 }
-                if (cover === 0) winner = masked ? 0 : v & 0xffff;
+                if (cover === 0) {
+                    winner = masked ? 0 : v & 0xffff;
+                    winnerId = e.id;
+                }
                 cover++;
+            }
+            // the split object's cells: kept apart (the cell may stay the same value with another
+            // owner, so this is settled before the unchanged-value shortcut below)
+            const split = winner !== 0 && winnerId === this.splitId;
+            if (split !== this.splitCells.has(key)) {
+                if (split) this.splitCells.add(key);
+                else this.splitCells.delete(key);
+                this.splitChanged = true;
+                if (c.dyn && c.dyn[li] === winner) this.markDynDirtyAround(c, li);
             }
             if (masked && cover > 0) this.latticeHiddenCells.add(key);
             else this.latticeHiddenCells.delete(key);
@@ -736,6 +759,7 @@ export class VoxelWorld {
             const wasOverride = old !== 0 && s !== 0;
             const isOverride = winner !== 0 && s !== 0;
             if (wasOverride !== isOverride) {
+                if (split || this.splitCells.has(key)) this.splitOverrideChanges++;
                 c.overrideCount += isOverride ? 1 : -1;
                 this.dynStaticOverlapCells += isOverride ? 1 : -1;
                 c.staticDirty = true;
