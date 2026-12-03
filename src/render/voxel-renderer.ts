@@ -78,6 +78,7 @@ export class VoxelRenderer {
         if (far) this.root.setLocalPosition(0, -cellSize, 0);
         app.root.addChild(this.root);
         this.createMaterials();
+        this.setGridFrame(0, far ? -cellSize : 0, 0, 0);
     }
 
     private createMaterials(): void {
@@ -102,6 +103,8 @@ export class VoxelRenderer {
             chunks.set('litUserMainEndPS', VOXEL_LIT_MAIN_END_GLSL);
             m.setDefine('VOXEL_GRID', true);
             m.setDefine('WATER_CAUSTICS', true);
+            // the grid overlay draws this lattice's own cells, in its root's frame (ADR 0011)
+            m.setParameter('uVoxelGridInvCell', 1 / this.cellSize);
             m.update();
             this.materials.push(m);
         }
@@ -276,6 +279,35 @@ export class VoxelRenderer {
     setRootTransform(x: number, y: number, z: number, yaw: number): void {
         this.root.setLocalPosition(x, y, z);
         this.root.setLocalEulerAngles(0, (yaw * 180) / Math.PI, 0);
+        this.setGridFrame(x, y, z, yaw);
+    }
+
+    /** The grid overlay's lattice frame: where this lane's root is moved to (shift, then yaw). */
+    readonly gridFrame = new Float32Array(4);
+    private setGridFrame(x: number, y: number, z: number, yaw: number): void {
+        const f = this.gridFrame;
+        f[0] = x;
+        f[1] = y;
+        f[2] = z;
+        f[3] = yaw;
+        for (const m of this.materials) m.setParameter('uVoxelGridFrame', f);
+    }
+
+    /**
+     * What the grid overlay draws for this lattice, read back from its materials (tests): the
+     * inverse cell size and the frame on every material, and where the lane's root is.
+     */
+    gridState(): { cell: number; invCell: number[]; frame: number[][]; root: number[] } {
+        const read = (m: StandardMaterial, n: string) =>
+            (m.getParameter(n) as { data?: number | Float32Array } | undefined)?.data;
+        const p = this.root.getLocalPosition();
+        const yaw = (this.root.getLocalEulerAngles().y * Math.PI) / 180;
+        return {
+            cell: this.cellSize,
+            invCell: this.materials.map((m) => Number(read(m, 'uVoxelGridInvCell'))),
+            frame: this.materials.map((m) => [...((read(m, 'uVoxelGridFrame') as Float32Array | undefined) ?? [])]),
+            root: [p.x, p.y, p.z, yaw]
+        };
     }
 
     /** Render units must stay at the origin with identity rotation. */
