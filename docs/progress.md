@@ -1,5 +1,39 @@
 # Progress log
 
+## Release checks: nothing piles up over long sessions, and the grid holds in the Valley and split screen (2026-12-03, Epic 10, #105)
+
+What has to pass before a release now has a map: `docs/releasing.md`, "Release checks", lists
+each check with its test. New ones:
+
+**Ten minutes, four players, nothing piles up** (`tests/unit/soak.test.ts`), in the yard and in the
+Valley: walking, sprinting, jumping, grabbing and throwing by their commands every tick.
+
+- Physics bodies (the game's and Rapier's), colliders and entities stay exactly what they were.
+- The JS heap after a forced collection: +0.8 % (yard) and +0.6 % (Valley) from minutes 1–2 to the
+  last two, against a 10 % limit that catches a leak of about 6 KB a second.
+- The yard is also hosted, with a guest that acknowledges. In ten minutes 12,000 snapshots reached
+  it, and the host's history stayed bounded: the snapshot times kept for measuring lag, the listings
+  kept for acknowledgements, the acks and the recent messages.
+- The game's messages and the hazards' outcomes grow only with what happens (about 15 and 0.2 a
+  minute here, each held under 60): they are read by position and kept whole on purpose.
+- The playtest log keeps at most 4000 entries, however long the session.
+- Each bound fails when what keeps it is taken out (the host's lag window never pruned, the
+  acknowledgement listings never dropped, the log's cap removed, a hazard outcome every tick), and
+  so do a planted heap leak and a collider that's never removed.
+
+**The same in the browser** (`tests/e2e/release-checks.spec.ts`): ten minutes in the yard, two
+players in split screen. Voxel objects, bodies and entities stay the same. BROWSER_SOAK_LINE
+
+- This soak found the render-unit leak fixed in #161 (units kept wherever anything had ever moved).
+- It catches a leak above about 100 KB a second (a planted 240 KB/s one fails it); the unit soak
+  above is the fine one.
+
+**The 10 cm grid, where it hadn't been checked:** every vertex on the grid in the Valley as it
+streams in at all six stage starts, and in split screen in two, three and four views with the
+players moving. With meshes 3 cm off the grid in split screen, 346,560 vertices fail.
+
+NPM_TIMING_LINE
+
 ## The grid overlay per lattice, and the size thresholds retuned (2026-11-26, Epic 10, #108)
 
 - **Grid lines** (debug panel, Grid lines) now draw each lattice's own cells: 1 cm on the bucket, the ragdoll's head and limbs and your first-person limbs, the base size on the world, twice it on the ute, the far lattice's own size in the Valley. Before, every surface showed the base lattice. Each lattice's materials carry its inverse cell size and its root's frame (shift and yaw), so the lines on your limbs move with them between voxel frames (`VoxelClient.lockBody`).
