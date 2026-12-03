@@ -1592,7 +1592,7 @@ export const VALLEY_STAGES: LevelStage[] = [
     },
     {
         name: 'Old Industrial Works',
-        objective: 'Hoist the skid up the wall with the winch, and carry the bucket up the ramp',
+        objective: 'Winch the skid up the wall, carry the bucket up the ramp',
         goal: square(CHECKPOINTS[4].u, CHECKPOINTS[4].t, 3),
         start: restart(96, 1),
         bucket: bucketAt(96, 1.8),

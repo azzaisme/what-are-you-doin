@@ -716,8 +716,8 @@ describe('told, online too', () => {
         hs.stop();
     }, 60_000);
 
-    it('the Works objective says how: hoist the skid with the winch, carry the bucket up the ramp', () => {
-        expect(VALLEY_STAGES[4].objective).toContain('Hoist the skid up the wall with the winch');
+    it('the Works objective says how: winch the skid up the wall, carry the bucket up the ramp', () => {
+        expect(VALLEY_STAGES[4].objective).toContain('Winch the skid up the wall');
         expect(VALLEY_STAGES[4].objective).not.toContain('crate');
     });
 });
