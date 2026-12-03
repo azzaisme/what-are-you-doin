@@ -227,6 +227,8 @@ export function buildLabPhysics(level: LevelDef): PhysicsWorld {
         Math.round((TERRAIN_CELLS * Math.max(B.maxX - B.minX, B.maxZ - B.minZ)) / 56)
     );
     pw.addTerrain(ground, B.minX, B.maxX, B.minZ, B.maxZ, cells);
+    // ice on the ground (#86): where beavers slip
+    pw.iceAt = level.iceAt ?? null;
     // the safety box covers the level (with a margin), never less than the default box
     const k = pw.killBox;
     pw.killBox = {
