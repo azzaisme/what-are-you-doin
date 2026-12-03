@@ -1,5 +1,760 @@
 # Progress log
 
+## Built structures stay through every recovery (2026-12-03, Epic 9, #89)
+
+The owner's ruling for #89: what players build stays where it was built when the game puts something
+back. That already held; now tests hold it.
+
+- **The bucket going back to the stage start** and **a beaver fished out and put back on the bank**
+  move only the bucket or the beaver. Props and nails are untouched.
+- **Reset props** (the menu's explicit reset) puts every prop back at its spawn. Each piece's nails
+  come out first: the joints take the nails out of any body that is moved (`JointSystem`'s
+  `onRelocate`), so no piece is dragged back still nailed to the others. The physics' safety net
+  moves lost bodies the same way.
+- A nailed piece doesn't fall out of the world: moved 11 m below the ground in a test, its nail
+  pulled it straight back within the step.
+- **Tests** (`tests/unit/valley-structures-persist.test.ts`): two beams crossed on the forest road and
+  nailed by input (F).
+    - The bucket tossed into the crevasse by input and brought back: both beams within 1 mm and
+      1e-3 of their rotation, the same connections, nails and strain.
+    - A beaver walking off the culvert's edge by input and fished out: the same.
+    - Online: a guest sees the same nails as the host, built, and none after the host's Reset props.
+    - Reset props: both beams back at their spawns, no nails, and none of their joints left in the
+      physics world.
+    - Mutations, each failing its test: the bucket recovery also respawning props; the fall
+      recovery respawning props; the joints no longer taking nails out of a moved body.
+
+## Far bodies already cost nothing: a guard instead of a freeze (2026-12-03, Epic 9, #89)
+
+#89 asks to bound the active bodies across the long Valley map: bodies far from every player should
+sleep or freeze. Measured first (Valley at 10 cm, Node on the dev container; bridges placed at the
+culvert, gorge and crevasse, 8 beams; the player at the summit):
+
+| case                                                    | awake bodies   | sim ms/tick          | physics ms/tick |
+| ------------------------------------------------------- | -------------- | -------------------- | --------------- |
+| idle, 600 ticks                                         | 1 on average   | 1.03                 | 0.57            |
+| hazards on, 60 s                                        | 1 on average   | 1.12 (one 8 ms peak) | 0.61            |
+| every enabled body forced awake every tick (38 of them) | 38             | 1.76                 | 1.28            |
+| a freeze prototype, hazards on, 60 s                    | 1.4 on average | 1.25                 | 0.68            |
+
+- Rapier's own sleep already puts far bodies to sleep once they rest. The game's systems leave
+  sleeping bodies alone (the wind acts only on what moves or is carried). Of the Valley's 104 dynamic
+  bodies, 65 are disabled until used anyway (standing trees, the road closure's pieces).
+- **The freeze is deferred.** A prototype froze resting bodies more than 40 m from every player,
+  kept the flood and the joints' settling off them, thawed them on contact or when a player came
+  within 30 m, and capped awake bodies at 24. It was slower than no freeze (1.25 against 1.12 ms per
+  tick: 62 freezes and 34 thaws in a minute, for nothing), and it would have changed outcomes (a
+  frozen bridge ignoring the flood). Revisit if phone profiling shows physics over budget.
+- **The guard** (`tests/unit/valley-awake-guard.test.ts`): the same late run, hazards on, a minute.
+  Awake bodies average at most 1.5 (measured 1.00, the same in every run: the sim is deterministic),
+  and the median tick's physics stays under 5 ms (measured 0.55 to 0.58; the median, not the mean,
+  so a loaded machine's stalls can't fail it). Two mutations fail it:
+  wind acting on sleeping and resting bodies (2.14 awake on average), and a hook waking every body
+  each tick (38.0).
+- The all-awake figure above is recorded here, not asserted.
+
+## Voxels: Off, plain smooth meshes (2026-11-26, Epic 10, #24)
+
+A setting, **Settings > Video > Voxels** (on by default, saved; `?voxels=off` for one visit), switches live between the voxel lanes and plain smooth meshes. It is a render choice only: the simulation, physics and co-op are the same, and a host and a guest can each have it on or off.
+
+- **Geometry** (`src/smooth/`): the same source the voxelizer works from. Analytic volumes (box, ellipsoid, cylinder, cone) are tessellated; custom volumes (the hollow bucket, the vest) are polygonized from their own `sample()` with marching tetrahedra; the ground is a heightfield of the level's height. Colours and surface classes come from each volume's material field, so the three voxel materials draw it.
+- **Recording** (`src/smooth/recorder.ts`): what a level builds (ground, volumes, single cells such as reeds and flowers, stand trees) is captured as it is built, and a worker (`src/workers/smooth-worker.ts`) builds it once into 16 m chunk units, one unit per stand tree and stump, and shared part meshes.
+- **Renderer** (`src/render/smooth-renderer.ts`): static units are uploaded once; stand trees and stumps show by each tree's state, read from the same marker channels the voxel lane reads; objects are one entity a part, posed every frame from the snapshot ring; in first person your beaver gives way to your limbs. Particles stay (some are gameplay tells, such as a tree about to fall).
+
+**Measured** (`voxbench.mjs`, a local script: settled scene, 30 frames, SwiftShader 640 × 360, High, Xeon at 2.1 GHz with 4 cores, load about 1.3, at 12ef171 plus this change, one run each):
+
+| Level       | Draw calls on → off | Frame median (ms) on → off |  Triangles on → off | Voxel worker (ms) on → off | Smooth build (ms) | Heap (MB) on → off |
+| ----------- | ------------------: | -------------------------: | ------------------: | -------------------------: | ----------------: | -----------------: |
+| River Lab   |         3,153 → 822 |                1,308 → 394 | 1,509,930 → 141,840 |                   39.4 → 0 |             1,690 |          170 → 167 |
+| Timber Yard |       3,668 → 1,113 |                1,454 → 410 | 2,068,466 → 182,540 |                   35.1 → 0 |             2,408 |          206 → 210 |
+| Valley      |       4,074 → 2,279 |                2,243 → 699 | 4,432,614 → 785,356 |                   29.6 → 0 |             4,419 |          418 → 253 |
+
+Frame times are software rendering, so they show the ratio, not phone frame rates.
+
+- **The bucket's water** is the one part whose shape `evaluate()` sets from the animation channels (its surface rises with the litres). The asset says so (`VoxelAsset.partFill`): the smooth build meshes it full, and the renderer scales it from its floor to the level for the litres now. Its surface stays flat (the voxel water's slosh tilt is not shown with voxels off).
+- **A failed build** (the worker reports an error or throws, or its meshes do not load) is logged once, and the voxel lattices come back with the setting On, instead of an empty screen.
+- **The debug triangle stat** counts the smooth meshes drawn when voxels are off.
+
+**Measured** (`voxbench.mjs`, a local script: settled scene, 30 frames, SwiftShader 640 × 360, High, Xeon at 2.1 GHz with 4 cores, load about 1.3, at 12ef171 plus this change before the audit fixes, one run each):
+
+| Level       | Draw calls on → off | Frame median (ms) on → off |  Triangles on → off | Voxel worker (ms) on → off | Smooth build (ms) | Heap (MB) on → off |
+| ----------- | ------------------: | -------------------------: | ------------------: | -------------------------: | ----------------: | -----------------: |
+| River Lab   |         3,153 → 822 |                1,308 → 394 | 1,509,930 → 141,840 |                   39.4 → 0 |             1,690 |          170 → 167 |
+| Timber Yard |       3,668 → 1,113 |                1,454 → 410 | 2,068,466 → 182,540 |                   35.1 → 0 |             2,408 |          206 → 210 |
+| Valley      |       4,074 → 2,279 |                2,243 → 699 | 4,432,614 → 785,356 |                   29.6 → 0 |             4,419 |          418 → 253 |
+
+Frame times are software rendering, so they show the ratio, not phone frame rates.
+
+**Tests:**
+
+- `tests/unit/voxels-off.test.ts`: the setting and its URL override; primitives closed and wound outward; the bucket polygonized watertight and still hollow; every vertex colour and class of two boxes of known, different values (a constant magenta colour, or every value in one class, fails it); the recorder; a level's units, every object part with triangles, the water meshed from its floor to its full level; and every part of every asset sampled after differing animation channels: the bucket's water is the only part `evaluate()` reshapes, and it is declared (dropping the declaration, or meshing it at the empty level, fails it).
+- `tests/e2e/smoke.spec.ts`, eight browser tests: the yard switched off live and back; the River Lab and the Valley off with no console errors; the bucket's water drawn, its surface where 10 L and 4 L put it, none when empty; a build that fails keeps the voxels on screen; the falling tree leans as a smooth tree and sheds its needles; co-op with the host on and the guest off, and the reverse. Every one that turns voxels off checks the smooth world is all there (`smoothCoverage`): static units with triangles, a part shown for every object the sim shows (stand trees are static units; your own avatar is hidden in first person), every part shown within its asset's reach of the sim's pose for the object (plus 0.5 m), and, where the scene makes particles, every one drawn. The falling-tree test also checks, in the frame its needles are seen, that every particle is drawn (12 triangles each).
+
+Mutation check of those browser tests (each mutant built and the eight run):
+
+| Mutant (`src/render/smooth-renderer.ts`) | yard live | River Lab | Valley | water | build fails | falling tree | co-op host on, guest off | co-op host off, guest on | Failed |
+| ---------------------------------------- | --------- | --------- | ------ | ----- | ----------- | ------------ | ------------------------ | ------------------------ | -----: |
+| static units dropped                     | ✘         | ✘         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 6 of 8 |
+| no object parts                          | ✘         | ✘         | ✘      | ✘     | ✓           | ✘            | ✘                        | ✘                        | 7 of 8 |
+| no particles                             | ✘         | ✓         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 5 of 8 |
+| water not scaled to its litres           | ✓         | ✓         | ✓      | ✘     | ✓           | ✓            | ✓                        | ✓                        | 1 of 8 |
+
+Two more, after the re-audit (each built and the eight run):
+
+| Mutant (`src/render/smooth-renderer.ts`)          | yard live | River Lab | Valley | water | build fails | falling tree | co-op host on, guest off | co-op host off, guest on | Failed |
+| ------------------------------------------------- | --------- | --------- | ------ | ----- | ----------- | ------------ | ------------------------ | ------------------------ | -----: |
+| particle meshes never shown                       | ✘         | ✓         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 5 of 8 |
+| object parts never placed (`setPosition` removed) | ✘         | ✘         | ✘      | ✘     | ✓           | ✓            | ✘                        | ✘                        | 6 of 8 |
+
+The falling-tree test passes the second: its checks count the tree's parts and the particles, not where the parts are; six other tests catch it.
+
+The tests that pass a mutant do not look at what it removes: the River Lab makes no particles at the start, the water test looks at the water only, and the failed build never builds a smooth world.
+
+## A bucket that falls into the crevasse comes back (2026-12-03, Epic 9, #152)
+
+The #87 audit found that a bucket falling into the crevasse on the mountain road stayed there for
+good. Now it comes back to the Mountain Approach start, with the stage's 3 L spare, like a bucket
+that falls in the creek.
+
+- **Why it stayed:** the Valley had one height for "fell in", just above the creek's water
+  (−0.30 m). The culvert's and the gorge's beds (−0.9 to −1.05 m) are below it, so a bucket there
+  was already recovered. The crevasse's bed, 9.5 m below the road, sits right at that height
+  (−0.20 to −0.35 m), so a bucket lying there mostly never counted. #87's boulder rule, which drops
+  the bucket where a beaver stands on a boulder, made it more likely.
+- **The rule now:** a free bucket that lies inside any crossing's gap, more than 0.5 m below the
+  lower of its two rims, for 1.5 s is lost. It goes back the usual way: "The bucket fell in. A
+  spare bucket (3 L) is waiting at the Mountain Approach start."
+    - The gaps come from the level's own list of crossings (where each runs and how wide it is), and
+      the rims are read from the ground either side. A retuned crossing, like the culvert Epic 5 is
+      reworking, needs no change here.
+    - A bucket on a bridge or the gorge's pier is above that line, so it stays. On a detour piece the
+      gap rule doesn't fire either; #87's own rule sends it back after about 20 ticks.
+- **A fall right through the floor:** a hard fall into the narrow crevasse can pass through its
+  floor (found while testing online: a guest's toss went 9.5 m down, through the bed and below the
+  physics' −6 m safety line). The physics then put it back at its very first spawn, the Timber Yard's
+  stump, silently: no toast, no spare, the wrong stage. Now, on a journey, a bucket the physics puts
+  back goes to the stage start like any lost bucket, with the toast and the spare.
+    - A bucket someone is holding never counts.
+- **Tests** (`tests/unit/valley-gap-recovery.test.ts`, by input; set-up places players, the
+  bucket, bridges and the ute):
+    - At the culvert, the gorge and the crevasse, a beaver carries the bucket to the edge and tosses
+      it in. It goes down into the bed, comes back 1.5 to 3 s later to that stage's start, and the
+      toast names that stage's spare.
+    - With the gap check taken out, the same toss at the crevasse leaves the bucket in the bed for
+      10 s with no recovery. Put back to the old rule in the level, that test fails.
+    - The line itself, checked straight from the level's rule across each gap: lost 0.6 m below the
+      lower rim, not lost 0.3 m below, and never on the rims. Epic 5's culvert headwalls, with tops
+      0.25 m below the road, are above it. With the line moved to 0.2 m, this check fails.
+    - Never recovered:
+        - a bucket on either rim, 0.6 m from the edge, at all three crossings;
+        - a bucket resting on a two-beam bridge over the crevasse;
+        - a bucket set on the gorge's stone pier, on its cap (the centre and two corners), still up on
+          it afterwards. (The first version set it at the terrain height there, inside the pier, so it
+          fell through and proved nothing; the audit caught it. Counting anything over the pier as lost
+          now fails this test.)
+        - a bucket in the ute's tray, with the ute parked on a four-beam deck over the culvert.
+    - Online, by input: a guest tosses the bucket into the crevasse; the host recovers it, the guest
+      gets the spare-bucket toast, and its snapshots show the bucket back at the Mountain Approach
+      start. Without the fell-through routing (or on the old rules) it fails.
+    - The fell-through path itself: a bucket the physics puts back on a journey goes to the stage
+      start with the toast and the spare. Without the routing, it fails.
+
+## Epic 8: polish: the barrier hand-over, and the goose and the closure one at a time (2026-12-03)
+
+- **Two carrying the barrier, one lets go mid-corner.** Two players carried it back down the road,
+  and at the turn one let go while the other walked forward out to the side. The other held on
+  10 times in 10 (idle 0 to 9 ticks first), but the margin was thin. The lone holder's hand-speed
+  cap (#150) switched on at that moment all at once. The grip was then stretched past its break
+  distance for 18 ticks, of the 24 (0.4 s) that let go, with a peak of 1.72 m. That's worse than
+  with no cap at all (12 to 14 ticks, 1.43 m).
+    - **Now the cap eases back in** over 0.3 s (`SWING_EASE_S`) when a shared hold becomes a lone
+      one. Measured again: 14 ticks at most, peak 1.47 to 1.48 m, 10 times in 10. The margin
+      is now 10 ticks.
+    - **The original corner sweep** (one player, forward round the corner) still holds 10 times in
+      10, at 0.23 to 0.25 m. The snag through the fence posts still lets go 10 times in 10.
+    - **The test asserts** 10 in 10 held and clear, and the longest stretch at 14 ticks plus an
+      allowance of 2. Mutation check: with the cap all at once again (no ease-in), it's 18, and the
+      test fails. A release that let go every holder's grip fails it too.
+- **The goose and the road closure, one at a time:** tested by input in the Valley with just
+  those two hazards.
+    - While the goose is after the bucket, walking through the closure's tell window brings no
+      closure. Once the goose is home and the quiet spell is out, it comes.
+    - While the closure is on, carrying the bucket up to the goose brings no honk.
+    - Mutation checks: with either one left out of the director's "busy", the test fails.
+- **The playtest summary's order:** checked; "how the hazards ended" is already in play order (each
+  hazard where it first ended). No change.
+- **Code:** `src/sim/physics/world.ts` (`SWING_EASE_S`, a rig's `swingBlend`: a few lines in the
+  hand's clamp). Tests in `tests/unit/road-closure.test.ts`.
+- **Unit tests:** 1314 pass (138 files, both voxel sizes), on `epics-part-3` b668833.
+
+## Epic 8: the goose (2026-11-27, #78)
+
+A goose lives on the bank by the bucket's stump, in the Timber Yard and in the Valley's yard. Carry
+the bucket near it and it honks, rears up, and comes for the bucket.
+
+- **Where:** its patch is on the near bank, 4.3 m from the bucket's stump. It never goes more than
+  12 m from there, and never onto the bridge or into the water. In the Valley it stays on its bank
+  too (tested: walking off along the water with it after you, it never goes over the edge).
+- **When:** someone carrying the bucket comes within 5 m of its patch. It goes through the shared
+  budget: not in the first 20 s, one hazard at a time, at most twice a run, a minute apart.
+    - **By design, it comes almost every run:** the bucket's stump is 4.3 m from the patch, inside
+      those 5 m. So picking the bucket up for the first time after the quiet start brings the goose
+      nearly every time. The budget caps it at twice a run, a minute apart.
+- **The tell:** a honk (a new sound: two nasal blasts, the second lower) and a toast: "HONK! The
+  goose has seen your bucket. Put it down, dodge, or get someone to distract it!" It rears up (neck
+  tall, wings spread, beak opening and shutting) and stands still for 2 s. Only then does it come,
+  at 3.2 m/s: faster than a walk (2.2), slower than a beaver running with the bucket. Measured by
+  input, that's 3.8–4.2 m/s alone and 3.6–4.1 m/s for two carrying it together.
+- **The peck:** reaching the bucket in someone's hands, it knocks it out of them with a small shove.
+  The bucket's own water physics decides what spills: in the test it kept 7.5 L of 10. Then it
+  waddles home. Water and time, never the run.
+    - The shove never sends the bucket out over the water (then it just drops), and the bearer
+      isn't touched. Tested: side-on at the bank's edge, holding the bucket towards the goose's
+      patch, the goose comes at it from the yard side, so its push points at the creek. The bucket
+      drops where it was, on the bank. Mutation check: without that clamp it goes into the creek
+      and is fished out to the stump, 4.35 m off, and the test fails.
+    - The worst case is tested: the bearer stands on the very edge of the bank with the creek
+      behind and the goose coming from the yard. After the peck they haven't moved, nobody fell
+      in, and the bucket stayed on the bank.
+- **Lead time, measured by input:** walking straight at it with the bucket, the peck came 2.50 s
+  after the honk. It can't come sooner than 2 s: it doesn't move during the tell.
+- **Ways to deal with it, each tested by input:**
+    - put the bucket down: it loses interest, honks once and goes home;
+    - run off with it: it gives up at the edge of its patch (or after 8 s). Tested alone and with
+      two carrying it, running 4.14 and 4.20 m/s against its 3.2;
+    - get someone else to run at it: it turns on them for 4 s, harmlessly, while the bucket gets
+      away, then goes home.
+- **It's after the bucket, not a person:** carrying it together, if the one it's after lets go,
+  it goes for the other. Tested by input: two carry it up, it comes for one, that one lets go, and
+  it turns on the other and pecks the bucket loose (not "the bucket put down"). Mutation check:
+  without the switch it gives up there, and the test fails.
+- **No timer on the player:** it's over when the goose is back on its patch.
+- **The playtest log** says how each goose ended: pecked the bucket loose, the bucket put down,
+  outrun, or distracted. Each is tested in its scenario.
+- **Online, tested:** a guest carrying the bucket is chased and pecked just the same (the host
+  runs the goose), and the guest gets the toasts (so the honks) and sees the goose where the host
+  has it. During the tell, the guest's goose rears up as the host's does: its neck and wings
+  channels match the host's to the codec's step (1/500). Mutation check: with the goose's
+  animation channels set to 0, the test fails.
+- **It has no physics body:** the sim walks it over the ground, so it can't shove props about or be
+  launched.
+- **Code:** `src/sim/hazard-goose.ts`, `src/assets/goose.ts` (a grey-brown goose with a black neck
+  and head and a white chin strap, from the existing palette), the honk in `synth.ts`, the patch in
+  `timber-yard.ts` and `valley.ts`, and a few lines in the director, lab-sim and lab-entities. No
+  new HazardNet fields.
+- **Network budget (NET_PROTOCOL 3):** the goose is now a real entity in the worst-case test
+  (`net-headroom.test.ts`), in place of the stand-in it had. Every one of the Valley's 142 entities
+  moving, the longest messages, 64 nails and eight players: 4043 of 4096 UTF-8 bytes, and 4045
+  with the winch's rope hooked into the dolly (#144). Every entity is listed, none waiting more
+  than 2 snapshots.
+- **Brought up to date:** the goose's four commits were put on `epics-part-3` (5c77c82) one by
+  one; the old copy of the playtest-log commit they sat on was left out, since #145 has it. Each
+  conflict kept both sides:
+    - `hazards.ts`: the reset clears the outcomes and the handbrake's chocked flag (#145), and resets
+      the goose;
+    - `game-audio.ts`: the honks are in the per-kind sound table (#145) under `hazard`, beside the
+      closure's clunk (now with CLOSURE_SHUT) and the tree;
+    - `audio.test.ts`: both the closure's three clunks and the goose's four honks are checked;
+    - `docs/playtest.md`: the closure's new endings (#147) and the goose's;
+    - `docs/progress.md`: this section on top; the old playlog copy dropped.
+- **Tests:** `tests/unit/goose.test.ts` (12 tests, at both voxel sizes), the honk in
+  `audio.test.ts`, and the budget in `net-headroom.test.ts`.
+- **The yard's browser tests count it:** the goose is a voxel object in the Timber Yard, one more
+  than before in each count.
+    - The level-1 test, once the game runs, now waits for 34: the 32, the goose and your own beaver
+      body. Paused at its seek the frames still show 32.
+    - Split screen with two beavers: 35; back to one, 34. Online, the guest's frame: 35.
+- **Unit tests:** 1288 pass (134 files, both voxel sizes), on `epics-part-3` 9f61dbf.
+
+## Epic 5, chunk C: the gate (2026-11-27, #53)
+
+The epic's gate, as #53 states it: a properly built bridge holds a loaded ute, an underbuilt one
+fails every time, there are two plausible layouts, and the joint graph is right online with 1 to 4
+clients. This chunk is tests only: no game code changed.
+
+### What is tested, and how
+
+- **By input:** the ute is boarded (look at the driver's door, grab) and driven. Online, guests
+  drive the nails (aim, F) and a guest drives the ute.
+- **Placed by setup, and said so in the tests:** the beams laid on the seats, the ute on the bank,
+  its load (two halves of a bucked log, 113 kg, in the bed), and where each beaver stands.
+- **The proper bridge** is the gate's own nail plan from part 2: four nails across each near end,
+  two across each far end (12 in all).
+
+### Measured (actual, 10 cm cells; both cell sizes pass)
+
+- **The loaded ute (854 kg) on the proper yard bridge** (`bridge-gate.test.ts`): across in 6.3 s,
+  peak utilization 0.04 (creak at 0.55), all 4 joints holding, both halves still in the bed.
+- **Five variations, fixed before any run** (beams laid ±1–2 cm across and along, throttle 0.35
+  to 0.5, setting off 0 to 1.5 s after building). Every one is run on every bridge, then judged:
+
+    | Variation                        | Throttle | Proper (12 nails) | Two nails per end (reported) | Underbuilt: creak to break, outcome |
+    | -------------------------------- | -------- | ----------------- | ---------------------------- | ----------------------------------- |
+    | as laid                          | 0.35     | peak 0.04, across | peak 0.47, across            | 1.65 s, the ute in the creek        |
+    | 2 cm east                        | 0.35     | peak 0.11, across | peak 0.09, across            | 1.65 s, the ute in the creek        |
+    | 2 cm west, 2 cm nearer, 0.5 s on | 0.40     | peak 0.04, across | peak 0.19, across            | 2.38 s, the ute in the creek        |
+    | 2 cm further out                 | 0.45     | peak 0.03, across | peak 0.09, across            | 1.47 s, the ute in the creek        |
+    | 1 cm east, 1 cm nearer, 1.5 s on | 0.50     | peak 0.02, across | peak 0.15, across            | 1.47 s, the ute in the creek        |
+    - **Asserted:** the proper bridge is crossed with no creak and nothing broken; the underbuilt one
+      creaks first, breaks after the warning, and the ute goes into the creek.
+    - **A precondition, not an outcome:** in every run the ute's front axle got past the near
+      abutment's face, onto the span. A stall at the entry would count as neither a pass nor a fail.
+
+- **A second layout, short timber on a pier:** planks (2.4 m, too short for the 2.6 m gap), two per
+  wheel line, butted on a stone pier placed in mid-creek, each nailed to the pier and its bank
+  (8 joints, 16 nails).
+    - With the pier: the loaded ute crosses, peak 0.26, no creak.
+    - Without it: the same planks, propped while nailed to their banks, creak and give way under
+      it, and it does not get across.
+- **Online, for 1 to 4 clients** (`bridge-online.test.ts`): every update a guest receives is
+  checked against the host's own nail marks put through the wire's encode and decode. That allows
+  only the codec's quantisation: nail heads in millimetres in their piece's frame (int16), entity
+  indices and strain levels (0–2) exact.
+    - **The proper bridge:** guests drive all 8 nails by input, and a guest drives the loaded ute
+      across. With 3 or more clients, a guest joins late and gets the whole graph with its first
+      update. Compared: 303, 496 and 806 updates for 2, 3 and 4 clients, every one equal.
+    - **The underbuilt bridge:** both beams give way under the loaded ute. Guests are shown strain
+      up to 2 (groaning) first, and every update stays equal, so the breaks reach every guest in
+      the same update as the host.
+    - **Mutation checks:** guests not applying the host's strain fails 3 of these tests; guests
+      keeping only their first nail graph fails 6.
+- **In the browser** (`smoke.spec.ts`): a nail the host drives shows on the guest as one nail head.
+
+### Found on the way
+
+- **The approach:** the underbuilt beams tip on the bank's lip and lift their back ends 22 cm.
+    - From the old 3.2 m run-up, a loaded ute meets that step at 1.0 m/s and cannot climb it (an
+      empty one, at 1.15 m/s, can). So the runs start 6 m back.
+    - Throttle 0.3 is not used for the same reason. Throttles are chosen from the approach alone, the
+      same for every bridge.
+- **Two nails per beam end** (the earlier tests' "proper") creaked at 0.90 under a loaded ute at
+  throttle 0.3 from the 6 m run-up. It held, but with less margin than the gate's plan, so it is
+  kept as a reported row. Two of its 8 nails glance off as laid.
+- **Nailing by input from a bank:** the hammer drives only within 35 degrees of straight down from
+  the eye, so a beaver stands on the abutment beside the beam, not on the bank behind it.
+  `placePlayer` casts from just above the terrain, which over the creek is the creek bed, below the
+  abutment; the tests stand them on its top by hand.
+
+## Split screen for up to four players on one screen (2026-11-23, Epic 10, #22)
+
+Local co-op used to stop at two players. Now up to four can share one screen. It's still one
+world and one simulation, with a view per player.
+
+### What changed for players
+
+- **Plug in up to four controllers.** Each new pad that presses a button joins as the next player
+  (P2, P3, P4), and the screen splits:
+    - two players: top and bottom;
+    - three players: player 1 across the top, players 2 and 3 side by side below;
+    - four players: quarters.
+- **Each view has its own crosshair, prompt and coloured P-label**, placed inside that view.
+  Thin lines divide the views.
+- **Unplugging a pad** removes that player's view and body. Players after them move up one place,
+  so the screen never shows a gap. If player 1's pad leaves, player 1 stays (they still have the
+  keyboard and mouse).
+- A fifth pad is ignored. Online guests stay at one view, as before.
+
+### Tests (actual)
+
+| Test                                                                                                                                                                                                                                                                                                                                                                        | Result         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `tests/unit/local-players.test.ts`: four pads join; a fifth is refused; a middle pad leaving moves the rest up; player 1 leaving keeps the others in place; rejoin                                                                                                                                                                                                          | pass           |
+| `tests/e2e/split-screen.spec.ts`: four views are each lit and each different; four crosshairs at the quarter centres; P1–P4 each inside their quarter; players 2, 3 and 4 each walk on their own commands while the others stay put; the three-view layout; back to one view with the extra bodies gone (the voxel objects back to the count with one player) and no errors | pass (2.1 min) |
+| Existing two-player co-op and split-screen nail-outline tests                                                                                                                                                                                                                                                                                                               | pass           |
+
+### Cost per extra view (measured in this container)
+
+The yard at low quality, 1280×720, after 12 s at each count. The container draws with a software
+GPU (SwiftShader), so its frame times aren't real-hardware numbers. Draw calls are the fair
+comparison.
+
+| Views | Draw calls | Avg frame (software GPU) |
+| ----- | ---------- | ------------------------ |
+| 1     | 2007       | 1269 ms                  |
+| 2     | 2624       | 1316 ms                  |
+| 3     | 3666       | 1396 ms                  |
+| 4     | 4745       | 1490 ms                  |
+
+Each extra view adds about 600–1100 draw calls, because each view culls and draws the scene
+again. Going back to one view returned to 2029 draw calls.
+
+**Where it goes: the sun's shadows.** The engine draws the sun's shadow map again for every camera.
+A second run, averaging 5 samples at each count, with the sun's shadows switched on and off:
+
+| Views | Yard, shadows on | Yard, shadows off | Valley, shadows on | Valley, shadows off |
+| ----- | ---------------- | ----------------- | ------------------ | ------------------- |
+| 1     | 1991             | 727               | 1529               | 825                 |
+| 2     | 2443             | 1052              | 1362               | 988                 |
+| 3     | 3286             | 1343              | 1539               | 1165                |
+| 4     | 4137             | 1612              | 1530               | 1178                |
+
+On the yard, about two thirds of the draw calls are shadows. Four views without them (1612) cost
+less than one view with them (1991). The Valley's shadow count barely grows with views; its
+shadowed ground near the camera is already merged into few pieces. Four views on a real phone GPU
+are untested.
+
+**What changed for it: fewer shadow cascades at three and four views.** One or two views keep
+each preset's shadows exactly as before.
+
+- **Low:** three views draw one cascade instead of two; four views draw no sun shadows.
+- **High:** three and four views draw two cascades instead of three.
+- There is no cap on the number of views.
+
+Yard, Low, draw calls (averaged over 5 samples):
+
+| Views | 2 cascades | 1 cascade | Off  | Now               |
+| ----- | ---------- | --------- | ---- | ----------------- |
+| 1     | 1991       | 1515      | 727  | 1991 (2 cascades) |
+| 2     | 2443       | 1840      | 1052 | 2443 (2 cascades) |
+| 3     | 3286       | 2525      | 1343 | 2525 (1 cascade)  |
+| 4     | 4137       | 3188      | 1612 | 1612 (off)        |
+
+Four views with one cascade still cost 1.6 times one view, so four views on Low go without.
+
+Cutting each view's draw calls (#109) pays again for every view: shadows are drawn per camera.
+No phone GPU was measured.
+
+Tests:
+
+- `tests/unit/split-shadows.test.ts`: one and two views keep each preset unchanged; three and four
+  views on each preset.
+- The four-view browser test reads the sun's settings at 1, 2, 4, 3 and back to 1 views on Low.
+
+## Foot detours over three Valley crossings, and the bucket still has to go over the bridge (2026-11-27, Epic 9, #87)
+
+Three narrow paths now go round the Valley's crossings, for beavers on foot:
+
+- **Stepping stones** across Shallow Creek, upstream of the old bridge: four stones rising towards
+  the far bank.
+- **A fallen trunk** over the culvert, resting on both rims.
+- **Three boulders** wedged side by side in the crevasse.
+
+Each path leaves the road and comes back to it. They are graded like the side paths: the banks'
+cross-fall is at most 0.11 m over a beaver's width, at the trunk path's corner. No tree or rock
+stands on them. They keep clear of the logging and lookout tracks (the detours are on the other
+side of the road), the road closure's barrier (u 22) and its sign (u 10.5). The trees, rocks and
+flowers elsewhere are exactly where they were.
+
+**The bucket can't go over a detour.** The detours' pieces are tagged in the level ("stepping
+stones", "fallen trunk", "boulders"):
+
+- A beaver standing on one can't hold the bucket. A grab is refused, and a carried bucket drops
+  where they stand. The first time, the toast says "The bucket's too awkward for the stepping
+  stones: build the crossing to get it over." The usual let-go sound plays.
+- Nobody can take hold of a bucket lying on a piece, from a piece or from the bank. If it's left
+  there for a third of a second, it goes back to the stage start like a bucket that fell in ("The
+  bucket can't be carried on the boulders. A spare bucket (3 L) is waiting at the Mountain Approach
+  start.").
+    - This second half was added after measuring. With only the first half, a beaver on the
+      crevasse's near rim could set the bucket on the first boulder, and a beaver on the far rim
+      picked it up (2.7 m from their eye, inside the 2.6 m reach to the bucket's near side). The same
+      hand-over across the bare road crossings fails: the far beaver can't reach.
+- **What counts as standing on a piece is what the beaver's feet touch**, the whole 0.3 m-radius
+  foot, not the point under its middle. The first version checked the middle point (plus 0.1 m),
+  and the audit found the hole: a beaver walking the fallen trunk 0.4 to 0.45 m off its middle
+  line, or the boulders 0.5 to 0.55 m off theirs, stood on the piece by the rim of its foot and
+  carried the bucket over, and the stage counted it. Now a short downward sweep of the foot finds
+  the piece. A new test walks each detour (stones, trunk, boulders) with the bucket at every 5 cm
+  from 0.75 m one side of the line to 0.75 m the other. At every offset where the beaver stays on,
+  the bucket is dropped and no stage completes. Put back to the middle-point check, the trunk and
+  boulder sweeps fail.
+- A plank laid flat over the stones is building. A beaver standing on it holds the bucket (their
+  feet are on the plank, above the stone), and a bucket set on it isn't "on the stones".
+    - The audit caught a weak test here: the plank had been set on its 10 cm edge, and a bucket on
+      it slid off, so the old test only passed by grabbing it mid-slide. The test now lays the
+      plank flat. A bucket set on it is still there 150 ticks (2.5 s) later, and a beaver standing
+      on the plank picks it up after a slow look.
+- The stage objectives say so: "the stepping stones are feet only", "the fallen trunk is feet
+  only", "the boulders are feet only".
+- **Objectives shortened to fit at 160 % text size.** On an 844×390 phone with the debug panel
+  open, the longer objectives ran into the settings chip. Now "Bridge the crevasse on the road",
+  "Stack crates up the wall: set the bucket on one, lift it from the top" and "Water the flower:
+  hold the bucket in the stone ring and pour (R)". Shallow Creek's says what to carry where again:
+  "Bridge the creek, bucket to the flag (the stepping stones are feet only)". A new browser test
+  visits all 7 Valley stages and checks each real objective at 160 % on 5 screen shapes, panel open
+  and closed. It moves between stages by teleporting the beaver and setting a full bucket down at
+  each flag, so it checks the layout, not the play. Before the change it failed at stages 5, 6 and
+  7 at 844×390.
+
+**Tests** (`tests/unit/valley-detours.test.ts`, all by input; set-up places players, the bucket and
+a built bridge). Each of these fails to get the bucket over:
+
+- carried onto the stepping stones: it was held on a stone for at most 1 tick, then dropped and
+  went back to the start;
+- carried with a running jump onto the stones (the jump is refused while holding the bucket);
+- alone: set down on a stone from the bank, then reached for from the bank, and from a stone;
+- passed from a beaver on the bank to one on a stone;
+- set on a boulder from the near rim, then reached for from the far rim;
+- two carriers: the one who steps onto a stone lets go, and the one left on the bank drops it on the
+  next step;
+- dragged along the fallen trunk;
+- driven at in the ute: at each detour, the ute never got onto the far bank;
+- online: a guest on a stone can't take it from the host. The guest is told it holds nothing, sees
+  the toast, and its snapshots show the bucket within 0.3 m of where the host has it.
+
+Each detour's "goes back" toast names its own stage and spare: "A spare (empty) one is waiting at
+the Shallow Creek start" at the creek, "A spare bucket (3 L) is waiting at the Forest Road start" at
+the culvert, and the Mountain Approach's 3 L at the crevasse. Only a bucket that rests on a piece
+counts: one flying up the boulders, clipping the first and flying on, touched them for under a third
+of a second and landed on the far rim with no respawn (tested).
+
+These work alongside the rules that keep the bucket off the bare crossings (#132): no jumping
+holding it or grabbing it in mid-air, taking it only with ground between you and it (and, hand to
+hand, standing within 1.9 m), and the taps past a crossing shut until its stage.
+
+- In each grab the rules run in this order: mid-air, then the detour pieces, then the ground to the
+  bucket, then hand to hand. A pass that more than one would refuse says the specific thing ("too
+  awkward for the stepping stones").
+- A plank laid from the bank onto the stones is building for both: handed to a beaver standing on
+  it, the bucket passes (tested), and a beaver on a plank over the stones picks it up off the plank.
+- The crevasse detour can't be used to fetch a thrown bucket and refill it at the spring butt: the
+  butt is shut until the Mountain Approach is done.
+
+The rest:
+
+- **Control:** the same hand-over over the built crevasse crossing works (the beaver on the beams
+  takes it), and the flag counts it.
+- **Walks:** a beaver walks each detour end to end with no falls, and so does a guest over the
+  stepping stones, with host and guest agreeing within 0.3 m.
+- **Timber, measured:** a plank (2.4 m) and a beam (3.2 m) can each be carried over all three
+  detours by one beaver. So a crossing can be built from either side. Only the bucket is held back.
+- Valley planks stay 2.4 m, and the bucket's throw is unchanged.
+- **Area colours:** areas 2 and 4 (their flags and route signs) used the test materials
+  (`M.TestOrange`, `M.TestBlue`). They are now leaf gold and the bucket's water blue (the gorge,
+  with its waterfall). The ute's red was tried for area 4 first, but it sat next to area 5's brick
+  (35 apart in RGB). Tests check the area colours use no test material, are all different, and
+  that next-door areas are more than 60 apart (the closest pair now is hi-vis and leaf gold, 65).
+- **Known issue, for a follow-up:** a bucket that falls into the crevasse bed stays there, with
+  no recovery to the stage start. The base game does the same, but the boulder rule (a bucket
+  dropped where the beaver stands on a boulder) makes it more likely to happen.
+- npm test 1264/1264 (5 cm and 10 cm), with `epics-part-3` 5c77c82 merged in. That merge brought #144's friction census, whose Valley pin is updated for the detours (measured: the detours alone change 0.5 by −3, 0.6 by −12, 0.8 by +4 and 0.9 by −1 colliders; the rest is the winch and dolly).
+
+## Epic 8: the barrier holds when you drag it forward round a corner (2026-11-27, #77)
+
+Dragging the road closure's barrier forward round a corner, with it trailing behind you, used to
+lose the grip about half the time, on tick phase alone. The hold point is a fixed reach ahead of
+your eyes, so turning swung it round at once. The 5.6 m barrier lagged up to 2.19 m behind it,
+right on the grip's limits (1.25 m for 0.4 s). That read as random to a player.
+
+- **Now the barrier is heavy to swing round.** Carried by one player, the hand follows a turn of
+  the view at most 1.5 m/s (`BARRIER_HAND_SPEED`). That is the same clamp the bucket already
+  uses (GRAB.handSpeed), as a new per-prop option, `BodyOptions.handSpeed`. Walking isn't slowed:
+  the hand keeps up with your eyes. Carried by two, it is unchanged.
+- **Which props count as heavy: the barrier only, by that flag.** A rule by mass would also catch
+  the short logs (56.5 kg, made to be carried alone) and the logs (113 kg, carried balanced or
+  shared), and change how they handle. They keep their tests unchanged.
+    - The masses, for reference: barrier 45 kg, beam 36.5, crate 25, plank 24, dolly 26.1, short
+      log 56.5, log 113.
+- **Measured, by input,** with 0 to 9 idle ticks before the grab:
+    - **Forward round the corner** (back down the road, then forward out to the side): held 10
+      times in 10, peak error 0.23 to 0.25 m. Before: 3 in 10, at 2.15 to 2.19 m.
+    - **A snag still lets go:** walk on through a gap between two old fence posts (a beaver fits,
+      the barrier doesn't). The barrier catches, and the grip goes 10 times in 10; the barrier
+      stays on its side of the line.
+- **Mutation checks:**
+    - No hand speed on the barrier: the corner is back to 3 in 10, and the test fails.
+    - A capped prop never letting go: the snag holds at 4.9 m, and the test fails.
+- **Unchanged:** the existing grab, plank, bridge, co-op and dolly/towing tests (the full unit
+  run below).
+- **Code:** `src/sim/physics/world.ts` (`handSpeed`, a few lines in the hand's clamp),
+  `src/sim/lab-physics.ts` (the barrier's option), `src/assets/road-closure.ts`
+  (`BARRIER_HAND_SPEED`).
+- **Unit tests:** 1188 pass (130 files, both voxel sizes), on `epics-part-3` 0d46af3.
+
+## Epic 8: the road closure's last two stalls, and the log's wording (2026-11-26, #77 #70)
+
+Three follow-ups from the #145 audit.
+
+- **"Never came" is not "turned back".** The closure ends when nobody has been in the closed
+  stretch for 10 s. If someone was in it and went back, the log says "turned back". If nobody ever
+  got that far (whoever brought it on stayed on the crossing), it now says "never came".
+- **Standing just inside the closed stretch no longer holds every other hazard forever.** Someone
+  in the stretch, not past it, holds the closure at most 60 s after anyone in it last got 0.5 m
+  further along the route. Then it is over: "stopped in the closure". The barrier still stands and
+  the sign stays closed.
+    - It runs from the last progress, not from the tell, so a slow walk round the track is never
+      cut off. The audit found that, timed from the tell, a walk with the stick at 0.3 (70.7 s) was
+      cut at 60 s.
+    - Not while anyone has hold of the barrier: shifting it is the way round being taken.
+    - Why 60 s: walking the track from the tell to the road beyond took 21.3 s (measured in the
+      track test, which now asserts it's under 30 s). 60 s is about three times that.
+- **The playtest summary test** used a made-up weather line ("Forest Road rain: came and
+  cleared"). The real one is "Forest Road: came and cleared". A new test runs the Valley's own
+  Forest Road rain, short, feeds its outcome into the log the way `main.ts` does, and checks the
+  summary line.
+- **Tests, by input:**
+    - never came: bring it on and stand on the crossing; over 10 s after the tell;
+    - stopped in the closure: stand just inside the stretch; over 60 s after their last 0.5 m
+      along (the tick read from the sim), to 0.1 s, the barrier still across the road;
+    - hold the barrier for 63 s after stopping: still on; let go: over at once;
+    - walk the track with the stick at 0.3: it takes over 60 s from the tell, and ends as "took the
+      track on foot".
+- **Mutation checks:** each change undone fails its test. Those were: "turned back" for everyone;
+  no 60 s cap; the cap ignoring a hand on the barrier; a different weather wording; and the cap
+  timed from the tell (the slow walk is cut at 60.0 s).
+- **Code:** `src/sim/hazard-road.ts` (CLOSURE.stopS and progressM, why it ended), `docs/playtest.md`.
+- **Unit tests:** 1184 pass (130 files, both voxel sizes), on `epics-part-3` f9a63c2.
+
+## Epic 5, chunk B: the structure overlay, the rope, the winch and the log dolly (2026-11-26, #51 #52)
+
+No puzzle may need exactly two people (#52). Before this, a whole log (113 kg) needed two beavers,
+so a lost or broken stringer, or the Valley's sawn ones, could not be made alone. Now one beaver
+can do it with either solo aid: the hand winch, or the log dolly.
+
+### How to play it
+
+- **The winch** (in the Yard, north of the sawmill's infeed; in the Valley where the Yard is):
+    - Grab at its drum with empty hands to take the rope's hook.
+    - Walk it out (up to 25 m) and grab a piece: the hook goes in where you look.
+    - Back at the drum, grab to crank. Grab again, or walk away, to stop. The ratchet holds what has
+      been wound in. `Q` at the drum, hands empty, lets the rope run back (holding something, `Q`
+      drops that). If the piece it is hooked into leaves the world (the sawmill takes it), the
+      rope comes free and the winch says so.
+    - The hook never goes into the bucket: it crosses only over what is built (#132).
+- **The log dolly** (in the Yard, south of the log pile):
+    - Take a log's end, lift it (the far end stays on the ground) and swing it over the dolly's
+      cradle. Lower it in and let go.
+    - Take the dolly by its stop, behind the log, and walk: it rolls, the stop pushes the log, its
+      far end drags. Pulled the other way, only the cradle's grip holds the log.
+    - Looking up or down neither lifts it nor draws it in.
+- **`F4`** (or the debug panel's _Structure loads_), on the host: a cross on every joint coloured
+  by its strain band, its force as a line, and the contacts the stress meter reads (folded into a
+  joint, or free).
+
+### What was built
+
+- **Structure overlay (#51):** `src/debug/structure-overlay.ts`, drawn by `main.ts`. Off, the
+  stress meter records nothing. On, it records the contacts as it reads them: a loose piece's
+  contacts are scaled to its own momentum, so a log lying across a bridge presses with its weight.
+  Recording changes nothing the simulation does (tested).
+- **Ropes (#52, and for Epic 8's #75):** `src/sim/joints/rope.ts`.
+    - A taut-only spring between two body points, or a body and the ground: T = k·stretch + c·rate.
+    - k = min(EA / L, m·(ring / dt)²): a 12 mm natural-fibre rope, EA 110 kN.
+    - It snaps past 10 kN. A rope tied to a body that leaves the world (gone, or disabled: the
+      sawmill taking a hooked log) is dropped, and a disabled body can't be tied.
+    - API: `tie(a, la, b, lb, length?, owner?)` returns an id. Also `get`, `ropes()`, `size`,
+      `setLength`, `tension`, `span`, `cut`, `events(owner?)` and `ends(rope)`. `GROUND` is the other
+      end for a fixed point.
+    - Events (`snap`, or `loose` when a body left the world) carry their rope's owner.
+      `events(owner)` returns only that owner's and leaves the others queued, so the winch reports
+      only its own ropes and Epic 8's hazard ropes (#75) get theirs.
+    - It runs as the first step hook, and wakes sleeping bodies before it pulls.
+- **The winch:** `src/sim/winch.ts`, with static scenery in `src/levels/winch.ts`.
+    - It winds at 0.25 m/s. Its gearing gives the crank 6 × a beaver's 650 N grip: 3.9 kN, under the
+      rope's 10 kN.
+    - Past that, winding stalls and the ratchet clicks, so cranking alone never snaps the rope.
+    - The rope is drawn on host and guests (`src/render/winch-rope.ts`). It goes on the wire as `wr`,
+      a few numbers, sent only when it changes.
+    - The Yard's winch is at (5.5, 11.8), its axle north–south, so the rope runs east along a clear
+      stretch north of the sign post.
+- **The log dolly:** `src/assets/dolly.ts`, with its body built by `addDolly` in
+  `src/sim/lab-physics.ts`.
+    - **Shape:** a timber cradle 0.6 × 0.64 m on four 6 cm steel ball casters, with side chocks
+      (7 cm to spare either side of a log) and a stop. One rigid part, no animation channels.
+    - **Casters:** they keep their own 0.03 friction, using Rapier's Min combine rule. This is opt-in
+      per shape (`slides`). Every other collider still averages, as before.
+    - **Towing:** the dolly is `towed`, and it is the only body that is. A grip on it holds the hand
+      level at 1 m ahead (`TOW_REACH`). It pulls horizontally only, with no wrist, the same 650 N cap
+      and the same letting go.
+- **Grab law, one case changed (`grabForce`):** a body heavier than one beaver's grip (over 66 kg)
+  used to get a flat 650 N straight up, with no spring.
+    - So a beaver lifting one end of a log (about 555 N) tipped it up and over and lost it.
+    - Now the vertical spring caps the lift at what it takes to hold the grip where it should be, and
+      what the cap leaves over pulls along.
+    - Bodies under 66 kg are unchanged. One beaver still cannot lift the whole log.
+- **A lever:** not needed. A beaver lifts a log's end itself, and swinging the end (the far end
+  pivots, it does not slide) puts it on the dolly. No lever piece was added.
+
+### Measured (actual)
+
+All by input, 10 cm cells, from the tests' own lines.
+
+- **Winch** (`winch.test.ts`):
+    - **Haul:** a 113 kg log hooked 8 m off was wound in 7.13 m in 29.1 s. Peak tension 1700 N. Its
+      fastest speed was 0.69 m/s (the crank winds at 0.25 m/s). It lifted at most 9.8 cm off the
+      ground (over a low mound).
+    - **Against a staked log:** tension up to 4340 N (the gearing's 3.9 kN, overshooting by up to
+      12 % within a tick), 62 ratchet clicks, and the rope held.
+    - **Overloaded:** pulled the other way, harder each second, the rope parted at 9964 N. No last
+      yank as it parts: on that tick the log's velocity changes by 0.05–0.14 m/s more than the
+      outward pull explains (the ground), against 0.43–0.46 m/s on the tick before (the rope's
+      pull); a one-tick yank added there measures 0.47 and fails the test. After, the log moves
+      back towards the drum at 0.00 m/s.
+    - **A rider:** a beaver standing on the hauled log moved 0.00 m while the log wound 2.87 m, and
+      dropped to the ground.
+- **Dolly** (`dolly.test.ts`):
+    - **Loaded by input:** the log's end was lifted at least 46 cm while swung, and lies centred in
+      the cradle.
+    - **Pushed 10 m:** 10.00 m in 9.9 s, the grip held throughout. Pull mean 517 N, peak 650 N. The
+      dolly came at most 2.8 cm off the ground, and the log stayed in the cradle.
+    - **A rider:** a beaver standing on the log moved 0.91 m while it went 2.78 m. Left behind.
+    - **Looked up at:** the dolly rose 0.78 cm.
+    - **Against a staked log:** the pull stops at exactly 650 N and the dolly moves 0.9 cm. Stepping
+      aside, the grip lets go after 2.53 s.
+    - **With the winch:** the rope's mean tension was 1041 N for the bare log and 555 N on the dolly,
+      47 % less.
+- **One beaver replaces a lost stringer** (`solo-beam.test.ts`). The start is placed: beam-0
+  laid across the creek (settled onto both seats), beam-1 gone, a log on the ground by the guide
+  with the dolly, hazards off (as in the sawmill's gate: a bridge brings the flood). Then, all by
+  input:
+    1. the saw is set to beams at its lever;
+    2. the log is loaded onto the dolly and pushed into the guide (1.5 s);
+    3. the sawn 3.2 m beam is shouldered off the rack, carried out onto the near abutment, squared
+       up (it turns with you), lowered to the seats and let go, with no falls.
+    - **Where it lies:** its ends at x −0.85 and −0.88 (its line −0.88), 0.26 m from beam-0. It
+      bears 0.35 m onto the near seat and 0.25 m onto the far. It rests on both: its middle at
+      0.629 m against the 0.625 m of lying on them, its ends 10.9 cm apart in height (the far seat
+      stands 10.0 cm higher).
+    - **Asserted:** both ends on its line, each bearing at least 0.2 m past its seat's face, and
+      both beams resting on both seats (middle within 3 cm, tilt within 3 cm of the seats').
+- **The Valley's stringers:** the Valley's sawmill, beams, dolly and winch are the Yard's own
+  (`yardPieces`, `yardProps`, `YARD_FORESTRY`, moved to where the Yard lies). A sawn beam is the
+  same body. So the Yard test covers them.
+- **Min friction stays opt-in** (`friction-optin.test.ts`):
+    - In every level, every collider averages its friction except the dolly's 4 casters.
+    - Each level's colliders are checked against committed values: a histogram of (friction,
+      rule), and an FNV hash of the whole ordered list, so any change fails.
+    - Those values are `epics-5-10`'s at 085dd00 (measured there), except for the winch's 4
+      colliders and the dolly's 8.
+    - No body but the dolly is towed. The bucket is not.
+- **The grab law's heavy case** (`grab-heavy.test.ts`), against a frozen copy of the old law:
+    - identical for 20,000 random grips of bodies under 66 kg;
+    - over it, the same full lift with the grip below its hold point;
+    - in the case that tipped logs over (the grip a little above its hold point, saturated by
+      the pull along), the old law gave 650 N up and nothing along; now it lifts only what the
+      spring asks, and pulls along with the rest of the cap;
+    - never more than the cap, over 5,000 random heavy grips.
+
+### Costs
+
+- **Snapshot:** the dolly is one entity, 15 bytes; the winch is scenery, 0. A rope on the drum
+  costs nothing on the wire.
+- **The Valley's worst-case host state**, in UTF-8 bytes, of the room's 4096:
+    - **On v2** (before #141), with every entity visible and long events: 4026 → 4046 with the
+      dolly; 4090 once the road closure (#131) was in. A hooked rope adds up to 26 bytes, which
+      made 4116, over the limit. That is why this chunk waited for #141.
+    - **On v3 (#141 merged in), `net-headroom.test.ts`'s worst case:** all 142 entities moving
+      (the dolly among them, and a stand-in for the goose), 64 nails, the longest messages, eight
+      players, none acknowledging.
+        - Without the rope: 4045 bytes, the longest wait 2 snapshots.
+        - With the winch's real rope out, hooked into the dolly (the last entity) at a corner of
+          its stop (`wr` `[2,140,30,53,-32]`, on the wire in every update): **4043 bytes**, every
+          entity still listed, the longest wait 2 snapshots.
+        - Both are asserted. v3 fits the snapshot to what the rest of the state leaves, so the
+          rope costs some of the snapshot's room, not the room's limit.
+- **Bundle:** chunk B adds 13.4 KB to the main chunk (6.242 → 6.255 MB minified) and 2.3 KB to the
+  voxel service. The overlay's module is 827 B minified; with its drawing and recording, about
+  2 KB (estimated).
+
+### Known limits
+
+- The rope is straight (no sag) and passes through things. It pulls only along the line between
+  its ends.
+- The cradle carries the log by friction (about 470 N against the dragging end's 390 N), and the
+  stop catches it if it slips. Pushed from behind it rides 13–14 cm short of the stop.
+- Steering a pushed log is like reversing a trailer. The test steers for the log's middle, or down
+  the guide's line, and loads on level ground (a 10 cm mound east of the mill made the swing miss).
+
 ## Online play: room to grow in the host's updates (2026-11-26, Epic 10, #20)
 
 The host sends its world to the other players about 20 times a second. On claude.ai that update has
@@ -95,7 +850,7 @@ game saw.
 - **Code:** `src/sim/hazards.ts` (`outcomes`), a few lines in `hazard-tree.ts` and
   `hazard-road.ts`, the Valley's track test in `valley.ts`, `main.ts` (fed into the log), and
   `src/playtest/telemetry.ts`.
-- **The goose's outcomes** (pecked, put down, outrun, distracted) come with the goose (#78).
+- **The goose's outcomes** (pecked, put down, outrun, distracted) came with the goose (#78): see its section.
 - **Road closure fixes (from the #131 audit), in this PR:**
     - **A closure the driver brought on ended on the spot.** With the ute still behind the closed
       stretch at the tell (it always is: the tell lands 2.5 s out), "everyone is past" was true at
