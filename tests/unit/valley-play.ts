@@ -3,10 +3,13 @@
  * and the bridge (two beams side by side over each gap) placed over them.
  */
 
-import { GORGE, ROUTE_YAW, roadT, routeToWorld, valleyHeight, valleyLevel } from '../../src/levels/valley.ts';
+import { GORGE, ROUTE_YAW, roadT, routeToWorld, routeU, valleyHeight, valleyLevel } from '../../src/levels/valley.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
+import type { PlayerCommand } from '../../src/sim/commands.ts';
 import type { LabSim } from '../../src/sim/lab-sim.ts';
 import { quatFromYawPitchRoll } from '../../src/voxels/math.ts';
+
+import type { Player } from './play.ts';
 
 /** Ground height at a route-frame point. */
 export const hAt = (u: number, t: number): number => {
@@ -55,4 +58,27 @@ export function bridge(s: LabSim, cu: number, names: string[]): void {
         }
     }
     for (let i = 0; i < 120; i++) s.step(neutralCommand(s.tick));
+}
+
+/**
+ * Walks up the road by input without stopping, steering at a point 2 m ahead on `lane` (the road's
+ * middle line unless given), until past `to`. Returns the ticks taken, or -1 if it never got there.
+ * On the mountain road's ice (#86) a beaver can't stop and wait without sliding back, so a walk over
+ * it is one walk, not a stop at every metre.
+ */
+export function walkUpRoad(
+    pl: Player,
+    to: number,
+    lane: (u: number) => number = roadT,
+    cmd: Partial<PlayerCommand> = {},
+    max = 60 * 120
+): number {
+    for (let n = 0; n < max; n++) {
+        const u = routeU(pl.p.x, pl.p.z);
+        if (u >= to) return n;
+        const a = routeToWorld(u + 2, lane(u + 2));
+        pl.yaw = Math.atan2(-(a.x - pl.p.x), -(a.z - pl.p.z));
+        pl.step({ moveZ: 1, ...cmd });
+    }
+    return -1;
 }

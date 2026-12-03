@@ -17,7 +17,8 @@ import {
     routeToWorld,
     routeU,
     valleyHeight,
-    valleyLevel
+    valleyLevel,
+    onIcePatch
 } from '../../src/levels/valley.ts';
 import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
@@ -28,7 +29,7 @@ import { initPhysics } from '../../src/sim/physics/world.ts';
 import { pose } from '../../src/voxels/math.ts';
 
 import { Player } from './play.ts';
-import { bridge, gapsAt } from './valley-play.ts';
+import { bridge, gapsAt, walkUpRoad } from './valley-play.ts';
 
 beforeAll(() => initPhysics());
 
@@ -89,6 +90,15 @@ function walkRoad(pl: Player, from: number, to: number, cu = NaN): void {
     const lane = (u: number) => (Math.abs(u - cu) < 3 ? roadT(cu) : roadT(u));
     for (let u = from; u < to; u += 1) {
         const next = Math.min(u + 1, to);
+        if (onIcePatch(u, lane(u)) || onIcePatch(next, lane(next))) {
+            // on the mountain road's ice (#86) a beaver can't stop at each metre without sliding
+            // back: it walks on over it
+            expect(
+                walkUpRoad(pl, next, lane),
+                `walking up the icy road to u ${next.toFixed(1)}`
+            ).toBeGreaterThanOrEqual(0);
+            continue;
+        }
         const w = routeToWorld(next, lane(next));
         const ok = pl.walkTo(w.x, w.z, 0.3, 1200, 0.6);
         expect(ok, `walking up the road to u ${next.toFixed(1)}`).toBe(true);
