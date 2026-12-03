@@ -32,6 +32,56 @@ node scripts/verify-pixels.mjs compare b h --shadows b-ns h-ns --max-fraction 0.
 
 **The measuring tour for real hardware: `?bench`.** It is a tool, not a gate: these numbers mean something only on the device being measured (frame times in a headless software renderer are not representative). To run it on a phone, open the game with `?bench` added to the address (for the Valley: `?level=valley&bench`; `&benchS=10` measures 10 s a spot instead of 6) and leave the phone alone. It visits the start and each journey stage's restart point (the Valley's seven areas), waits at each until the near world stops streaming, then measures draw calls, frame time (average and 95th percentile), main-thread mesh upload per voxel frame, triangles and near tiles. The results appear in a box on the page with a Copy button (and in the console). `tests/unit/bench-tour.test.ts` and a browser test check that the tour visits its spots and shows its results.
 
+## Ice on the mountain road (2026-12-03, Epic 9, #86)
+
+The Mountain Approach's two climbing pitches now have ice on the road: two patches, u 150–162 and
+u 179–188. They stop more than 5 m short of the crevasse's channel at Epic 5's wider width, and the
+bench between the pitches is clear. A beaver on the ice has little grip: starting, stopping and
+turning all slide, and on the slope the ice pulls it downhill. A plank laid over the ice is ordinary
+footing. The first step on ice shows a hint once per run: "Ice on the road: you slide on it. Lay
+planks over it for a grip."
+
+- **How it works:** the ice is the beavers' grip only. The level says where the ice is
+  (`LevelDef.iceAt`), and the character step reads it. A beaver standing on a prop (a plank) or off
+  the patches walks as before. 42 thin slabs show it: they are drawn and built into the voxel and
+  smooth worlds, and nothing collides with them.
+- **A change from the approved design, approved by the Conductor:** the design gave the ice its own
+  low-friction collider. Measured, that made timber slide on the ice: a plank laid on it slid 3.2 m.
+  Nails into the ice were refused, and timber jittered up to 24 m at the slab seams. So timber, the
+  bucket and the ute are not affected. No route or test drives the ute over the pitches.
+- **Measured, by input, at 10 cm** (`tests/unit/valley-ice.test.ts`; each with and without the ice):
+
+| case                                                                   | with ice                         | without      |
+| ---------------------------------------------------------------------- | -------------------------------- | ------------ |
+| climbing pitch 1 (u 146 to 164)                                        | 635 ticks (10.6 s)               | 534 ticks    |
+| climbing pitch 2 (u 176 to 192)                                        | 590 ticks                        | 491 ticks    |
+| the bucket carried alone up pitch 2 and poured on the flower (stage 6) | 1,019 ticks, the run is won      | 926 ticks    |
+| the bucket carried alone from the stage start to the flag, no planks   | 1,591 ticks, the stage counts    | 1,476 ticks  |
+| standing still on the steepest part (u 156)                            | 0.82 m back in 2 s, then 0.6 m/s | 0.003 m      |
+| standing on a plank laid over the ice                                  | 0.003 m in 2 s                   |              |
+| timber set down on the icy slope, 6 s                                  | 14 and 16 mm                     | 14 and 16 mm |
+
+- **Known edge:** whether a beaver stands on a plank is decided under the middle of its feet. A
+  beaver standing with its middle off the plank's edge (0.15 m off the centre of a narrow plank)
+  slips as on the ice. Lay two planks side by side for a wide footing.
+- **Fair to a lone player:** the ice is a cost, not a wall. With no planks laid, the carry is about
+  8% slower and still counts. The tests set ceilings with a margin: 800 ticks for the climb and
+  2,000 for the carry; 740 for pitch 2 and 1,280 for stage 6.
+- **Tests also check:**
+    - the slabs' tops sit 2–4 cm above the road;
+    - no ice piece collides;
+    - the slabs are in the static voxel world at 5 cm and 10 cm and in what Voxels: Off draws;
+    - the same commands give the same beaver tick by tick;
+    - online, a guest on the ice slides as far as a solo player (0.817 m both), and the guest's
+      snapshots show its beaver within 2.6 mm of the host's.
+- **Mutations, each failing its rows:**
+    - normal grip on the ice fails the climb, the slide and the fair carry;
+    - letting a plank over the ice slip too fails the plank row.
+- **Existing walkers:** two crevasse tests in `valley-water-flags` walk the bucket up pitch 1 one
+  metre at a time, stopping at each. On the ice a stopped beaver slides back, so they failed. Over
+  the ice they now walk on without stopping, through a shared helper (`walkUpRoad`). Their asserts
+  are unchanged. Every other Valley test passes as before, the friction census included.
+
 ## The grid overlay per lattice, and the size thresholds retuned (2026-11-26, Epic 10, #108)
 
 - **Grid lines** (debug panel, Grid lines) now draw each lattice's own cells: 1 cm on the bucket, the ragdoll's head and limbs and your first-person limbs, the base size on the world, twice it on the ute, the far lattice's own size in the Valley. Before, every surface showed the base lattice. Each lattice's materials carry its inverse cell size and its root's frame (shift and yaw), so the lines on your limbs move with them between voxel frames (`VoxelClient.lockBody`).

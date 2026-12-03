@@ -835,6 +835,7 @@ function valleyPieces(): StaticPiece[] {
     P.push(...signpost(192, -2.6, 6));
     P.push(...landmarkPieces());
     P.push(...detourPieces());
+    P.push(...icePieces());
     // ---- water tanks (Epic 7): where the spare buckets of the works and the summit road wait
     for (const b of valleyButts()) P.push(...b.pieces);
     return P;
@@ -850,6 +851,72 @@ export const LANDMARKS = {
     lookout: { u: 58, t: 24 },
     mast: { u: 184, t: -26 }
 };
+
+/**
+ * Ice on the mountain road's two climbing pitches (Epic 9, #86): its own list, clear of the
+ * crevasse's channel (CHANNELS) and of the bench between the pitches. `half` is across the road.
+ */
+export const ICE = {
+    patches: [
+        { from: 150, to: 162 },
+        { from: 179, to: 188 }
+    ],
+    half: 1.6,
+    /** Slab length along the road, its thickness, and how far it sits into the road. */
+    step: 0.5,
+    thick: 0.06,
+    sunk: 0.03
+} as const;
+
+const iceField: MaterialField = (x, y, z) => voxel(M.Splash, latticeShade(x, y, z, 0.3, 17) & 3);
+
+/** Whether a route-frame point is on one of the ice patches (across the road's middle). */
+export function onIcePatch(u: number, t: number): boolean {
+    return ICE.patches.some((p) => u >= p.from && u <= p.to) && Math.abs(t - roadT(u)) <= ICE.half;
+}
+
+/** The ground's normal where (x, z) is on an ice patch (LevelDef.iceAt), or null. */
+function valleyIceAt(x: number, z: number): { x: number; y: number; z: number } | null {
+    if (!onIcePatch(routeU(x, z), routeT(x, z))) return null;
+    const e = 0.1;
+    const gx = (valleyHeight(x + e, z) - valleyHeight(x - e, z)) / (2 * e);
+    const gz = (valleyHeight(x, z + e) - valleyHeight(x, z - e)) / (2 * e);
+    const k = 1 / Math.hypot(gx, 1, gz);
+    return { x: -gx * k, y: k, z: -gz * k };
+}
+
+/** The ice patches as short slabs following the road up the pitches, tagged `ice`. */
+function icePieces(): StaticPiece[] {
+    const P: StaticPiece[] = [];
+    for (const patch of ICE.patches)
+        for (let u0 = patch.from; u0 < patch.to - 1e-6; u0 += ICE.step) {
+            const u1 = Math.min(u0 + ICE.step, patch.to);
+            const um = (u0 + u1) / 2;
+            // (lined up with the route frame, not the winding road: the road's height depends on u
+            // alone, so a slab pitched along u lies flat on it whichever way the road turns)
+            const tm = roadT(um);
+            const y0 = floorY(u0, tm);
+            const y1 = floorY(u1, tm);
+            const pitch = Math.atan2(y1 - y0, u1 - u0);
+            const len = Math.hypot(u1 - u0, y1 - y0);
+            // across: the road's half width, plus how far its middle moves over the slab's length
+            const drift = Math.abs(roadT(u1) - roadT(u0)) / 2;
+            P.push({
+                ...piece(
+                    'road-ice',
+                    boxS(ICE.half + drift, ICE.thick / 2, len / 2 + 0.01),
+                    um,
+                    (y0 + y1) / 2 + (ICE.thick / 2 - ICE.sunk) / Math.cos(pitch),
+                    tm,
+                    iceField,
+                    // (drawn only: the slipping is the beavers' grip, LevelDef.iceAt)
+                    { pitch, collide: false }
+                ),
+                ice: true
+            });
+        }
+    return P;
+}
 
 /** The foot detours' stepping pieces (DETOURS), each tagged with what players call it. */
 function detourPieces(): StaticPiece[] {
@@ -1699,6 +1766,7 @@ export const valleyLevel: LevelDef = {
     water: { y: CREEK_WATER_Y, cx: 0, cz: 0, halfX: 112, halfZ: 112, drawMaxY: YARD_Y - 0.02 },
     sounds: { waterfalls: [valleyWaterfall()] },
     terrainHeight: valleyHeight,
+    iceAt: valleyIceAt,
     layout: valleyLayout,
     build: buildValley,
     stream: {
