@@ -2,8 +2,11 @@
 // with rendering frozen and reads the canvas back, then counts differing pixels.
 //
 // Usage:
-//   node scripts/verify-pixels.mjs capture <base url> <label> <scenes.json>   -> .vp/<label>/*.raw
+//   node scripts/verify-pixels.mjs capture <base url> <label> <scenes.json> [--no-shadows] [--sort none]
+//                                                                      -> .vp/<label>/*.raw
 //   node scripts/verify-pixels.mjs compare <label a> <label b>
+//       [--order <a again, --sort none>] [--shadows <a --no-shadows> <b --no-shadows> --max-fraction f]
+//     Exit code 1 when a frame fails. See compare() for what each allowance permits.
 // e.g. serve each build with `npx vite preview --port 4391 --outDir <dir>`, capture both, compare.
 // Capture the same build twice first: the two must match exactly, or the harness is noisy.
 //
@@ -26,7 +29,7 @@ const hook = fs.readFileSync(
     'utf8'
 );
 
-async function capture(base, label, scenesFile) {
+async function capture(base, label, scenesFile, noShadows, noSort) {
     const scenes = JSON.parse(fs.readFileSync(scenesFile, 'utf8'));
     fs.mkdirSync(`${OUT}/${label}`, { recursive: true });
     const browser = await launchBrowser();
@@ -46,6 +49,17 @@ async function capture(base, label, scenesFile) {
                     [cam, 1 + i]
                 );
             else if (cam) await page.evaluate((c) => window.__riverLab.setCamera(...c), cam);
+            if (noSort)
+                // the same frame drawn in another order: world layer opaque meshes unsorted
+                await page.evaluate(() => {
+                    const app = [...globalThis.__playcanvasApps.keys()][0];
+                    app.scene.layers.getLayerByName('World').opaqueSortMode = 0;
+                });
+            if (noShadows)
+                await page.evaluate(() => {
+                    const app = [...globalThis.__playcanvasApps.keys()][0];
+                    app.root.findByName('Sun').light.castShadows = false;
+                });
             await page.waitForTimeout(2500);
             await page.waitForFunction(() => window.__riverLab.voxelIdle(), null, { timeout: 120_000 });
             await page.waitForTimeout(2500);
@@ -97,23 +111,62 @@ async function capture(base, label, scenesFile) {
     await browser.close();
 }
 
-function compare(a, b) {
+/**
+ * Compares two captures frame by frame. With no allowance, any differing pixel fails. Allowances:
+ * - `order`: [label of A captured again with --sort none]. A pixel may differ where A itself changes
+ *   when only its draw order changes (depth ties at triangle edges; nothing else differs).
+ * - `shadows`: [A captured --no-shadows, B captured --no-shadows], with `maxFraction`. A pixel may
+ *   differ where the sun's shadows change it in A or in B, in at most maxFraction of the frame.
+ */
+function compare(a, b, { maxFraction, order, shadows } = {}) {
+    const diff = (x, y, i) =>
+        Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2]));
+    let failed = false;
     for (const f of fs.readdirSync(`${OUT}/${a}`).filter((n) => n.endsWith('.raw'))) {
-        const x = fs.readFileSync(`${OUT}/${a}/${f}`);
-        const y = fs.readFileSync(`${OUT}/${b}/${f}`);
+        const read = (l) => fs.readFileSync(`${OUT}/${l}/${f}`);
+        const x = read(a);
+        const y = read(b);
+        const alt = order ? read(order) : null;
+        const [aOff, bOff] = shadows ? [read(shadows[0]), read(shadows[1])] : [null, null];
         let differ = 0;
         let worst = 0;
+        let unexplained = 0;
         for (let i = 0; i < x.length; i += 4) {
-            let d = 0;
-            for (let k = 0; k < 4; k++) d = Math.max(d, Math.abs(x[i + k] - y[i + k]));
-            if (d > 0) differ++;
+            const d = Math.max(diff(x, y, i), Math.abs(x[i + 3] - y[i + 3]));
+            if (d === 0) continue;
+            differ++;
             worst = Math.max(worst, d);
+            const byOrder = alt !== null && diff(x, alt, i) > 0;
+            const byShadow = aOff !== null && (diff(x, aOff, i) > 0 || diff(y, bOff, i) > 0);
+            if (!byOrder && !byShadow) unexplained++;
         }
+        const pixels = x.length / 4;
         const stats = fs.readFileSync(`${OUT}/${b}/${f.replace('.raw', '.json')}`, 'utf8');
-        console.log(`${f}: ${differ} of ${x.length / 4} pixels differ (largest by ${worst}); ${b}: ${stats}`);
+        const ok = unexplained === 0 && differ <= pixels * (shadows ? (maxFraction ?? 0) : 1);
+        if (!ok) failed = true;
+        const why = [];
+        if (order) why.push('draw-order pixels of A');
+        if (shadows) why.push('shadow pixels of A or B');
+        console.log(
+            `${ok ? 'ok  ' : 'FAIL'} ${f}: ${differ} of ${pixels} pixels differ (largest by ${worst})` +
+                (why.length ? `, ${unexplained} outside ${why.join(' and ')}` : '') +
+                `; ${b}: ${stats}`
+        );
     }
+    if (failed) process.exitCode = 1;
 }
 
-if (cmd === 'capture') await capture(args[0], args[1], args[2]);
-else if (cmd === 'compare') compare(args[0], args[1]);
-else console.log('usage: capture <base url> <label> <scenes.json> | compare <label a> <label b>');
+const opt = (name, n = 1) => {
+    const i = args.indexOf(name);
+    return i < 0 ? undefined : args.slice(i + 1, i + 1 + n);
+};
+if (cmd === 'capture')
+    await capture(args[0], args[1], args[2], args.includes('--no-shadows'), opt('--sort')?.[0] === 'none');
+else if (cmd === 'compare') {
+    const frac = opt('--max-fraction')?.[0];
+    compare(args[0], args[1], {
+        maxFraction: frac === undefined ? undefined : Number(frac),
+        order: opt('--order')?.[0],
+        shadows: opt('--shadows', 2)
+    });
+} else console.log('usage: capture <base url> <label> <scenes.json> | compare <label a> <label b>');

@@ -43,6 +43,9 @@ interface Unit {
     /** A dynamic unit: when it went empty (ms) and the voxel frame (-1: it has something in it). */
     emptySince: number;
     emptyFrame: number;
+    /** Heights (m) of the vertices uploaded last (static units; tests check the box against them). */
+    vMinY: number;
+    vMaxY: number;
 }
 
 /**
@@ -160,6 +163,9 @@ export class VoxelRenderer {
                 if (m.mode === 'dynamic') u.entity.enabled = this.dynamicVisible;
                 else if (this.staticFilter) u.entity.enabled = this.staticFilter(u.minX, u.maxX, u.minZ, u.maxZ);
             }
+            if (m.boundsMinJ !== undefined && m.boundsSy !== undefined) this.setBounds(u, m);
+            u.vMinY = Infinity;
+            u.vMaxY = -Infinity;
             for (let c = 0; c < SURFACE_CLASS_COUNT; c++) this.upload(u, c, m.classes[c]);
             u.quads = m.quads;
             u.triangles = m.classes.reduce((n, c) => n + c.indexCount / 3, 0);
@@ -229,8 +235,18 @@ export class VoxelRenderer {
             quads: 0,
             triangles: 0,
             emptySince: -1,
-            emptyFrame: -1
+            emptyFrame: -1,
+            vMinY: Infinity,
+            vMaxY: -Infinity
         };
+    }
+
+    /** A static unit's box spans only the heights it has faces at (UnitMesh.boundsMinJ). */
+    private setBounds(u: Unit, m: UnitMesh): void {
+        const cs = this.cellSize;
+        const half = new Vec3((m.sx * cs) / 2, (m.boundsSy! * cs) / 2, (m.sz * cs) / 2);
+        const center = new Vec3(m.minI * cs + half.x, m.boundsMinJ! * cs + half.y, m.minK * cs + half.z);
+        for (const mesh of u.meshes) mesh.aabb = new BoundingBox(center, half);
     }
 
     private upload(u: Unit, cls: number, b: ClassMesh): void {
@@ -244,6 +260,10 @@ export class VoxelRenderer {
         for (let v = 0; v < b.vertexCount * 3; v++) {
             const g = p[v] / this.cellSize;
             if (Math.abs(g - Math.round(g)) > 1e-3) this.misalignedVertices++;
+        }
+        for (let v = 1; v < b.vertexCount * 3; v += 3) {
+            if (p[v] < u.vMinY) u.vMinY = p[v];
+            if (p[v] > u.vMaxY) u.vMaxY = p[v];
         }
         this.verifiedVertices += b.vertexCount;
         const mesh = u.meshes[cls];
@@ -259,6 +279,26 @@ export class VoxelRenderer {
         mesh.setIndices(b.indices, b.indexCount);
         mesh.update(PRIMITIVE_TRIANGLES, false);
         mi.visible = true;
+    }
+
+    /**
+     * Every static unit with faces (tests): its box's bottom and top as the renderer culls and fits
+     * shadows to it, the heights of the vertices it draws (m).
+     */
+    staticBounds(): { far: boolean; boxMinY: number; boxMaxY: number; vMinY: number; vMaxY: number }[] {
+        const out = [];
+        for (const u of this.staticUnits.values()) {
+            if (u.quads === 0 || !(u.vMaxY >= u.vMinY)) continue;
+            const b = u.meshes[0].aabb;
+            out.push({
+                far: this.far,
+                boxMinY: b.center.y - b.halfExtents.y,
+                boxMaxY: b.center.y + b.halfExtents.y,
+                vMinY: u.vMinY,
+                vMaxY: u.vMaxY
+            });
+        }
+        return out;
     }
 
     /** Shows a static unit only where `show` says so (re-evaluated now and for new units). */

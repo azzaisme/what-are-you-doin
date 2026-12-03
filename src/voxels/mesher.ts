@@ -440,6 +440,7 @@ export { packChunkCoord };
  * Meshes a large box as cubic sub-blocks (multiples of the chunk size), appending into `out` and
  * skipping sub-blocks whose chunks hold nothing for this mode. Faces are identical to meshing the
  * whole box; greedy merges stop at sub-block borders. Keeps big render units cheap to build.
+ * `skip` leaves out the sub-blocks another unit draws (by their corner cell).
  */
 export function meshRegionBlocked(
     world: VoxelWorld,
@@ -452,7 +453,8 @@ export function meshRegionBlocked(
     sz: number,
     block: number,
     out: MeshOutput,
-    opts: MeshOptions = DEFAULT_MESH_OPTIONS
+    opts: MeshOptions = DEFAULT_MESH_OPTIONS,
+    skip: ((i0: number, j0: number, k0: number) => boolean) | null = null
 ): void {
     for (let bj = 0; bj < sy; bj += block) {
         for (let bk = 0; bk < sz; bk += block) {
@@ -463,6 +465,8 @@ export function meshRegionBlocked(
                 const bx = Math.min(block, sx - bi);
                 const by = Math.min(block, sy - bj);
                 const bz = Math.min(block, sz - bk);
+                // drawn by another unit (a slab split out of its column, see collectDirty)
+                if (skip && skip(i0, j0, k0)) continue;
                 let any = false;
                 for (let cy = j0 >> CHUNK_BITS; !any && cy <= (j0 + by - 1) >> CHUNK_BITS; cy++)
                     for (let cz = k0 >> CHUNK_BITS; !any && cz <= (k0 + bz - 1) >> CHUNK_BITS; cz++)

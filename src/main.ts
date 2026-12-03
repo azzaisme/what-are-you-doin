@@ -16,6 +16,7 @@ import type { CellTier } from './assets/cell-tier.ts';
 import { SAW_MODE, TREE_CUT, TREE_SWAY, TREE_TILT_X, TREE_TILT_Z } from './assets/forestry.ts';
 import { BUCKET_CAPACITY } from './assets/props.ts';
 import { GameAudio, soundBodies } from './audio/game-audio.ts';
+import { runBench } from './debug/bench.ts';
 import { DebugPanel } from './debug/panel.ts';
 import type { PanelHost } from './debug/panel.ts';
 import { emptyLines, structureLines } from './debug/structure-overlay.ts';
@@ -2914,6 +2915,8 @@ window.__riverLab = {
         particles: smooth.lastParticles,
         particleMaterials: Object.fromEntries(smooth.particleMaterials)
     }),
+    /** Every voxel lattice's static units (#109): each one's box against the heights it draws. */
+    staticUnitBounds: () => pipeline.renderers.flatMap((r) => r.staticBounds()),
     /** The grid overlay of every voxel lattice (#108): its cell, and what its materials draw. */
     gridLattices: () => pipeline.renderers.map((r) => r.gridState()),
     /** Voxels Off: an object's smooth parts shown now, and a stand tree's units. */
@@ -3237,6 +3240,26 @@ updateWater();
 if (params.has('noui')) setUiHidden(true);
 updateHud();
 loading?.remove();
+// ?bench: a measuring tour of the level's start and stage points, for real hardware (#109)
+if (params.has('bench')) {
+    if (state.paused) setPaused(false);
+    const spots = [
+        { name: 'start', ...level.spawn },
+        ...(level.rules?.stages ?? []).map((s, i) => ({ name: `stage ${i + 1}`, ...s.start }))
+    ];
+    void runBench(
+        {
+            app,
+            spots,
+            teleport: (s) => sim.placePlayer(s.x, s.z, s.yaw, 0),
+            nearTiles: () => pipeline.nearTiles.size,
+            voxel: () => ({ applied: pipeline.appliedFrame, uploadMs: pipeline.uploadMs }),
+            triangles: () => collectStats().triangles,
+            measureS: Number(params.get('benchS') ?? 6) || 6
+        },
+        `${level.name}, ${gpuName}, ${canvas.width}x${canvas.height}, ${initialQuality.name}, ${cellCm} cm`
+    ).then((rows) => ((window as unknown as { __benchRows?: unknown }).__benchRows = rows));
+}
 console.info(
     `${level.name} ready at ${cellCm} cm: ${build.columns} columns, ${build.staticCells} static cells, worker build ${build.buildMs.toFixed(0)} ms + static meshes ${build.staticMeshMs.toFixed(0)} ms, upload ${staticUploadMs.toFixed(0)} ms`
 );
