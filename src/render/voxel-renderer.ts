@@ -65,7 +65,7 @@ export class VoxelRenderer {
     private readonly staticUnits = new Map<number, Unit>();
     private readonly dynUnits = new Map<number, Unit>();
     readonly last: UploadStats = { units: 0, uploadMs: 0 };
-    /** Units created and destroyed so far (tests: churn where a body sits on a unit border). */
+    /** Dynamic units created and destroyed so far (tests: churn where a body sits on a unit border). */
     readonly churn = { created: 0, destroyed: 0 };
     /** Voxel frames applied so far (the clock for freeing emptied dynamic units). */
     private frames = 0;
@@ -153,7 +153,7 @@ export class VoxelRenderer {
             if (!u) {
                 u = this.createUnit(m);
                 map.set(m.key, u);
-                this.churn.created++;
+                if (m.mode === 'dynamic') this.churn.created++;
                 if (m.mode === 'dynamic') u.entity.enabled = this.dynamicVisible;
                 else if (this.staticFilter) u.entity.enabled = this.staticFilter(u.minX, u.maxX, u.minZ, u.maxZ);
             }
@@ -175,7 +175,7 @@ export class VoxelRenderer {
         u.entity.destroy();
         (u.mode === 'static' ? this.staticUnits : this.dynUnits).delete(u.key);
         this.emptyDyn.delete(u);
-        this.churn.destroyed++;
+        if (u.mode === 'dynamic') this.churn.destroyed++;
     }
 
     private createUnit(m: UnitMesh): Unit {

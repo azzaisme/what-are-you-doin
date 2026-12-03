@@ -74,12 +74,26 @@ describe('dynamic voxel units are freed when emptied (#105)', () => {
         const start = { units: r.totals().dynamicUnits, known: known() };
         expect(start.units, 'the bucket is drawn').toBeGreaterThan(0);
         let most = 0;
+        type U = { meshes: { vertexBuffer: unknown; indexBuffer: unknown[] }[]; instances: { visible: boolean }[] };
+        const inner = r as unknown as { dynUnits: Map<number, U>; emptyDyn: Set<U> };
+        const seen = new Set<U>();
+        let waitingSeen = 0;
         // out along x, a quarter of a unit a frame, and back
         const path = [...Array(49).keys()].map((i) => (i * block) / 4);
         for (const x of [...path, ...path.reverse()]) {
             at(x);
             most = Math.max(most, r.totals().dynamicUnits);
+            for (const u of inner.dynUnits.values()) seen.add(u);
+            // a unit waiting out its time draws nothing (no trail behind what moved on)
+            for (const u of inner.emptyDyn) {
+                waitingSeen++;
+                expect(
+                    u.instances.some((mi) => mi.visible),
+                    'a waiting unit is hidden'
+                ).toBe(false);
+            }
         }
+        expect(waitingSeen).toBeGreaterThan(0);
         const justBack = r.totals();
         const wait = Math.ceil(DYNAMIC_EMPTY_MS / (1000 / 60)) + 2;
         for (let i = 0; i < wait; i++) at(0);
@@ -90,6 +104,14 @@ describe('dynamic voxel units are freed when emptied (#105)', () => {
         );
         expect(r.totals().dynamicUnits).toBe(start.units);
         expect(r.totals().pendingEmpty).toBe(0);
+        // every unit freed let go of its meshes' GPU buffers
+        const freed = [...seen].filter((u) => ![...inner.dynUnits.values()].includes(u));
+        expect(freed.length).toBeGreaterThan(10);
+        for (const u of freed)
+            for (const m of u.meshes) {
+                expect(m.vertexBuffer, 'a freed mesh has no vertex buffer').toBeNull();
+                expect(m.indexBuffer.length, 'nor index buffers').toBe(0);
+            }
         expect(known(), "the worker's list of units too").toBe(start.known);
         // on the way, only what it spans plus what it left in the last DYNAMIC_EMPTY_MS
         expect(most).toBeLessThanOrEqual(start.units + 4 * Math.ceil(wait / 4 + 1));

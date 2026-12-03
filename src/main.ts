@@ -2062,7 +2062,7 @@ function collectStats() {
         staticUnits: t.staticUnits,
         dynamicUnits: t.dynamicUnits,
         pendingEmpty: t.pendingEmpty,
-        /** Render units made and freed since the start (every lattice): churn at unit borders. */
+        /** Dynamic render units made and freed since the start (every lattice): churn at unit borders. */
         unitsCreated: pipeline.renderers.reduce((n, r) => n + r.churn.created, 0),
         unitsDestroyed: pipeline.renderers.reduce((n, r) => n + r.churn.destroyed, 0),
         quadsTotal: t.quads,

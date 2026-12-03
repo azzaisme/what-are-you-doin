@@ -170,7 +170,10 @@ async function churn(page: Page, seconds: number): Promise<{ made: number; freed
 // (DYNAMIC_EMPTY_MS), about 6.5; kept 5 s, 4.9; kept 10 s, 3.2. What drifts into new units in the
 // idle yard is the particle cells (wind-blown leaves and dust: 640 of the new units' contents over
 // 30 s, against 14 for the windsock swinging over a border, and nothing else), so a longer wait only
-// trades memory for the same flow. The guard is that rate staying under 10 a second.
+// trades memory for the same flow. The guard is that rate staying under 10 a second. It is a
+// coarse one: freed at once, the idle yard measured 9.6 a second on another machine (the ute phase
+// still caught it). The robust guard against freeing too soon is the jiggle test in
+// tests/unit/dynamic-units.test.ts (freed at once: 598 made and freed in 300 frames, against 2).
 test('the idle yard, then the ute idling across a unit border: units made and freed under 10 a second', async ({
     page
 }) => {
