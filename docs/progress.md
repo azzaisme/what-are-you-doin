@@ -72,9 +72,11 @@ the bucket near it and it honks, rears up, and comes for the bucket.
     - `docs/progress.md`: this section on top; the old playlog copy dropped.
 - **Tests:** `tests/unit/goose.test.ts` (12 tests, at both voxel sizes), the honk in
   `audio.test.ts`, and the budget in `net-headroom.test.ts`.
-- **The yard's browser tests count it:** the goose is a voxel object in the Timber Yard, so the
-  yard's count is 33. It was 32: the level-1 test now waits for the goose's frame. With two
-  beavers it's 35, back to one 34, and online 35.
+- **The yard's browser tests count it:** the goose is a voxel object in the Timber Yard, one more
+  than before in each count.
+    - The level-1 test, once the game runs, now waits for 34: the 32, the goose and your own beaver
+      body. Paused at its seek the frames still show 32.
+    - Split screen with two beavers: 35; back to one, 34. Online, the guest's frame: 35.
 - **Unit tests:** 1210 pass (132 files, both voxel sizes), on `epics-part-3` 5c77c82.
 
 ## Foot detours over three Valley crossings, and the bucket still has to go over the bridge (2026-11-27, Epic 9, #87)
