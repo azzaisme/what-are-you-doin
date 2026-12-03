@@ -312,3 +312,56 @@ describe('particles are drawn in a unit of their own (#161)', { timeout: 180_000
         ).toBe(true);
     });
 });
+
+describe('a particle inside the static world is dropped, the ground draws it (#161)', { timeout: 180_000 }, () => {
+    it('a leaf in a ground cell takes nothing from the ground; one above it is drawn', () => {
+        const w = new VoxelWorld();
+        w.addObject(990, 0);
+        w.splitId = 990;
+        const ground = voxel(M.Grass);
+        for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) w.setStatic(i, 0, k, ground);
+        w.resolve();
+        for (const c of w.chunks) c.staticDirty = false;
+        const g = GRID_SIZE;
+        // one in a ground cell, one in the cell above it
+        const pts = new Float32Array([1.5 * g, 0.5 * g, 1.5 * g, LEAF[0], 2.5 * g, 1.5 * g, 1.5 * g, LEAF[1]]);
+        w.rasterizePoints(990, pts, 2, 0);
+        w.resolve();
+        expect(w.objectCellCount(990), 'only the one above the ground').toBe(1);
+        expect(w.valueAt(1, 0, 1), 'the ground draws its cell').toBe(ground);
+        expect(w.valueAt(2, 1, 1), 'the leaf above it is drawn').toBe(LEAF[1]);
+        expect(w.splitOverrideChanges, 'no particle took a static cell').toBe(0);
+        expect(
+            w.chunks.some((c) => c.staticDirty),
+            'the ground is not re-meshed'
+        ).toBe(false);
+    });
+
+    it('leaves blowing in and out of the yard ground re-mesh no static unit', () => {
+        const svc = new VoxelService(new Set([bucket.id]));
+        svc.build(1, 'yard');
+        let rebuilt = 0;
+        let drawn = 0;
+        for (let f = 0; f < 20; f++) {
+            // a row of leaves sweeping down through the ground surface and back up
+            const list: number[] = [];
+            const y = 0.3 - Math.abs(10 - f) * 0.05;
+            for (let n = 0; n < 40; n++)
+                list.push(-3 + n * 0.13, y + (n % 3) * GRID_SIZE, 1 + (n % 5) * 0.2, LEAF[n & 1]);
+            const st = svc.frame(
+                f + 2,
+                f / 30,
+                'coverage50',
+                false,
+                states(),
+                new Float32Array(list),
+                list.length / 4
+            ).stats;
+            rebuilt += st.staticRebuilt;
+            drawn += svc.particleStats.cells;
+        }
+        expect(drawn, 'leaves were drawn').toBeGreaterThan(100);
+        expect(svc.world.splitOverrideChanges, 'no leaf took a ground cell').toBe(0);
+        expect(rebuilt, 'static units re-meshed').toBe(0);
+    });
+});

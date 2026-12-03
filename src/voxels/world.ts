@@ -647,6 +647,10 @@ export class VoxelWorld {
      * Writes an object made of single cells (particles: leaves, chips, splashes). `points` holds
      * x, y, z (metres) and a voxel value per point; each point fills the one cell containing it, on
      * the global grid like everything else. Marks changed cells dirty; returns how many changed.
+     *
+     * A point inside the static world (a leaf resting in the ground, snow in a bank) is dropped: the
+     * ground draws that cell. Taking it from the ground re-meshed the ground's unit each time one
+     * came or went, which was most of what the Valley uploaded (#161).
      */
     rasterizePoints(id: number, points: Float32Array, count: number, priority = 0): number {
         const e = this.objects.get(id);
@@ -662,6 +666,8 @@ export class VoxelWorld {
             const z = points[o + 2];
             if (!Number.isFinite(x + y + z)) continue;
             const key = this.cellKey(Math.floor(x * inv), Math.floor(y * inv), Math.floor(z * inv));
+            const stat = this.chunks[key >>> 12].stat;
+            if (stat !== null && stat[key & 4095] !== 0) continue;
             if (!next.has(key)) next.set(key, (points[o + 3] & 0xffff) | (priority << 16));
         }
         e.prev = prev;
