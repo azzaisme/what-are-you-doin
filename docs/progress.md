@@ -77,7 +77,7 @@ the bucket near it and it honks, rears up, and comes for the bucket.
     - The level-1 test, once the game runs, now waits for 34: the 32, the goose and your own beaver
       body. Paused at its seek the frames still show 32.
     - Split screen with two beavers: 35; back to one, 34. Online, the guest's frame: 35.
-- **Unit tests:** 1210 pass (132 files, both voxel sizes), on `epics-part-3` 5c77c82.
+- **Unit tests:** 1288 pass (134 files, both voxel sizes), on `epics-part-3` 9f61dbf.
 
 ## Foot detours over three Valley crossings, and the bucket still has to go over the bridge (2026-11-27, Epic 9, #87)
 
