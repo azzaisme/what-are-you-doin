@@ -1,9 +1,9 @@
 /**
- * The host's state stays inside the room's 4 KiB (UTF-8 bytes) however much moves (NET_PROTOCOL 3):
+ * The host's state stays inside the room's 4 KiB (UTF-8 bytes) however much moves (NET_PROTOCOL 4):
  * snapshots list what the guests playing haven't confirmed, within what the rest of the state leaves.
  * Measured here:
  * - the worst case: every entity visible and moving, the longest messages (emoji and typographic
- *   punctuation), 64 nails, every player aiming a nail, eight players, stand-ins for the entities to
+ *   punctuation), 160 nails (the limit) listed in every update, every player aiming a nail, eight players, stand-ins for the entities to
  *   come;
  * - normal play, with guests that acknowledge;
  * - how long any entity waits under the worst case;
@@ -35,6 +35,7 @@ import {
 } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
+import { NAIL } from '../../src/sim/joints/graph.ts';
 import { LabSim, MAX_PLAYERS } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { ANIM_MAX, SnapshotRing } from '../../src/sim/snapshots.ts';
@@ -92,11 +93,11 @@ async function valleyHost() {
     return { hub, sim, hs };
 }
 
-/** 64 nails (the limit), four to a joint, between pairs of entities: the nail graph at its largest. */
+/** NAIL.maxTotal nails (160), four to a joint, between pairs of entities: the nail graph at its largest. */
 function nailEverything(sim: LabSim): number {
     const ids = sim.entities.filter((e) => e.asset.animChannels === 0).map((e) => e.id);
     let nails = 0;
-    for (let k = 0; k + 1 < ids.length && nails < 64; k += 2) {
+    for (let k = 0; k + 1 < ids.length && nails < NAIL.maxTotal; k += 2) {
         const v = (x: number) => ({ x, y: 0.03, z: -0.05 });
         const c = sim.joints.graph.add({
             a: ids[k],
@@ -125,8 +126,8 @@ function allMoving(sim: LabSim, k: number): void {
 
 const st0 = (hub: MemoryHub) => hostState(hub, 'room-ue-size');
 
-describe('host state size (NET_PROTOCOL 3)', { timeout: 60_000 }, () => {
-    it('stays inside 4 KiB (UTF-8) with every entity moving, the longest messages, 64 nails, nail aims and eight players; no entity waits more than 2 snapshots', async () => {
+describe('host state size (NET_PROTOCOL 4)', { timeout: 60_000 }, () => {
+    it('stays inside 4 KiB (UTF-8) with every entity moving, the longest messages, 160 nails no guest acknowledges, nail aims and eight players; no entity waits more than 2 snapshots', async () => {
         const { hub, sim, hs } = await valleyHost();
         const nails = nailEverything(sim);
         let worst = 0;
@@ -161,7 +162,7 @@ describe('host state size (NET_PROTOCOL 3)', { timeout: 60_000 }, () => {
             }
         }
         expect(seated).toBe(MAX_PLAYERS - 1);
-        expect(nails).toBe(64);
+        expect(nails).toBe(NAIL.maxTotal);
         // after the first snapshots, every entity was listed, and none waited long
         expect(lastSeen.size).toBe(sim.entities.length);
         for (const [, at] of lastSeen) expect(snaps - at).toBeLessThanOrEqual(2);
@@ -208,7 +209,7 @@ describe('host state size (NET_PROTOCOL 3)', { timeout: 60_000 }, () => {
             }
         }
         expect(seated).toBe(MAX_PLAYERS - 1);
-        expect(nails).toBe(64);
+        expect(nails).toBe(NAIL.maxTotal);
         // after the first snapshots, every entity was listed, and none waited long
         expect(lastSeen.size).toBe(sim.entities.length);
         for (const [, at] of lastSeen) expect(snaps - at).toBeLessThanOrEqual(2);
@@ -528,29 +529,25 @@ describe('acknowledgements that arrive late', () => {
     });
 });
 
-describe('protocol version 3 against 2', () => {
-    it("a guest of this version facing a version 2 host says it's another version, and applies nothing", async () => {
+describe('protocol version 4 against 3', () => {
+    it("a guest of this version facing a version 3 host (whole-graph nails) says it's another version, and applies nothing", async () => {
         const hub = new MemoryHub();
         const sim = new LabSim({ level: timberYardLevel });
         const host = await hub.transport('host').join('ue-oldv');
-        // a version 2 host: same world, its snapshots in the old layout (version byte 2)
-        const old = encodeSnapshot(30, sim.entities);
-        old[0] = 2;
-        host.setState({ role: 'host', v: 2, layout: layoutHash(sim.entities), level: 'yard', slots: {} });
+        // a version 3 host: same world, same snapshot layout, its nails as the whole graph (jg)
+        host.setState({ role: 'host', v: 3, layout: layoutHash(sim.entities), level: 'yard', slots: {} });
         const g = await GuestSession.join(hub.transport('guest'), sim, {
             code: 'oldv',
             level: 'yard',
             host: 'host',
             players: 1,
             max: MAX_PLAYERS,
-            v: 2
+            v: 3
         });
-        host.setState({ s: toBase64Chunks(old), hud: [] });
+        host.setState({ s: toBase64Chunks(encodeSnapshot(30, sim.entities)), jg: ['AQEAAAAAAAAAAAAA'], hud: [] });
         expect(g.incompatible).toBe(true);
         expect(g.received).toBe(0);
-        expect(NET_PROTOCOL).toBe(3);
-        // and the decoder alone refuses the old layout instead of drawing garbage
-        const dec = new SnapshotDecoder(sim.entities.length);
-        expect(dec.apply(old, new SnapshotRing(sim.entities.length))).toBe(false);
+        expect(g.nails).toEqual([]);
+        expect(NET_PROTOCOL).toBe(4);
     });
 });

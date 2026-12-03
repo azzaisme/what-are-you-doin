@@ -1,7 +1,10 @@
 /**
- * The joint graph on the wire (Epic 5): the host sends its nails to guests whenever the graph
- * changes, so every device draws the same nail heads (and, later, the same structure overlay).
- * Guests run no physics, so this is display data: they never build joints from it.
+ * Nail marks (Epic 5): what a device draws for each nail (`nailMarks`). Guests run no physics, so
+ * nails are display data: they never build joints from them.
+ *
+ * Since NET_PROTOCOL 4 the session lists nails one by one, acknowledged like entities
+ * (src/net/nail-sync.ts). `encodeNails`/`decodeNails` below are protocol 3's whole-graph format,
+ * kept for the tests that compare a guest's nails with the host's at the wire's precision (mm).
  *
  * Layout (little endian): u8 version, u16 count, then per nail:
  *   u16 a: entity index (sim entity order, the same on every device running the same build)

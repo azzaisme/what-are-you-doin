@@ -24,8 +24,6 @@ import { ACTION_DROP, ACTION_NAIL, ACTION_NONE, ACTION_POUR, ACTION_RAGDOLL, neu
 import type { PlayerCommand } from '../sim/commands.ts';
 import { packHazardNet, readHazardNet } from '../sim/hazards.ts';
 import type { HazardNet } from '../sim/hazards.ts';
-import type { JointGraph } from '../sim/joints/graph.ts';
-import { applyStrain, decodeNails, encodeNails, encodeStrain, nailMarks } from '../sim/joints/wire.ts';
 import type { NailMark } from '../sim/joints/wire.ts';
 import { MAX_PLAYERS } from '../sim/lab-entities.ts';
 import type { LabSim } from '../sim/lab-sim.ts';
@@ -34,10 +32,11 @@ import type { WinchRopeEnd } from '../sim/winch.ts';
 import { wireLitres } from '../ui/water-hud.ts';
 
 import { CHUNK, SnapshotDecoder, SnapshotEncoder, fromBase64Chunks, snapshotTick, toBase64Chunks } from './codec.ts';
+import { NAIL_HEADER_BYTES, NAIL_RECORD_BYTES, NailSyncDecoder, NailSyncEncoder } from './nail-sync.ts';
 import type { NetChannel, NetPeer, NetTransport } from './transport.ts';
 
 /** Bump whenever host and guest builds stop understanding each other (2: eight player slots). */
-export const NET_PROTOCOL = 3;
+export const NET_PROTOCOL = 4;
 /** The host publishes a snapshot every this many ticks (20 Hz). */
 export const SNAPSHOT_EVERY = 3;
 /**
@@ -52,6 +51,19 @@ const PRESENCE_MARGIN = 48;
 const utf8 = new TextEncoder();
 /** Length in UTF-8 bytes. */
 export const utf8Bytes = (s: string) => utf8.encode(s).length;
+
+/** Characters `n` bytes take as base64 chunks in a JSON array (brackets, quotes and commas included). */
+export function base64Chars(n: number): number {
+    const b64 = 4 * Math.ceil(n / 3);
+    const chunks = Math.ceil(b64 / CHUNK);
+    return 2 + b64 + 2 * chunks + Math.max(0, chunks - 1);
+}
+
+/**
+ * Bytes of each update kept for nails some guest lacks, while there are any (40 records): a late
+ * joiner gets its nails while the entities' own catch-up takes the rest.
+ */
+export const NAIL_RESERVE = 40 * NAIL_RECORD_BYTES;
 
 /** The most snapshot bytes whose base64 chunks (as a JSON array) fit in `chars` characters. */
 export function snapshotBudget(chars: number): number {
@@ -205,14 +217,18 @@ export class HostSession {
     private recent: NetEvent[] = [];
     /** Bytes of the last snapshot (for the debug panel). */
     lastSnapshotBytes = 0;
+    /** Bytes of the last nail section sent (0: none). */
+    lastNailBytes = 0;
     /** Lists what moved lately and refreshes the rest in turn, within the room's size limit. */
     private readonly encoder = new SnapshotEncoder();
-    /** The joint graph (and its version) last sent. */
-    private sentGraph: JointGraph | null = null;
-    private sentGraphVersion = -1;
+    /** The nails, ack-listed like the entities (NET_PROTOCOL 4). */
+    readonly nailSync = new NailSyncEncoder();
+    /** Whether the last update carried a nail section (an empty one then clears the field). */
+    private nailsSent = false;
+    /** guest peer id -> the nail-reset count it last showed (a change: send it every nail again) */
+    private readonly nailResets = new Map<string, number>();
     /** How long a dropped guest's player is kept (tests shorten it). */
     rejoinGraceTicks = REJOIN_GRACE_TICKS;
-    private sentStrain = '';
     /** The winch's rope as last sent (Epic 5, #52). */
     private sentRope = '';
     /** Slots that got a new guest, slots freed, slots whose guest dropped (held for a rejoin), slots rejoined. */
@@ -273,8 +289,15 @@ export class HostSession {
         const back: number[] = [];
         for (const g of guests) {
             const ak = g.state.ak;
+            // a guest that reset its nails (it rejoined) is sent every nail again, before its acks count
+            const nr = typeof g.state.nr === 'number' ? g.state.nr : 0;
+            if ((this.nailResets.get(g.id) ?? 0) !== nr) this.nailSync.forget(g.id);
+            this.nailResets.set(g.id, nr);
             if (typeof ak === 'number' && Number.isInteger(ak) && ak >= 0) {
-                if (this.acks.get(g.id) !== ak) this.encoder.ack(g.id, ak);
+                if (this.acks.get(g.id) !== ak) {
+                    this.encoder.ack(g.id, ak);
+                    this.nailSync.ack(g.id, ak);
+                }
                 this.acks.set(g.id, ak);
             }
         }
@@ -440,29 +463,7 @@ export class HostSession {
             if (h.nailAt) row.push(cm(h.nailAt.x), cm(h.nailAt.y), cm(h.nailAt.z));
             huds.push(row);
         }
-        // the nails ride in the same update, only when they changed (presence keeps the last value)
-        const graph = sim.joints.graph;
         const extra: Record<string, unknown> = {};
-        const topology = graph !== this.sentGraph || graph.version !== this.sentGraphVersion;
-        if (topology || graph.size) {
-            const index = new Map(sim.entities.map((e, i) => [e.id, i]));
-            const marks = nailMarks(
-                graph,
-                (id) => index.get(id) ?? -1,
-                (c) => sim.joints.strainLevel(c)
-            );
-            if (topology) {
-                this.sentGraph = graph;
-                this.sentGraphVersion = graph.version;
-                extra.jg = toBase64Chunks(encodeNails(marks));
-            }
-            // how hard each nail works, only when that changes
-            const strain = encodeStrain(marks);
-            if (topology || strain !== this.sentStrain) {
-                this.sentStrain = strain;
-                extra.jl = strain;
-            }
-        }
         // the winch's rope, only when it changes (taken, hooked, wound in)
         if (sim.winch) {
             const index = new Map(sim.entities.map((e, i) => [e.id, i]));
@@ -486,29 +487,53 @@ export class HostSession {
             seed: sim.hazards.seed,
             lag: Array.from({ length: sim.players.length }, (_, s) => this.lagMs(s) ?? -1)
         };
-        // the snapshot gets what the rest of the state leaves of the room's limit (with the fields
-        // the channel adds: role, version, layout, level, slots)
+        // the snapshot and the nails get what the rest of the state leaves of the room's limit (with
+        // the fields the channel adds: role, version, layout, level, slots)
         const mine = this.ch.peers().find((x) => x.isMe)?.state ?? {};
-        const used = utf8Bytes(JSON.stringify({ ...mine, ...rest, s: [] }));
+        const used = utf8Bytes(JSON.stringify({ ...mine, ...rest, s: [], nl: [] }));
+        const chars = PRESENCE_LIMIT - PRESENCE_MARGIN - used;
         const players = sim.players;
+        // every guest of this version: playing, watching a full game, or waiting to rejoin
+        const guests = this.ch
+            .peers()
+            .filter((p) => !p.isMe && p.state.role === 'guest' && p.state.v === NET_PROTOCOL)
+            .map((p) => p.id);
+        const nearest = (i: number) => {
+            const p = sim.entities[i].pose.p;
+            let d = Infinity;
+            for (const pl of players) d = Math.min(d, Math.hypot(p.x - pl.x, p.z - pl.z));
+            return d;
+        };
+        // the nails: must-sends (gone, strain changes) always, and a share for records some guest lacks
+        const index = new Map(sim.entities.map((e, i) => [e.id, i]));
+        this.nailSync.sync(
+            sim.joints.graph,
+            (id) => index.get(id) ?? -1,
+            (c) => sim.joints.strainLevel(c)
+        );
+        const nailShare =
+            this.nailSync.mustBytes(guests) + Math.min(this.nailSync.pendingRecordBytes(guests), NAIL_RESERVE);
         const bytes = this.encoder.encode(
             sim.tick,
             sim.entities,
-            // every guest of this version: playing, watching a full game, or waiting to rejoin
-            this.ch
-                .peers()
-                .filter((p) => !p.isMe && p.state.role === 'guest' && p.state.v === NET_PROTOCOL)
-                .map((p) => p.id),
-            snapshotBudget(PRESENCE_LIMIT - PRESENCE_MARGIN - used),
-            (i) => {
-                const p = sim.entities[i].pose.p;
-                let d = Infinity;
-                for (const pl of players) d = Math.min(d, Math.hypot(p.x - pl.x, p.z - pl.z));
-                return d;
-            }
+            guests,
+            snapshotBudget(chars - base64Chars(nailShare)),
+            nearest
         );
+        // the nails take what the entities left
+        const nails = this.nailSync.encode(
+            sim.tick,
+            guests,
+            snapshotBudget(chars - base64Chars(bytes.length)),
+            nearest
+        );
+        const nailsEmpty = nails.length === NAIL_HEADER_BYTES;
+        if (!nailsEmpty) extra.nl = toBase64Chunks(nails);
+        else if (this.nailsSent) extra.nl = null; // (presence keeps a field until it is cleared)
+        this.nailsSent = !nailsEmpty;
+        this.lastNailBytes = nailsEmpty ? 0 : nails.length;
         this.lastSnapshotBytes = bytes.length;
-        this.ch.setState({ ...rest, s: toBase64Chunks(bytes) });
+        this.ch.setState({ ...rest, ...extra, s: toBase64Chunks(bytes) });
     }
 
     get guestCount(): number {
@@ -576,8 +601,15 @@ export class GuestSession {
     slot = -1;
     hud: HudSlot[] = [];
     /** The host's nails (display only). */
-    nails: NailMark[] = [];
+    /** The host's nails this guest has (display data: nail heads not yet arrived are not drawn). */
+    private readonly nailDecoder = new NailSyncDecoder();
     private lastNails = '';
+    /** Times this guest has reset its nails (it tells the host, which then sends them all again). */
+    private nailResets = 0;
+
+    get nails(): NailMark[] {
+        return this.nailDecoder.marks();
+    }
     /** The host's winch rope (display only; null: on the drum). */
     winchRope: WinchRopeEnd | null = null;
     goal = false;
@@ -651,7 +683,17 @@ export class GuestSession {
             if (this.newestTick >= 0 && this.lostAt === null) this.lostAt = this.now();
             return;
         }
-        this.lostAt = null;
+        if (this.lostAt !== null) {
+            // back after the host went missing: its nail acks for this guest may be gone, so start
+            // from nothing and say so (the host sends every nail again). (lostAt is cleared first:
+            // setting state calls back into receive.)
+            this.lostAt = null;
+            this.nailDecoder.reset();
+            this.lastNails = '';
+            this.nailResets++;
+            this.ch.setState({ nr: this.nailResets });
+            return this.receive();
+        }
         const st = h.state;
         if (st.end === true) this.ended = true;
         this.hostAway = st.away === true;
@@ -693,17 +735,17 @@ export class GuestSession {
                 };
             });
         }
-        const jg = Array.isArray(st.jg) ? (st.jg as unknown[]).filter((c): c is string => typeof c === 'string') : null;
-        const jgKey = jg ? jg.join('') : '';
-        if (jg && jgKey !== this.lastNails) {
-            this.lastNails = jgKey;
+        // the nails listed in this update (each section applied once)
+        const nl = Array.isArray(st.nl) ? (st.nl as unknown[]).filter((c): c is string => typeof c === 'string') : null;
+        const nlKey = nl ? nl.join('') : '';
+        if (nl && nlKey !== this.lastNails) {
+            this.lastNails = nlKey;
             try {
-                this.nails = decodeNails(fromBase64Chunks(jg), this.sim.entities.length) ?? this.nails;
+                this.nailDecoder.apply(fromBase64Chunks(nl), this.sim.entities.length);
             } catch {
-                // malformed: keep the last good nails
+                // malformed: keep the nails it has
             }
         }
-        applyStrain(this.nails, st.jl);
         // (presence holds the host's whole state: no rope field is no rope out)
         this.winchRope = st.wr === undefined ? null : decodeWinchRope(st.wr, this.sim.entities.length, MAX_PLAYERS);
         if (Array.isArray(st.ev)) {

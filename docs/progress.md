@@ -1,5 +1,38 @@
 # Progress log
 
+## Nails on the wire one by one: settled nails cost nothing, and a level may have 160 (2026-12-03, Epic 10, NET_PROTOCOL 4)
+
+Epic 5's Valley crossings need more nails than the network allowed. Until now the host sent its
+whole nail graph whenever it changed, and the room kept it in every update: about 14.5 bytes a nail,
+all the time, which capped a level at 64 nails. A full Valley run at proper builds needs about 66–82
+(the culvert 34, the creek 8–12, the gorge 16, the crevasse 8–12), and structures stay built through
+checkpoints.
+
+**Now each nail is sent like a moving piece** (`src/net/nail-sync.ts`, protocol 4):
+
+- A nail is listed until every guest has acknowledged it in its current state (where it is, and
+  how hard it's working). **A settled structure costs nothing:** with 160 nails and two guests, the
+  nail bytes went 1645, 449, then 0 from the third update on.
+- **A break or a strain change reaches every guest the next update**, ahead of everything else. A
+  whole structure collapsing at once (34 nails gone, the 120 around it groaning, in one tick) took
+  435 bytes, and the update stayed inside the room's 4 KiB with every piece moving (4042 bytes).
+- **A late joiner gets its nails nearest first**, from a share of each update kept for nails (520
+  bytes) while the pieces catch up too: 152 nails in 4 updates (40, 80, 121, 152) with every piece
+  moving. Until then it only misses some nail heads: guests run no physics, and nothing else on a
+  guest uses nails.
+- **The worst case still fits:** 160 nails no guest ever acknowledges, every piece moving, the
+  longest messages and eight players: 4039 of 4096 bytes, and no piece waits more than 2 updates.
+- Ids are reused once every guest knows a nail is gone: after 70,000 nails made and broken, the
+  highest id was 47.
+- **The limit is now 160 nails.** The joints' cost per tick, 40 planks each nailed down with four
+  nails: 0.48 ms, against 0.11 ms for the same planks loose (+0.37 ms).
+- A guest that comes back (a reload, or its host gone for a moment) drops its nails and is sent them
+  all again. An older version's game is refused, as before.
+
+Each new test fails with what it guards taken out: acks ignored, no share for nails, records sent
+before breaks, an old ack counted for a newer strain, ids never reused, a nail drawn before its
+piece, and a returning guest not sent its nails again (both ways).
+
 ## The grid overlay per lattice, and the size thresholds retuned (2026-11-26, Epic 10, #108)
 
 - **Grid lines** (debug panel, Grid lines) now draw each lattice's own cells: 1 cm on the bucket, the ragdoll's head and limbs and your first-person limbs, the base size on the world, twice it on the ute, the far lattice's own size in the Valley. Before, every surface showed the base lattice. Each lattice's materials carry its inverse cell size and its root's frame (shift and yaw), so the lines on your limbs move with them between voxel frames (`VoxelClient.lockBody`).
