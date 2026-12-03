@@ -1036,6 +1036,22 @@ test('the Valley draws whole tile columns: draw calls at the start, settled (#10
     expect(last).toBe(57);
     expect(s.drawCalls as number).toBeLessThanOrEqual(1259);
     expect(s.drawables as number).toBeLessThanOrEqual(346);
+    // each static unit is culled and shadowed by the box the worker sent: it covers what the unit
+    // draws, and reaches at most one band (3.2 m near, 12.8 m far) beyond it each way (a face on a
+    // band's edge belongs to the band below), not the whole 51.2 m column the unit is made as
+    type B = { far: boolean; boxMinY: number; boxMaxY: number; vMinY: number; vMaxY: number };
+    const bounds = await page.evaluate(() =>
+        (window as unknown as { __riverLab: { staticUnitBounds(): B[] } }).__riverLab.staticUnitBounds()
+    );
+    expect(bounds.filter((b) => !b.far).length).toBeGreaterThan(50);
+    expect(bounds.filter((b) => b.far).length).toBeGreaterThan(50);
+    for (const b of bounds) {
+        const band = b.far ? 12.8 : 3.2;
+        expect(b.boxMinY).toBeLessThanOrEqual(b.vMinY + 1e-3);
+        expect(b.boxMaxY).toBeGreaterThanOrEqual(b.vMaxY - 1e-3);
+        expect(b.vMinY - b.boxMinY).toBeLessThanOrEqual(band + 1e-3);
+        expect(b.boxMaxY - b.vMaxY).toBeLessThanOrEqual(band + 1e-3);
+    }
     expect(s.voxel.rejected).toBe(0);
     expect(s.voxel.maskRejected).toBe(0);
     expect(problems).toEqual([]);

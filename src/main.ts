@@ -2915,6 +2915,8 @@ window.__riverLab = {
         particles: smooth.lastParticles,
         particleMaterials: Object.fromEntries(smooth.particleMaterials)
     }),
+    /** Every voxel lattice's static units (#109): each one's box against the heights it draws. */
+    staticUnitBounds: () => pipeline.renderers.flatMap((r) => r.staticBounds()),
     /** The grid overlay of every voxel lattice (#108): its cell, and what its materials draw. */
     gridLattices: () => pipeline.renderers.map((r) => r.gridState()),
     /** Voxels Off: an object's smooth parts shown now, and a stand tree's units. */
