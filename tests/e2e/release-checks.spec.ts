@@ -304,13 +304,11 @@ test.describe('soak', () => {
         // render units: none left empty once their 2 s are up, exactly. How many there are depends on
         // where the players and what they carried ended up (measured: 70 at the start, 81 at the
         // end, 136 at most on the way), so the start and the end are not compared; the exact return
-        // to the start is pinned where nothing else moves (tests/unit/dynamic-units.test.ts). Before
-        // #161 they only grew: here the units with something in them in minutes 8-9 are no more
-        // than in minutes 3-4.
+        // to the start is pinned where nothing else moves (tests/unit/dynamic-units.test.ts). Units
+        // never freed (DYNAMIC_EMPTY_MS = Infinity, as before #161) fail here: 87 -> 755 units, 679 of
+        // them empty and waiting. The units with something in them are no trend to assert on: 76 at
+        // the end with that mutant, 78 without (they follow where the players are, not time).
         expect(end.pending).toBe(0);
-        // (mid-run samples count units with something in them: not those waiting out their 2 s)
-        const held = (xs: Sample[]) => median(xs.map((s) => s.units - s.pending));
-        expect(held(late)).toBeLessThanOrEqual(held(early) + 5);
         // the page's heap after a collection: the median of the last two minutes within 15 % of the
         // median of minutes 3-4. The first minutes fill the page (measured: about 123 MB at the start,
         // 176 MB at minute 4, then about 2 MB a minute to 193 MB at minute 10). Heap snapshots put
