@@ -373,7 +373,11 @@ export class LabSim {
         this.reset();
     }
 
+    /** Times the level has been reset (the host starts a new run on it: two resets can be too close for the tick to tell). */
+    resets = 0;
+
     reset(): void {
+        this.resets++;
         this.tick = 0;
         this.beaverDist = 0;
         this.beaverTheta = 0;
