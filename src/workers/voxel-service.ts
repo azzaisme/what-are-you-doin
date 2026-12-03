@@ -996,18 +996,20 @@ export class VoxelService {
                 this.knownDynamic.add(key);
             }
             const [x, y, z] = unpackRegion(key);
-            units.push(
-                this.meshUnit(
-                    key,
-                    'dynamic',
-                    x * DYNAMIC_REGION,
-                    y * DYNAMIC_REGION,
-                    z * DYNAMIC_REGION,
-                    DYNAMIC_REGION,
-                    DYNAMIC_REGION,
-                    DYNAMIC_REGION
-                )
+            const unit = this.meshUnit(
+                key,
+                'dynamic',
+                x * DYNAMIC_REGION,
+                y * DYNAMIC_REGION,
+                z * DYNAMIC_REGION,
+                DYNAMIC_REGION,
+                DYNAMIC_REGION,
+                DYNAMIC_REGION
             );
+            // emptied: this clears it on the main thread, which then drops it; forgotten here too,
+            // until something moves into it again
+            if (unit.quads === 0) this.knownDynamic.delete(key);
+            units.push(unit);
         }
         return units;
     }

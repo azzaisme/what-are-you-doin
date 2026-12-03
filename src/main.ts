@@ -2032,6 +2032,7 @@ function collectStats() {
         .reduce((a, b) => ({
             staticUnits: a.staticUnits + b.staticUnits,
             dynamicUnits: a.dynamicUnits + b.dynamicUnits,
+            pendingEmpty: a.pendingEmpty + b.pendingEmpty,
             quads: a.quads + b.quads,
             quadsDynamic: a.quadsDynamic + b.quadsDynamic,
             triangles: a.triangles + b.triangles,
@@ -2060,6 +2061,10 @@ function collectStats() {
         chunks: v.chunks,
         staticUnits: t.staticUnits,
         dynamicUnits: t.dynamicUnits,
+        pendingEmpty: t.pendingEmpty,
+        /** Render units made and freed since the start (every lattice): churn at unit borders. */
+        unitsCreated: pipeline.renderers.reduce((n, r) => n + r.churn.created, 0),
+        unitsDestroyed: pipeline.renderers.reduce((n, r) => n + r.churn.destroyed, 0),
         quadsTotal: t.quads,
         quadsDynamic: t.quadsDynamic,
         // with Voxels: Off, what the smooth meshes draw instead
