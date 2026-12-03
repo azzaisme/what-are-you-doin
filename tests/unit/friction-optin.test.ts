@@ -71,12 +71,14 @@ const EXPECTED: Record<string, { histogram: Record<string, number>; hash: string
             '0.030 min': 4,
             '0.500 avg': 56,
             '0.600 avg': 1785,
-            '0.700 avg': 63,
+            '0.700 avg': 80,
             '0.750 avg': 16,
-            '0.800 avg': 646,
+            '0.800 avg': 657,
             '0.900 avg': 86
         },
-        hash: 'cb19ae62'
+        // (#54 D1 and D2 on d7c43bd: 0.7 +17, the culvert's planks; 0.8 +11, the static pieces: its 4
+        // headwall seats, 2 kerbs and 2 cills, and 3 more boulders in the wider crevasse)
+        hash: 'feaf3623'
     },
     yard: {
         histogram: {

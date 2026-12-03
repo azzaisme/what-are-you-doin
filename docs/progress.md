@@ -596,6 +596,13 @@ failed.
 
 ### Tests changed
 
+- `valley-gap-recovery` (#154): its culvert control laid four 3.2 m beams loose over the ditch for
+  the ute. They no longer reach and fell in, so the bucket was recovered. It now lays D1's deck by
+  setup (`culvertDeck`: two beams on the headwall seats, 15 planks across): the bucket in the parked
+  ute's tray is never recovered. With no planks laid, the test fails (the ute ends below the rim).
+- `friction-optin`: the Valley's collider census, pinned. 0.7 goes up by 17 (the culvert's planks)
+  and 0.8 by 11 (the static pieces: 4 headwall seats, 2 kerbs, 2 cills, and 3 more boulders in the
+  wider crevasse). Counted piece by piece against d7c43bd.
 - `valley.test`: the culvert's beams go on its headwalls.
 - `valley-water-flags`: the culvert's foot crossing moves onto the headwalls.
     - Along the 3.4 m span, the middle beaver walks 1 m along the beams before handing the bucket
