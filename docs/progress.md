@@ -427,6 +427,182 @@ the bucket near it and it honks, rears up, and comes for the bucket.
     - Split screen with two beavers: 35; back to one, 34. Online, the guest's frame: 35.
 - **Unit tests:** 1288 pass (134 files, both voxel sizes), on `epics-part-3` 9f61dbf.
 
+## Epic 5, D2: the gorge and the crevasse need nailed cantilevers (2026-12-03, #54)
+
+Loose beams no longer get the bucket over the Valley's crossings on foot, as D1 did for the ute at the
+culvert. One rule holds across the level: a loose 3.2 m beam can't reach. The way over is a cantilever
+from the rim, nailed down at its back end. Loose, it tips in; nailed, it carries a beaver with the
+bucket. The creek is unchanged: it is the Timber Yard's loose-beam lesson, and the ute's route.
+
+### The level (`src/levels/valley.ts`; `CHANNELS`, `GORGE` and `CREVASSE` are the single source)
+
+- **The crevasse: 4.4 m (hw 2.2), with a sharp 0.1 m lip.**
+    - A beaver's sprint jump (no bucket) first touches 4.04–4.11 m past the edge, so it clears 0 of 6.
+      This is asserted as a guard.
+    - The crossing is two cantilevers, one from each rim, 2.2 m out, nailed 3 each, tips meeting.
+    - From the near cantilever's tip, a beaver jumps to the far rim (5 of 5, landing 1.00–1.25 m past
+      the edge) to lay the far one.
+    - The near-side-only build (a cantilever plus a 2.4 m plank) didn't carry at any width that stops
+      the jump.
+- **The gorge: 3.4 m from each rim to the pier (hw 4.0)**, so a beam laid rim to pier is 0.1 m short
+  at each end, as at the culvert.
+    - The crossing is a beam across the pier, loose (the pier's 1.2 m holds it), reaching 1.0 m out
+      over each span. A cantilever 2.4 m out from each rim meets it, nailed 3 each at its back end.
+    - The rim caps are 2.0 m deep, so a cantilever's whole back end rests on stone. A beaver holding
+      the bucket can't jump, and can't step up onto a beam end hanging over the ground.
+    - At hw 3.4, loose beams laid rim to pier (0.2 m bearing) still carried the bucket, 5 of 5. That
+      control is why the gorge is 4.0.
+- **Scenery keeps clear of the old widths** (`clearHw`), so the trees and rocks stand where they did.
+- **The crevasse's boulder detour (#87) follows the new width.** Six boulders, derived from
+  `CREVASSE`, fill it, with the outer two against its walls, and the path's bends move 1 m out.
+
+### Measured (`foot-crossings.test.ts`, by input; the timber laid and nailed by setup through `hammerAt`)
+
+| Crossing | Build                                     | Bucket over (5 fixed variations) |
+| -------- | ----------------------------------------- | -------------------------------- |
+| crevasse | cantilevers nailed 3 + 3                  | **5/5**                          |
+| crevasse | loose                                     | 0/5                              |
+| crevasse | near cantilever loose (control)           | 0/5                              |
+| gorge    | cantilevers nailed 3 + 3, pier beam loose | **5/5**                          |
+| gorge    | cantilevers loose                         | 0/5                              |
+| gorge    | loose beams rim to pier (the old way)     | 0/5                              |
+
+- **Deflection:** a beaver with the bucket 1.9 m out on the gorge's 2.4 m cantilever: down 6.4 mm, it
+  holds. The nails must go at the back end: 3 nails just behind the edge let it go.
+- **Building the gorge alone (no bucket), 5/5 each:**
+    - rim → pier by a sprint jump;
+    - along the nailed near cantilever, then a walking hop to the pier;
+    - along the pier beam, then a jump to the far rim.
+- **A beaver who falls into the crevasse** comes back by the checkpoint path, at its last safe footing
+  behind the rim. The bucket's recovery is #154's.
+
+### Nails
+
+The required worst case is **46** of the level's 64: the culvert's nailed deck 34, the crevasse 6, the
+gorge 6. The culvert's loose 15-plank deck takes 8 instead. Epic 10 is making nail marks ack-listed
+and raising the cap.
+
+### Tests changed for the new widths (no assert loosened; each new number measured)
+
+- **`valley.test`:** a beam now spans only the culvert's headwalls. Over the gorge's spans and the
+  crevasse, a beam laid centred falls in.
+- **`valley-water-flags`:**
+    - `bridge()` builds the gorge and the crevasse as above.
+    - The crevasse jump row asserts the beaver alone doesn't get over. It hits the far wall 4.15 of
+      4.42 m out.
+    - The crevasse throw aims 3 m past the far rim, where it aimed before. 4 m past is now the spring
+      butt, where a bucket can't be picked up again.
+    - Pick-up spots skip ground over a gap.
+    - The gorge's hand-over and set-down tests: at 3.4 m the stable edges are beyond the 1.9 m reach,
+      and the bucket at an edge is out of reach from across. Those preconditions are now asserted as
+      measured, and the refusals still are.
+- **`valley-detours`:** the crevasse's rims and far banks come from `CREVASSE`, and the ute starts
+  where #87 started it. The built-crevasse control walks along the bridge before turning for the flag.
+  The mid-air bounce starts at the fourth boulder, about as far from the far edge as #87's first was,
+  and keeps #87's bound.
+- **`valley-weather`:** the crevasse's squall spot is derived from `CREVASSE`, 1.5 m short of its
+  edge, so it stays in the snow.
+- **D1 fix:** the culvert's 17 planks are stacked down the road from the dump's beams. Up the road,
+  a beam carried off the dump swung through them, and four rain carries changed.
+
+## Epic 5, D1: the culvert needs a deck for the ute (2026-12-03, #54)
+
+The forest road's culvert used to be crossed on loose beams. Now the loaded ute needs a deck built
+over the old culvert's headwalls. The rule, as the owner gave it: the crossing counts when the
+loaded ute's rear axle, driven by input, reaches the far bank. A break after that is reported, not
+failed.
+
+### The level (`src/levels/valley.ts`, all in `DITCH`)
+
+- **The ditch at the road is 3.4 m wide (hw 1.7).** A 3.2 m beam laid along the road on a wheel line
+  is 0.1 m short of a bank at each end. This is asserted.
+- **Four concrete headwall seats** stand at the road's edges, 0.88–1.38 m off its centre line.
+  Each is 0.4 m deep under a beam's end, and a beam plus a plank on it is flush with the road.
+  Beams can only seat outside the ute's wheels (track ±0.68, tyres 0.12 wide), so the wheels need
+  planks across the beams.
+- **Concrete kerbs cap each bank between the headwalls.** They are flush with the road and square
+  at the ditch's face. The terrain's own edge is only as sharp as its 0.2 m collision cells, and that
+  soft edge stalled the ute where the deck ended.
+- **A concrete cill along each kerb's foot** (`cill` 0.05, `culvertCills`), at the kerb's height and
+  square to the road, with its face 1.65 m from the culvert's middle on the road's line. A deck on the
+  headwalls (square to the road, as the beams lie) ends 3–5 cm short of it all across. The end planks
+  butt against it.
+    - Why: after the merge of #143 (9f61dbf), the loose 15-plank deck stalled "as laid". A trace
+      showed the front wheels shoving the last plank out through the skewed 0.04–0.16 m gap to the
+      ditch's face: it went 2.18 m, onto the far bank. The rear (driven) wheels dropped into the hole
+      it left, and the chassis came to rest on the deck's end at 1.61 m. #143 moved nothing near the
+      deck (sinking or removing the culvert's fallen trunk changed nothing), so the deck had been on a
+      knife edge.
+    - The gap between the cills (3.3 m) is still wider than a beam is long (3.2 m). This is asserted.
+- **The bridge runs straight along the route,** square to the banks. The road bends about 8°
+  there, and its width absorbs that.
+- **17 planks are stacked at the log dump** with its three beams (`CULVERT_PLANKS`, entities 600+,
+  after the dolly, so every earlier snapshot slot stays put).
+- **Scenery still keeps clear of the ditch's old width** (`clearHw` 1.2). The forest's trees and rocks
+  come from one random stream, so widening the ditch had moved every one of them, and two
+  road-closure tests with them. They now stand where they stood (layout hash unchanged).
+
+### Measured (`culvert.test.ts`, 10 cm cells)
+
+- **Set up by hand, and said so in the test:** the timber laid, nailed by aimed hammer blows, the ute
+  8 m short of the culvert with two short logs in its bed (113 kg).
+- **By input:** boarding the ute and driving it. A beaver nails a beam into a headwall from the kerb
+  behind it.
+- **The driver** steers with bridge-gate's `boardAndDrive` law (4 × offset + 3 × heading error).
+- **The five variations** were fixed before any run: the timber laid 0–2 cm off, throttle 0.35 to
+  0.5, waits of 0–1.5 s. Two more were added with the cill, before any run of it: laid 4 cm off the
+  line either way.
+
+    With the cill, over the 7 variations:
+
+    | Build                                  | Nails | Across                |
+    | -------------------------------------- | ----- | --------------------- |
+    | two loose beams on the wheel lines     | 0     | 0/7 (3 in the ditch)  |
+    | the bare beam pair on the headwalls    | 8     | 0/7 (1 in the ditch)  |
+    | loose deck, 13 planks                  | 8     | 5/7 (reported; ±4 cm) |
+    | loose deck, 15 planks                  | 8     | **7/7**               |
+    | nailed deck, 13 planks                 | 34    | **7/7**               |
+    | nailed deck, 15 planks                 | 38    | 7/7                   |
+    | loose 15, first (heading-only) driver  | 8     | 7/7 (reported)        |
+    | nailed 13, first (heading-only) driver | 34    | 7/7 (reported)        |
+    - **Asserted:** loose beams and the bare pair never get across. The two cheapest decks (nailed 13,
+      loose 15) always do.
+    - **The cause is asserted too:** in every asserted run, each end plank's outer edge stays at the
+      cill's face (1.65 m, 1 cm for the contact) and its middle on the beams. The loose 15's end
+      planks moved out at most 0.037 m and across at most 0.042 m. With the cill taken out, this
+      assert fails first: the last plank's edge goes to 3.78 m.
+    - Before the cill (after #143): loose 15 got across 4/5 and loose 13 4/5; the nailed decks 5/5.
+    - **Supply:** 17 planks, the loose deck plus 2 spare, so either deck can be built (stacked down the
+      road from the beams, since D2).
+    - **The first driver** also gets across every time once the level is fixed. Before the kerbs and the
+      square bridge line, the nailed decks stalled once in five: a wheel dropped where the deck ended
+      short of a soft, skewed bank.
+
+- **A bucket** resting on a headwall or on the deck is never taken for lost (Epic 9's crossing floors).
+- **Network:** with all 159 entities moving and 64 nails, the host state is 4045 UTF-8 bytes and no
+  entity waits more than 2 snapshots. 2 holds up to 174 entities, and the wait reaches 3 at 182.
+
+### Findings
+
+- **The level's 64-nail cap (`NAIL.maxTotal`).** The nailed deck takes 34 of 64. A full Valley run
+  with proper builds at every crossing needs about 66–82, so it is over the cap whatever the culvert
+  uses. Nails cost about 14.5 bytes each on the wire.
+    - Ruled: Epic 10 makes nail marks ack-listed (free on the wire once every guest confirms them) and
+      raises the cap. D1 lands after that.
+- **The wheels are raycasts:** a wheel over a gap between planks loses its support. Decks must be
+  closely boarded. With 8 spaced planks the ute dragged on its chassis.
+- **Fixed in passing:** the headwall boxes had their u and t axes swapped (a piece's local x runs
+  along t in the route frame).
+
+### Tests changed
+
+- `valley.test`: the culvert's beams go on its headwalls.
+- `valley-water-flags`: the culvert's foot crossing moves onto the headwalls.
+    - Along the 3.4 m span, the middle beaver walks 1 m along the beams before handing the bucket
+      on, and each beaver turns to face the one it hands to.
+    - The online test puts the two beavers on the headwalls, 2.4 m apart. From the rims, 3.4 m apart,
+      the guest can't reach the bucket at all, so the rule would never be what refuses it.
+
 ## Epic 5, chunk C: the gate (2026-11-27, #53)
 
 The epic's gate, as #53 states it: a properly built bridge holds a loaded ute, an underbuilt one
