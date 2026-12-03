@@ -26,7 +26,7 @@
   hazard where it first ended). No change.
 - **Code:** `src/sim/physics/world.ts` (`SWING_EASE_S`, a rig's `swingBlend`: a few lines in the
   hand's clamp). Tests in `tests/unit/road-closure.test.ts`.
-- **Unit tests:** COUNT pass (FILES files, both voxel sizes).
+- **Unit tests:** 1314 pass (138 files, both voxel sizes), on `epics-part-3` b668833.
 
 ## Epic 8: the goose (2026-11-27, #78)
 
