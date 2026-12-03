@@ -6,7 +6,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { BRIDGE_X, BUCKET_STUMP, GOOSE_PATCH, timberYardLevel } from '../../src/levels/timber-yard.ts';
+import { BRIDGE_X, BUCKET_STUMP, GOOSE_PATCH, timberYardLevel, yardHeight } from '../../src/levels/timber-yard.ts';
 import { valleyLevel, worldToYard, yardToWorld } from '../../src/levels/valley.ts';
 import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
@@ -256,6 +256,34 @@ describe('the goose (#78): it honks, rears up and comes for the carried bucket',
         expect(s.bucket.pose.p.z).toBeGreaterThan(0.5);
     }, 120_000);
 
+    it('the shove never sends the bucket out over the water: side-on at the bank, the peck aimed at the creek just drops it', () => {
+        const s = new LabSim({ level: timberYardLevel });
+        s.runTo(S(HAZARD.graceS) + 10);
+        s.fpActive = true;
+        // (set up: the bucket set down on the bank's edge and the bearer beside it, side-on to the water;
+        // the rest is by input)
+        s.physics.place(s.bucket.id, pose(8.2, yardHeight(8.2, 1.0) + 0.3, 1.0));
+        s.placePlayer(7.5, 1.0, 0);
+        const pl = new Player(s);
+        pl.step({}, 20);
+        expect(pl.grabBucket()).toBe(true);
+        // holding it ahead, along the bank, towards the goose's patch: the goose comes at it from the
+        // yard side, so its shove would point out over the creek
+        pl.lookAt(8.7, s.player.y + 0.3, 1.0, 10);
+        const g = s.hazards.goose!;
+        for (let i = 0; i < S(10) && g.peckTick < 0; i++) pl.step();
+        expect(g.peckTick).toBeGreaterThan(0);
+        const atPeck = { ...s.bucket.pose.p };
+        // the push from the goose to the bucket points at the water (z falls towards the creek)
+        expect(atPeck.z - g.z).toBeLessThan(0);
+        pl.step({}, S(3));
+        // it dropped where it was: still on the bank, never in the creek (no recovery to the stump)
+        const b = s.bucket.pose.p;
+        expect(Math.hypot(b.x - atPeck.x, b.z - atPeck.z)).toBeLessThan(0.5);
+        expect(b.y).toBeGreaterThan(timberYardLevel.water.y);
+        expect(s.events.some((e) => e.kind === 'recovered')).toBe(false);
+    }, 120_000);
+
     it('counterplay: distract it: while player 1 carries the bucket away, player 2 runs at the goose; it turns on them for 4 s, harmlessly, then goes home; no peck', () => {
         const { s, pl } = holding();
         s.setSlotActive(1, true);
@@ -414,6 +442,27 @@ describe('the goose (#78): it honks, rears up and comes for the carried bucket',
         expect(host.physics.heldIdOf(1)).toBe(host.bucket.id);
         // and walks at the goose
         const g = host.hazards.goose!;
+        for (let i = 0; i < S(12) && g.tellTick < 0; i++) {
+            cmd.yaw = Math.atan2(me().x - g.x, me().z - g.z);
+            cmd.pitch = 0;
+            cmd.moveZ = 1;
+            run(1);
+        }
+        expect(g.tellTick).toBeGreaterThan(0);
+        // during the tell, the guest's goose rears up as the host's does: its neck and wings channels,
+        // at a snapshot's tick, match the host's to the codec's step (1/500)
+        run(S(1));
+        while (host.tick % 3 !== 0) run(1);
+        expect(g.phase).toBe(GOOSE_PHASE.tell);
+        const at = host.tick;
+        const want = { neck: host.goose.anim[GOOSE_NECK], wings: host.goose.anim[GOOSE_WINGS] };
+        expect(want.neck).toBeGreaterThan(0.3);
+        expect(want.wings).toBeGreaterThan(0.3);
+        run(9);
+        const tellAnim = new Float64Array(ANIM_MAX);
+        expect(guestSim.ring.sample(host.goose.slot, at / 60, pose(), tellAnim)).toBe(true);
+        expect(Math.abs(tellAnim[GOOSE_NECK] - want.neck)).toBeLessThanOrEqual(1 / 500);
+        expect(Math.abs(tellAnim[GOOSE_WINGS] - want.wings)).toBeLessThanOrEqual(1 / 500);
         for (let i = 0; i < S(12) && g.peckTick < 0; i++) {
             cmd.yaw = Math.atan2(me().x - g.x, me().z - g.z);
             cmd.pitch = 0;

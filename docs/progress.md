@@ -10,6 +10,9 @@ the bucket near it and it honks, rears up, and comes for the bucket.
   too (tested: walking off along the water with it after you, it never goes over the edge).
 - **When:** someone carrying the bucket comes within 5 m of its patch. It goes through the shared
   budget: not in the first 20 s, one hazard at a time, at most twice a run, a minute apart.
+    - **By design, it comes almost every run:** the bucket's stump is 4.3 m from the patch, inside
+      those 5 m. So picking the bucket up for the first time after the quiet start brings the goose
+      nearly every time. The budget caps it at twice a run, a minute apart.
 - **The tell:** a honk (a new sound: two nasal blasts, the second lower) and a toast: "HONK! The
   goose has seen your bucket. Put it down, dodge, or get someone to distract it!" It rears up (neck
   tall, wings spread, beak opening and shutting) and stands still for 2 s. Only then does it come,
@@ -19,7 +22,10 @@ the bucket near it and it honks, rears up, and comes for the bucket.
   The bucket's own water physics decides what spills: in the test it kept 7.5 L of 10. Then it
   waddles home. Water and time, never the run.
     - The shove never sends the bucket out over the water (then it just drops), and the bearer
-      isn't touched.
+      isn't touched. Tested: side-on at the bank's edge, holding the bucket towards the goose's
+      patch, the goose comes at it from the yard side, so its push points at the creek. The bucket
+      drops where it was, on the bank. Mutation check: without that clamp it goes into the creek
+      and is fished out to the stump, 4.35 m off, and the test fails.
     - The worst case is tested: the bearer stands on the very edge of the bank with the creek
       behind and the goose coming from the yard. After the peck they haven't moved, nobody fell
       in, and the bucket stayed on the bank.
@@ -40,7 +46,9 @@ the bucket near it and it honks, rears up, and comes for the bucket.
   outrun, or distracted. Each is tested in its scenario.
 - **Online, tested:** a guest carrying the bucket is chased and pecked just the same (the host
   runs the goose), and the guest gets the toasts (so the honks) and sees the goose where the host
-  has it.
+  has it. During the tell, the guest's goose rears up as the host's does: its neck and wings
+  channels match the host's to the codec's step (1/500). Mutation check: with the goose's
+  animation channels set to 0, the test fails.
 - **It has no physics body:** the sim walks it over the ground, so it can't shove props about or be
   launched.
 - **Code:** `src/sim/hazard-goose.ts`, `src/assets/goose.ts` (a grey-brown goose with a black neck
@@ -62,8 +70,11 @@ the bucket near it and it honks, rears up, and comes for the bucket.
     - `audio.test.ts`: both the closure's three clunks and the goose's four honks are checked;
     - `docs/playtest.md`: the closure's new endings (#147) and the goose's;
     - `docs/progress.md`: this section on top; the old playlog copy dropped.
-- **Tests:** `tests/unit/goose.test.ts` (11 tests, at both voxel sizes), the honk in
+- **Tests:** `tests/unit/goose.test.ts` (12 tests, at both voxel sizes), the honk in
   `audio.test.ts`, and the budget in `net-headroom.test.ts`.
+- **The yard's browser tests count it:** the goose is a voxel object in the Timber Yard, so the
+  yard's count is 33. It was 32: the level-1 test now waits for the goose's frame. With two
+  beavers it's 35, back to one 34, and online 35.
 - **Unit tests:** 1210 pass (132 files, both voxel sizes), on `epics-part-3` 5c77c82.
 
 ## Foot detours over three Valley crossings, and the bucket still has to go over the bridge (2026-11-27, Epic 9, #87)
