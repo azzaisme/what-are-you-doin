@@ -1,5 +1,33 @@
 # Progress log
 
+## Epic 8: polish: the barrier hand-over, and the goose and the closure one at a time (2026-12-03)
+
+- **Two carrying the barrier, one lets go mid-corner.** Two players carried it back down the road,
+  and at the turn one let go while the other walked forward out to the side. The other held on
+  10 times in 10 (idle 0 to 9 ticks first), but the margin was thin. The lone holder's hand-speed
+  cap (#150) switched on at that moment all at once. The grip was then stretched past its break
+  distance for 18 ticks, of the 24 (0.4 s) that let go, with a peak of 1.72 m. That's worse than
+  with no cap at all (12 to 14 ticks, 1.43 m).
+    - **Now the cap eases back in** over 0.3 s (`SWING_EASE_S`) when a shared hold becomes a lone
+      one. Measured again: 14 ticks at most, peak 1.47 to 1.48 m, 10 times in 10. The margin
+      is now 10 ticks.
+    - **The original corner sweep** (one player, forward round the corner) still holds 10 times in
+      10, at 0.23 to 0.25 m. The snag through the fence posts still lets go 10 times in 10.
+    - **The test asserts** 10 in 10 held and clear, and the longest stretch at 14 ticks plus an
+      allowance of 2. Mutation check: with the cap all at once again (no ease-in), it's 18, and the
+      test fails. A release that let go every holder's grip fails it too.
+- **The goose and the road closure, one at a time:** tested by input in the Valley with just
+  those two hazards.
+    - While the goose is after the bucket, walking through the closure's tell window brings no
+      closure. Once the goose is home and the quiet spell is out, it comes.
+    - While the closure is on, carrying the bucket up to the goose brings no honk.
+    - Mutation checks: with either one left out of the director's "busy", the test fails.
+- **The playtest summary's order:** checked; "how the hazards ended" is already in play order (each
+  hazard where it first ended). No change.
+- **Code:** `src/sim/physics/world.ts` (`SWING_EASE_S`, a rig's `swingBlend`: a few lines in the
+  hand's clamp). Tests in `tests/unit/road-closure.test.ts`.
+- **Unit tests:** COUNT pass (FILES files, both voxel sizes).
+
 ## Epic 8: the goose (2026-11-27, #78)
 
 A goose lives on the bank by the bucket's stump, in the Timber Yard and in the Valley's yard. Carry

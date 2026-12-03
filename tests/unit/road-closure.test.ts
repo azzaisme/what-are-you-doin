@@ -805,7 +805,7 @@ describe('the road closure (#77): the sign swaps and a barrier closes the forest
     }, 600_000);
 
     it('two carrying it round the corner, one lets go at the turn: the other holds on every time, whatever the tick phase', () => {
-        // the hand-speed cap is for a lone holder: here it comes on mid-corner, as the second lets go
+        // the hand-speed cap is for a lone holder: here it comes back in mid-corner, as the second lets go
         const runs = Array.from({ length: 10 }, (_, idle) => {
             const s = closed();
             inputs(s).step({}, idle);
@@ -854,8 +854,10 @@ describe('the road closure (#77): the sign swaps and a barrier closes the forest
             `two to one: ${runs.map((r) => `${r.held ? 'held' : 'LOST'} ${r.worst.toFixed(2)} m, ${r.longest} ticks over`).join(', ')}`
         );
         expect(runs.filter((r) => r.held && r.clear)).toHaveLength(10);
-        // measured: stretched past the break distance for 18 ticks at most, of the 24 (0.4 s) that let go
-        for (const r of runs) expect(r.longest).toBeLessThan(S(0.4));
+        // measured, with the cap easing in over SWING_EASE_S as the second lets go: stretched past the
+        // break distance for 14 ticks at most (of the 24, 0.4 s, that let go), peak 1.48 m. Asserted at
+        // 14 plus an allowance of 2 (switched on all at once, it was 18, at 1.72 m)
+        for (const r of runs) expect(r.longest).toBeLessThanOrEqual(14 + 2);
     }, 600_000);
 
     it('a snag still lets go: walked on through a gap in the old fence line, the barrier catches on the posts and the grip goes every time', () => {
