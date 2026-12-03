@@ -1,5 +1,84 @@
 # Progress log
 
+## Epic 8: the goose (2026-11-27, #78)
+
+A goose lives on the bank by the bucket's stump, in the Timber Yard and in the Valley's yard. Carry
+the bucket near it and it honks, rears up, and comes for the bucket.
+
+- **Where:** its patch is on the near bank, 4.3 m from the bucket's stump. It never goes more than
+  12 m from there, and never onto the bridge or into the water. In the Valley it stays on its bank
+  too (tested: walking off along the water with it after you, it never goes over the edge).
+- **When:** someone carrying the bucket comes within 5 m of its patch. It goes through the shared
+  budget: not in the first 20 s, one hazard at a time, at most twice a run, a minute apart.
+    - **By design, it comes almost every run:** the bucket's stump is 4.3 m from the patch, inside
+      those 5 m. So picking the bucket up for the first time after the quiet start brings the goose
+      nearly every time. The budget caps it at twice a run, a minute apart.
+- **The tell:** a honk (a new sound: two nasal blasts, the second lower) and a toast: "HONK! The
+  goose has seen your bucket. Put it down, dodge, or get someone to distract it!" It rears up (neck
+  tall, wings spread, beak opening and shutting) and stands still for 2 s. Only then does it come,
+  at 3.2 m/s: faster than a walk (2.2), slower than a beaver running with the bucket. Measured by
+  input, that's 3.8–4.2 m/s alone and 3.6–4.1 m/s for two carrying it together.
+- **The peck:** reaching the bucket in someone's hands, it knocks it out of them with a small shove.
+  The bucket's own water physics decides what spills: in the test it kept 7.5 L of 10. Then it
+  waddles home. Water and time, never the run.
+    - The shove never sends the bucket out over the water (then it just drops), and the bearer
+      isn't touched. Tested: side-on at the bank's edge, holding the bucket towards the goose's
+      patch, the goose comes at it from the yard side, so its push points at the creek. The bucket
+      drops where it was, on the bank. Mutation check: without that clamp it goes into the creek
+      and is fished out to the stump, 4.35 m off, and the test fails.
+    - The worst case is tested: the bearer stands on the very edge of the bank with the creek
+      behind and the goose coming from the yard. After the peck they haven't moved, nobody fell
+      in, and the bucket stayed on the bank.
+- **Lead time, measured by input:** walking straight at it with the bucket, the peck came 2.50 s
+  after the honk. It can't come sooner than 2 s: it doesn't move during the tell.
+- **Ways to deal with it, each tested by input:**
+    - put the bucket down: it loses interest, honks once and goes home;
+    - run off with it: it gives up at the edge of its patch (or after 8 s). Tested alone and with
+      two carrying it, running 4.14 and 4.20 m/s against its 3.2;
+    - get someone else to run at it: it turns on them for 4 s, harmlessly, while the bucket gets
+      away, then goes home.
+- **It's after the bucket, not a person:** carrying it together, if the one it's after lets go,
+  it goes for the other. Tested by input: two carry it up, it comes for one, that one lets go, and
+  it turns on the other and pecks the bucket loose (not "the bucket put down"). Mutation check:
+  without the switch it gives up there, and the test fails.
+- **No timer on the player:** it's over when the goose is back on its patch.
+- **The playtest log** says how each goose ended: pecked the bucket loose, the bucket put down,
+  outrun, or distracted. Each is tested in its scenario.
+- **Online, tested:** a guest carrying the bucket is chased and pecked just the same (the host
+  runs the goose), and the guest gets the toasts (so the honks) and sees the goose where the host
+  has it. During the tell, the guest's goose rears up as the host's does: its neck and wings
+  channels match the host's to the codec's step (1/500). Mutation check: with the goose's
+  animation channels set to 0, the test fails.
+- **It has no physics body:** the sim walks it over the ground, so it can't shove props about or be
+  launched.
+- **Code:** `src/sim/hazard-goose.ts`, `src/assets/goose.ts` (a grey-brown goose with a black neck
+  and head and a white chin strap, from the existing palette), the honk in `synth.ts`, the patch in
+  `timber-yard.ts` and `valley.ts`, and a few lines in the director, lab-sim and lab-entities. No
+  new HazardNet fields.
+- **Network budget (NET_PROTOCOL 3):** the goose is now a real entity in the worst-case test
+  (`net-headroom.test.ts`), in place of the stand-in it had. Every one of the Valley's 142 entities
+  moving, the longest messages, 64 nails and eight players: 4043 of 4096 UTF-8 bytes, and 4045
+  with the winch's rope hooked into the dolly (#144). Every entity is listed, none waiting more
+  than 2 snapshots.
+- **Brought up to date:** the goose's four commits were put on `epics-part-3` (5c77c82) one by
+  one; the old copy of the playtest-log commit they sat on was left out, since #145 has it. Each
+  conflict kept both sides:
+    - `hazards.ts`: the reset clears the outcomes and the handbrake's chocked flag (#145), and resets
+      the goose;
+    - `game-audio.ts`: the honks are in the per-kind sound table (#145) under `hazard`, beside the
+      closure's clunk (now with CLOSURE_SHUT) and the tree;
+    - `audio.test.ts`: both the closure's three clunks and the goose's four honks are checked;
+    - `docs/playtest.md`: the closure's new endings (#147) and the goose's;
+    - `docs/progress.md`: this section on top; the old playlog copy dropped.
+- **Tests:** `tests/unit/goose.test.ts` (12 tests, at both voxel sizes), the honk in
+  `audio.test.ts`, and the budget in `net-headroom.test.ts`.
+- **The yard's browser tests count it:** the goose is a voxel object in the Timber Yard, one more
+  than before in each count.
+    - The level-1 test, once the game runs, now waits for 34: the 32, the goose and your own beaver
+      body. Paused at its seek the frames still show 32.
+    - Split screen with two beavers: 35; back to one, 34. Online, the guest's frame: 35.
+- **Unit tests:** 1288 pass (134 files, both voxel sizes), on `epics-part-3` 9f61dbf.
+
 ## Epic 5, chunk C: the gate (2026-11-27, #53)
 
 The epic's gate, as #53 states it: a properly built bridge holds a loaded ute, an underbuilt one
@@ -499,7 +578,7 @@ game saw.
 - **Code:** `src/sim/hazards.ts` (`outcomes`), a few lines in `hazard-tree.ts` and
   `hazard-road.ts`, the Valley's track test in `valley.ts`, `main.ts` (fed into the log), and
   `src/playtest/telemetry.ts`.
-- **The goose's outcomes** (pecked, put down, outrun, distracted) come with the goose (#78).
+- **The goose's outcomes** (pecked, put down, outrun, distracted) came with the goose (#78): see its section.
 - **Road closure fixes (from the #131 audit), in this PR:**
     - **A closure the driver brought on ended on the spot.** With the ute still behind the closed
       stretch at the tell (it always is: the tell lands 2.5 s out), "everyone is past" was true at
