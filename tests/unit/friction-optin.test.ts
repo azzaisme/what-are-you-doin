@@ -73,12 +73,13 @@ const EXPECTED: Record<string, { histogram: Record<string, number>; hash: string
             '0.600 avg': 1785,
             '0.700 avg': 80,
             '0.750 avg': 16,
-            '0.800 avg': 657,
+            '0.800 avg': 659,
             '0.900 avg': 86
         },
         // (#54 D1 and D2 on d7c43bd: 0.7 +17, the culvert's planks; 0.8 +11, the static pieces: its 4
-        // headwall seats, 2 kerbs and 2 cills, and 3 more boulders in the wider crevasse)
-        hash: 'feaf3623'
+        // headwall seats, 2 kerbs and 2 cills, and 3 more boulders in the wider crevasse; then 0.8 +2,
+        // the gorge pile's bearers)
+        hash: 'b98ecb03'
     },
     yard: {
         histogram: {

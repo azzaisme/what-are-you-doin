@@ -24,6 +24,7 @@
  * Pure module (no engine).
  */
 
+import { BEAM_HALF } from '../assets/props.ts';
 import { BARRIER_HALF } from '../assets/road-closure.ts';
 import type { RoadClosureSpec } from '../sim/hazard-road.ts';
 import { crossingFrame } from '../sim/hazards.ts';
@@ -757,6 +758,11 @@ function valleyPieces(): StaticPiece[] {
             })
         );
     }
+    // the beam pile's two bearers, sunk into the hillside (GORGE_PILE)
+    for (const t of GORGE_PILE.ends)
+        P.push(
+            piece('pile-bearer', boxS(0.08, 0.25, GORGE_PILE.half), GORGE_PILE.u, GORGE_PILE.top - 0.25, t, darkTimber)
+        );
     // the old trestle's remains hanging off the far rim
     P.push(piece('trestle-snapped', boxS(0.1, 0.1, 1.3), gu + 2.3, rim - 1.0, 0.8, darkTimber, { pitch: 0.9 }));
     P.push(piece('trestle-leg', boxS(0.09, 2.0, 0.09), gu - 1.6, 0.5, -1.5, darkTimber, { roll: 0.35 }));
@@ -1289,6 +1295,25 @@ const STAGING: [number, number][] = [
     [160, roadT(160) + 4.4]
 ];
 
+/**
+ * The gorge's beam pile rests on two timber bearers (#89, #54): laid straight on the hillside, a
+ * 3.2 m beam lies across the terrain's 0.2 m collision cells, rocks on a ridge between them (0.3 rad/s)
+ * and creeps, and so never sleeps; three of the four did, the whole run. Each bearer runs along the
+ * road under one end of the beams, its top level (a little above the highest ground under it), so
+ * the beams lie on two flat faces. `top` is the bearers' top.
+ */
+const GORGE_PILE = (() => {
+    const [gu, gt] = STAGING[1];
+    const from = gu - 0.95;
+    const to = gu + 0.9;
+    const ends = [-1, 1].map((side) => gt + side * (BEAM_HALF.x - 0.45));
+    let high = -Infinity;
+    for (const t of ends)
+        for (let u = from; u <= to + 1e-9; u += 0.1)
+            for (const dt of [-0.1, 0, 0.1]) high = Math.max(high, groundUT(u, t + dt));
+    return { u: (from + to) / 2, half: (to - from) / 2, ends, top: high + 0.04 };
+})();
+
 function scene(seed: number): Scene {
     const cached = scenes.get(seed);
     if (cached) return cached;
@@ -1643,7 +1668,14 @@ function valleyProps(): PropPlacement[] {
     }
     // the gorge: four beams and four planks on a pile before the edge
     const [gu, gt] = STAGING[1];
-    for (let n = 0; n < 4; n++) P.push({ name: `beam-${5 + n}`, pose: atUT(gu - 0.7 + n * 0.45, gt, 0.08, 0, FLAT) });
+    // (on the pile's bearers, GORGE_PILE)
+    for (let n = 0; n < 4; n++) {
+        const u = gu - 0.7 + n * 0.45;
+        P.push({
+            name: `beam-${5 + n}`,
+            pose: atUT(u, gt, GORGE_PILE.top + BEAM_HALF.z + 0.01 - groundUT(u, gt), 0, FLAT)
+        });
+    }
     for (let n = 0; n < 4; n++)
         P.push({ name: `extra-plank-${5 + n}`, pose: atUT(gu - 3, gt + 0.4, 0.06 + n * 0.105, 0, FLAT) });
     // the road closure's barrier (hidden until the closure sets it across the road)
