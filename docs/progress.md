@@ -3,7 +3,7 @@
 ## The grid overlay per lattice, and the size thresholds retuned (2026-11-26, Epic 10, #108)
 
 - **Grid lines** (debug panel, Grid lines) now draw each lattice's own cells: 1 cm on the bucket, the ragdoll's head and limbs and your first-person limbs, the base size on the world, twice it on the ute, the far lattice's own size in the Valley. Before, every surface showed the base lattice. Each lattice's materials carry its inverse cell size and its root's frame (shift and yaw), so the lines on your limbs move with them between voxel frames (`VoxelClient.lockBody`).
-- **The size thresholds** were checked against every asset the game has, and none moved: the ragdoll's body is the only one near a boundary (its box holds 85,680 1 cm cells against the 80,000 budget), and stays on the base lattice. The long plank (3.8 m), the beams and the windsock are base; the axe, the sawmill, the stand markers, the road barrier and the closure sign pin their lattice.
+- **The size thresholds** were checked against every asset the game has, and none moved: the ragdoll's body is the only one near a boundary (its box holds 85,680 1 cm cells against the 80,000 budget), and stays on the base lattice. The long plank (3.8 m), the beams and the windsock are base; the axe, the sawmill, the stand markers, the road barrier, the closure sign and the goose pin their lattice; the dolly (0.54 × 0.60 × 0.64 m) is base.
 
 **Tests:**
 

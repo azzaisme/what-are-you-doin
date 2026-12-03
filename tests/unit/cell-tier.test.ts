@@ -57,8 +57,9 @@ describe('per-item cell sizes', () => {
         //   to it at the joints (#107);
         // - the long plank (3.8 m), the beams (3.2 m) and the windsock (0.99 m) are base: longer than
         //   the fine limit (0.6 m) and too thin to be coarse (shortest side under 1 m);
-        // - the axe, the sawmill, the stand markers, the road barrier and the closure sign pin their
-        //   tier (cellTier) on purpose; your first-person limbs pin fine;
+        // - the axe, the sawmill, the stand markers, the road barrier, the closure sign and the goose
+        //   pin their tier (cellTier) on purpose; your first-person limbs pin fine;
+        // - the dolly (0.54 x 0.60 x 0.64 m) is base: its longest side is over the fine limit;
         // - the falling crown (3 x 3 x 4.5 m) is coarse, like the ute;
         // - the River Lab's 0.4 m stress cubes are fine (64,000 cells), its 0.5 m crate base.
         const want: Record<string, string> = {
@@ -91,6 +92,8 @@ describe('per-item cell sizes', () => {
             sawmill: 'base',
             barrier: 'base',
             'closure-sign': 'base',
+            goose: 'base',
+            dolly: 'base',
             'beaver-first-person': 'fine'
         };
         const seen = new Set<string>();
