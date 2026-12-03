@@ -47,6 +47,8 @@ export interface StaticPiece {
      * only way to get it over.
      */
     detour?: string;
+    /** Ice on the road (Epic 9, #86), drawn only (no collider): see LevelDef.iceAt. */
+    ice?: boolean;
 }
 
 export interface LevelLayout {
@@ -172,6 +174,12 @@ export interface LevelDef {
     water: { y: number; cx: number; cz: number; halfX: number; halfZ: number; drawMaxY?: number };
     /** Continuous ground height (collision and placement use this, never voxels). */
     terrainHeight(x: number, z: number): number;
+    /**
+     * Ice on the ground (Epic 9, #86): the ground's normal (unit, facing up) where (x, z) is icy, or
+     * null. A beaver standing on the ground there slips (less grip, a slide downhill); one on a plank
+     * laid over it does not. Timber is unaffected.
+     */
+    iceAt?(x: number, z: number): { x: number; y: number; z: number } | null;
     /** Same seed → same layout for voxels and colliders. */
     layout(seed: number): LevelLayout;
     build(world: VoxelWorld, seed: number): LevelBuildResult;
