@@ -1,5 +1,54 @@
 # Progress log
 
+## A bucket that falls into the crevasse comes back (2026-12-03, Epic 9, #152)
+
+The #87 audit found that a bucket falling into the crevasse on the mountain road stayed there for
+good. Now it comes back to the Mountain Approach start, with the stage's 3 L spare, like a bucket
+that falls in the creek.
+
+- **Why it stayed:** the Valley had one height for "fell in", just above the creek's water
+  (−0.30 m). The culvert's and the gorge's beds (−0.9 to −1.05 m) are below it, so a bucket there
+  was already recovered. The crevasse's bed, 9.5 m below the road, sits right at that height
+  (−0.20 to −0.35 m), so a bucket lying there mostly never counted. #87's boulder rule, which drops
+  the bucket where a beaver stands on a boulder, made it more likely.
+- **The rule now:** a free bucket that lies inside any crossing's gap, more than 0.5 m below the
+  lower of its two rims, for 1.5 s is lost. It goes back the usual way: "The bucket fell in. A
+  spare bucket (3 L) is waiting at the Mountain Approach start."
+    - The gaps come from the level's own list of crossings (where each runs and how wide it is), and
+      the rims are read from the ground either side. A retuned crossing, like the culvert Epic 5 is
+      reworking, needs no change here.
+    - A bucket on a bridge or the gorge's pier is above that line, so it stays. On a detour piece the
+      gap rule doesn't fire either; #87's own rule sends it back after about 20 ticks.
+- **A fall right through the floor:** a hard fall into the narrow crevasse can pass through its
+  floor (found while testing online: a guest's toss went 9.5 m down, through the bed and below the
+  physics' −6 m safety line). The physics then put it back at its very first spawn, the Timber Yard's
+  stump, silently: no toast, no spare, the wrong stage. Now, on a journey, a bucket the physics puts
+  back goes to the stage start like any lost bucket, with the toast and the spare.
+    - A bucket someone is holding never counts.
+- **Tests** (`tests/unit/valley-gap-recovery.test.ts`, by input; set-up places players, the
+  bucket, bridges and the ute):
+    - At the culvert, the gorge and the crevasse, a beaver carries the bucket to the edge and tosses
+      it in. It goes down into the bed, comes back 1.5 to 3 s later to that stage's start, and the
+      toast names that stage's spare.
+    - With the gap check taken out, the same toss at the crevasse leaves the bucket in the bed for
+      10 s with no recovery. Put back to the old rule in the level, that test fails.
+    - The line itself, checked straight from the level's rule across each gap: lost 0.6 m below the
+      lower rim, not lost 0.3 m below, and never on the rims. Epic 5's culvert headwalls, with tops
+      0.25 m below the road, are above it. With the line moved to 0.2 m, this check fails.
+    - Never recovered:
+        - a bucket on either rim, 0.6 m from the edge, at all three crossings;
+        - a bucket resting on a two-beam bridge over the crevasse;
+        - a bucket set on the gorge's stone pier, on its cap (the centre and two corners), still up on
+          it afterwards. (The first version set it at the terrain height there, inside the pier, so it
+          fell through and proved nothing; the audit caught it. Counting anything over the pier as lost
+          now fails this test.)
+        - a bucket in the ute's tray, with the ute parked on a four-beam deck over the culvert.
+    - Online, by input: a guest tosses the bucket into the crevasse; the host recovers it, the guest
+      gets the spare-bucket toast, and its snapshots show the bucket back at the Mountain Approach
+      start. Without the fell-through routing (or on the old rules) it fails.
+    - The fell-through path itself: a bucket the physics puts back on a journey goes to the stage
+      start with the toast and the spare. Without the routing, it fails.
+
 ## Epic 8: polish: the barrier hand-over, and the goose and the closure one at a time (2026-12-03)
 
 - **Two carrying the barrier, one lets go mid-corner.** Two players carried it back down the road,
