@@ -1,5 +1,34 @@
 # Progress log
 
+## Far bodies already cost nothing: a guard instead of a freeze (2026-12-03, Epic 9, #89)
+
+#89 asks to bound the active bodies across the long Valley map: bodies far from every player should
+sleep or freeze. Measured first (Valley at 10 cm, Node on the dev container; bridges placed at the
+culvert, gorge and crevasse, 8 beams; the player at the summit):
+
+| case                                                    | awake bodies   | sim ms/tick          | physics ms/tick |
+| ------------------------------------------------------- | -------------- | -------------------- | --------------- |
+| idle, 600 ticks                                         | 1 on average   | 1.03                 | 0.57            |
+| hazards on, 60 s                                        | 1 on average   | 1.12 (one 8 ms peak) | 0.61            |
+| every enabled body forced awake every tick (38 of them) | 38             | 1.76                 | 1.28            |
+| a freeze prototype, hazards on, 60 s                    | 1.4 on average | 1.25                 | 0.68            |
+
+- Rapier's own sleep already puts far bodies to sleep once they rest. The game's systems leave
+  sleeping bodies alone (the wind acts only on what moves or is carried). Of the Valley's 104 dynamic
+  bodies, 65 are disabled until used anyway (standing trees, the road closure's pieces).
+- **The freeze is deferred.** A prototype froze resting bodies more than 40 m from every player,
+  kept the flood and the joints' settling off them, thawed them on contact or when a player came
+  within 30 m, and capped awake bodies at 24. It was slower than no freeze (1.25 against 1.12 ms per
+  tick: 62 freezes and 34 thaws in a minute, for nothing), and it would have changed outcomes (a
+  frozen bridge ignoring the flood). Revisit if phone profiling shows physics over budget.
+- **The guard** (`tests/unit/valley-awake-guard.test.ts`): the same late run, hazards on, a minute.
+  Awake bodies average at most 1.5 (measured 1.00, the same in every run: the sim is deterministic),
+  and the median tick's physics stays under 5 ms (measured 0.55 to 0.58; the median, not the mean,
+  so a loaded machine's stalls can't fail it). Two mutations fail it:
+  wind acting on sleeping and resting bodies (2.14 awake on average), and a hook waking every body
+  each tick (38.0).
+- The all-awake figure above is recorded here, not asserted.
+
 ## Voxels: Off, plain smooth meshes (2026-11-26, Epic 10, #24)
 
 A setting, **Settings > Video > Voxels** (on by default, saved; `?voxels=off` for one visit), switches live between the voxel lanes and plain smooth meshes. It is a render choice only: the simulation, physics and co-op are the same, and a host and a guest can each have it on or off.
