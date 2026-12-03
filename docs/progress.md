@@ -29,6 +29,63 @@ culvert, gorge and crevasse, 8 beams; the player at the summit):
   each tick (38.0).
 - The all-awake figure above is recorded here, not asserted.
 
+## Voxels: Off, plain smooth meshes (2026-11-26, Epic 10, #24)
+
+A setting, **Settings > Video > Voxels** (on by default, saved; `?voxels=off` for one visit), switches live between the voxel lanes and plain smooth meshes. It is a render choice only: the simulation, physics and co-op are the same, and a host and a guest can each have it on or off.
+
+- **Geometry** (`src/smooth/`): the same source the voxelizer works from. Analytic volumes (box, ellipsoid, cylinder, cone) are tessellated; custom volumes (the hollow bucket, the vest) are polygonized from their own `sample()` with marching tetrahedra; the ground is a heightfield of the level's height. Colours and surface classes come from each volume's material field, so the three voxel materials draw it.
+- **Recording** (`src/smooth/recorder.ts`): what a level builds (ground, volumes, single cells such as reeds and flowers, stand trees) is captured as it is built, and a worker (`src/workers/smooth-worker.ts`) builds it once into 16 m chunk units, one unit per stand tree and stump, and shared part meshes.
+- **Renderer** (`src/render/smooth-renderer.ts`): static units are uploaded once; stand trees and stumps show by each tree's state, read from the same marker channels the voxel lane reads; objects are one entity a part, posed every frame from the snapshot ring; in first person your beaver gives way to your limbs. Particles stay (some are gameplay tells, such as a tree about to fall).
+
+**Measured** (`voxbench.mjs`, a local script: settled scene, 30 frames, SwiftShader 640 × 360, High, Xeon at 2.1 GHz with 4 cores, load about 1.3, at 12ef171 plus this change, one run each):
+
+| Level       | Draw calls on → off | Frame median (ms) on → off |  Triangles on → off | Voxel worker (ms) on → off | Smooth build (ms) | Heap (MB) on → off |
+| ----------- | ------------------: | -------------------------: | ------------------: | -------------------------: | ----------------: | -----------------: |
+| River Lab   |         3,153 → 822 |                1,308 → 394 | 1,509,930 → 141,840 |                   39.4 → 0 |             1,690 |          170 → 167 |
+| Timber Yard |       3,668 → 1,113 |                1,454 → 410 | 2,068,466 → 182,540 |                   35.1 → 0 |             2,408 |          206 → 210 |
+| Valley      |       4,074 → 2,279 |                2,243 → 699 | 4,432,614 → 785,356 |                   29.6 → 0 |             4,419 |          418 → 253 |
+
+Frame times are software rendering, so they show the ratio, not phone frame rates.
+
+- **The bucket's water** is the one part whose shape `evaluate()` sets from the animation channels (its surface rises with the litres). The asset says so (`VoxelAsset.partFill`): the smooth build meshes it full, and the renderer scales it from its floor to the level for the litres now. Its surface stays flat (the voxel water's slosh tilt is not shown with voxels off).
+- **A failed build** (the worker reports an error or throws, or its meshes do not load) is logged once, and the voxel lattices come back with the setting On, instead of an empty screen.
+- **The debug triangle stat** counts the smooth meshes drawn when voxels are off.
+
+**Measured** (`voxbench.mjs`, a local script: settled scene, 30 frames, SwiftShader 640 × 360, High, Xeon at 2.1 GHz with 4 cores, load about 1.3, at 12ef171 plus this change before the audit fixes, one run each):
+
+| Level       | Draw calls on → off | Frame median (ms) on → off |  Triangles on → off | Voxel worker (ms) on → off | Smooth build (ms) | Heap (MB) on → off |
+| ----------- | ------------------: | -------------------------: | ------------------: | -------------------------: | ----------------: | -----------------: |
+| River Lab   |         3,153 → 822 |                1,308 → 394 | 1,509,930 → 141,840 |                   39.4 → 0 |             1,690 |          170 → 167 |
+| Timber Yard |       3,668 → 1,113 |                1,454 → 410 | 2,068,466 → 182,540 |                   35.1 → 0 |             2,408 |          206 → 210 |
+| Valley      |       4,074 → 2,279 |                2,243 → 699 | 4,432,614 → 785,356 |                   29.6 → 0 |             4,419 |          418 → 253 |
+
+Frame times are software rendering, so they show the ratio, not phone frame rates.
+
+**Tests:**
+
+- `tests/unit/voxels-off.test.ts`: the setting and its URL override; primitives closed and wound outward; the bucket polygonized watertight and still hollow; every vertex colour and class of two boxes of known, different values (a constant magenta colour, or every value in one class, fails it); the recorder; a level's units, every object part with triangles, the water meshed from its floor to its full level; and every part of every asset sampled after differing animation channels: the bucket's water is the only part `evaluate()` reshapes, and it is declared (dropping the declaration, or meshing it at the empty level, fails it).
+- `tests/e2e/smoke.spec.ts`, eight browser tests: the yard switched off live and back; the River Lab and the Valley off with no console errors; the bucket's water drawn, its surface where 10 L and 4 L put it, none when empty; a build that fails keeps the voxels on screen; the falling tree leans as a smooth tree and sheds its needles; co-op with the host on and the guest off, and the reverse. Every one that turns voxels off checks the smooth world is all there (`smoothCoverage`): static units with triangles, a part shown for every object the sim shows (stand trees are static units; your own avatar is hidden in first person), every part shown within its asset's reach of the sim's pose for the object (plus 0.5 m), and, where the scene makes particles, every one drawn. The falling-tree test also checks, in the frame its needles are seen, that every particle is drawn (12 triangles each).
+
+Mutation check of those browser tests (each mutant built and the eight run):
+
+| Mutant (`src/render/smooth-renderer.ts`) | yard live | River Lab | Valley | water | build fails | falling tree | co-op host on, guest off | co-op host off, guest on | Failed |
+| ---------------------------------------- | --------- | --------- | ------ | ----- | ----------- | ------------ | ------------------------ | ------------------------ | -----: |
+| static units dropped                     | ✘         | ✘         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 6 of 8 |
+| no object parts                          | ✘         | ✘         | ✘      | ✘     | ✓           | ✘            | ✘                        | ✘                        | 7 of 8 |
+| no particles                             | ✘         | ✓         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 5 of 8 |
+| water not scaled to its litres           | ✓         | ✓         | ✓      | ✘     | ✓           | ✓            | ✓                        | ✓                        | 1 of 8 |
+
+Two more, after the re-audit (each built and the eight run):
+
+| Mutant (`src/render/smooth-renderer.ts`)          | yard live | River Lab | Valley | water | build fails | falling tree | co-op host on, guest off | co-op host off, guest on | Failed |
+| ------------------------------------------------- | --------- | --------- | ------ | ----- | ----------- | ------------ | ------------------------ | ------------------------ | -----: |
+| particle meshes never shown                       | ✘         | ✓         | ✘      | ✓     | ✓           | ✘            | ✘                        | ✘                        | 5 of 8 |
+| object parts never placed (`setPosition` removed) | ✘         | ✘         | ✘      | ✘     | ✓           | ✓            | ✘                        | ✘                        | 6 of 8 |
+
+The falling-tree test passes the second: its checks count the tree's parts and the particles, not where the parts are; six other tests catch it.
+
+The tests that pass a mutant do not look at what it removes: the River Lab makes no particles at the start, the water test looks at the water only, and the failed build never builds a smooth world.
+
 ## A bucket that falls into the crevasse comes back (2026-12-03, Epic 9, #152)
 
 The #87 audit found that a bucket falling into the crevasse on the mountain road stayed there for
@@ -253,6 +310,91 @@ clients. This chunk is tests only: no game code changed.
   the eye, so a beaver stands on the abutment beside the beam, not on the bank behind it.
   `placePlayer` casts from just above the terrain, which over the creek is the creek bed, below the
   abutment; the tests stand them on its top by hand.
+
+## Split screen for up to four players on one screen (2026-11-23, Epic 10, #22)
+
+Local co-op used to stop at two players. Now up to four can share one screen. It's still one
+world and one simulation, with a view per player.
+
+### What changed for players
+
+- **Plug in up to four controllers.** Each new pad that presses a button joins as the next player
+  (P2, P3, P4), and the screen splits:
+    - two players: top and bottom;
+    - three players: player 1 across the top, players 2 and 3 side by side below;
+    - four players: quarters.
+- **Each view has its own crosshair, prompt and coloured P-label**, placed inside that view.
+  Thin lines divide the views.
+- **Unplugging a pad** removes that player's view and body. Players after them move up one place,
+  so the screen never shows a gap. If player 1's pad leaves, player 1 stays (they still have the
+  keyboard and mouse).
+- A fifth pad is ignored. Online guests stay at one view, as before.
+
+### Tests (actual)
+
+| Test                                                                                                                                                                                                                                                                                                                                                                        | Result         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `tests/unit/local-players.test.ts`: four pads join; a fifth is refused; a middle pad leaving moves the rest up; player 1 leaving keeps the others in place; rejoin                                                                                                                                                                                                          | pass           |
+| `tests/e2e/split-screen.spec.ts`: four views are each lit and each different; four crosshairs at the quarter centres; P1–P4 each inside their quarter; players 2, 3 and 4 each walk on their own commands while the others stay put; the three-view layout; back to one view with the extra bodies gone (the voxel objects back to the count with one player) and no errors | pass (2.1 min) |
+| Existing two-player co-op and split-screen nail-outline tests                                                                                                                                                                                                                                                                                                               | pass           |
+
+### Cost per extra view (measured in this container)
+
+The yard at low quality, 1280×720, after 12 s at each count. The container draws with a software
+GPU (SwiftShader), so its frame times aren't real-hardware numbers. Draw calls are the fair
+comparison.
+
+| Views | Draw calls | Avg frame (software GPU) |
+| ----- | ---------- | ------------------------ |
+| 1     | 2007       | 1269 ms                  |
+| 2     | 2624       | 1316 ms                  |
+| 3     | 3666       | 1396 ms                  |
+| 4     | 4745       | 1490 ms                  |
+
+Each extra view adds about 600–1100 draw calls, because each view culls and draws the scene
+again. Going back to one view returned to 2029 draw calls.
+
+**Where it goes: the sun's shadows.** The engine draws the sun's shadow map again for every camera.
+A second run, averaging 5 samples at each count, with the sun's shadows switched on and off:
+
+| Views | Yard, shadows on | Yard, shadows off | Valley, shadows on | Valley, shadows off |
+| ----- | ---------------- | ----------------- | ------------------ | ------------------- |
+| 1     | 1991             | 727               | 1529               | 825                 |
+| 2     | 2443             | 1052              | 1362               | 988                 |
+| 3     | 3286             | 1343              | 1539               | 1165                |
+| 4     | 4137             | 1612              | 1530               | 1178                |
+
+On the yard, about two thirds of the draw calls are shadows. Four views without them (1612) cost
+less than one view with them (1991). The Valley's shadow count barely grows with views; its
+shadowed ground near the camera is already merged into few pieces. Four views on a real phone GPU
+are untested.
+
+**What changed for it: fewer shadow cascades at three and four views.** One or two views keep
+each preset's shadows exactly as before.
+
+- **Low:** three views draw one cascade instead of two; four views draw no sun shadows.
+- **High:** three and four views draw two cascades instead of three.
+- There is no cap on the number of views.
+
+Yard, Low, draw calls (averaged over 5 samples):
+
+| Views | 2 cascades | 1 cascade | Off  | Now               |
+| ----- | ---------- | --------- | ---- | ----------------- |
+| 1     | 1991       | 1515      | 727  | 1991 (2 cascades) |
+| 2     | 2443       | 1840      | 1052 | 2443 (2 cascades) |
+| 3     | 3286       | 2525      | 1343 | 2525 (1 cascade)  |
+| 4     | 4137       | 3188      | 1612 | 1612 (off)        |
+
+Four views with one cascade still cost 1.6 times one view, so four views on Low go without.
+
+Cutting each view's draw calls (#109) pays again for every view: shadows are drawn per camera.
+No phone GPU was measured.
+
+Tests:
+
+- `tests/unit/split-shadows.test.ts`: one and two views keep each preset unchanged; three and four
+  views on each preset.
+- The four-view browser test reads the sun's settings at 1, 2, 4, 3 and back to 1 views on Low.
 
 ## Foot detours over three Valley crossings, and the bucket still has to go over the bridge (2026-11-27, Epic 9, #87)
 
