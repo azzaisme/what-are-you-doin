@@ -1,5 +1,29 @@
 # Progress log
 
+## Built structures stay through every recovery (2026-12-03, Epic 9, #89)
+
+The owner's ruling for #89: what players build stays where it was built when the game puts something
+back. That already held; now tests hold it.
+
+- **The bucket going back to the stage start** and **a beaver fished out and put back on the bank**
+  move only the bucket or the beaver. Props and nails are untouched.
+- **Reset props** (the menu's explicit reset) puts every prop back at its spawn. Each piece's nails
+  come out first: the joints take the nails out of any body that is moved (`JointSystem`'s
+  `onRelocate`), so no piece is dragged back still nailed to the others. The physics' safety net
+  moves lost bodies the same way.
+- A nailed piece doesn't fall out of the world: moved 11 m below the ground in a test, its nail
+  pulled it straight back within the step.
+- **Tests** (`tests/unit/valley-structures-persist.test.ts`): two beams crossed on the forest road and
+  nailed by input (F).
+    - The bucket tossed into the crevasse by input and brought back: both beams within 1 mm and
+      1e-3 of their rotation, the same connections, nails and strain.
+    - A beaver walking off the culvert's edge by input and fished out: the same.
+    - Online: a guest sees the same nails as the host, built, and none after the host's Reset props.
+    - Reset props: both beams back at their spawns, no nails, and none of their joints left in the
+      physics world.
+    - Mutations, each failing its test: the bucket recovery also respawning props; the fall
+      recovery respawning props; the joints no longer taking nails out of a moved body.
+
 ## Voxels: Off, plain smooth meshes (2026-11-26, Epic 10, #24)
 
 A setting, **Settings > Video > Voxels** (on by default, saved; `?voxels=off` for one visit), switches live between the voxel lanes and plain smooth meshes. It is a render choice only: the simulation, physics and co-op are the same, and a host and a guest can each have it on or off.
