@@ -158,6 +158,8 @@ export const SET_DOWN = { speed: 1.2, slack: 0.12, reach: 2.2 } as const;
 /** How far a poured bucket tips from hanging (rad): past horizontal, mouth down towards the view. */
 export const POUR_ANGLE = (115 * Math.PI) / 180;
 export const RELEASE_MIN_CAP = 8;
+/** A heavy prop's hand-speed cap eases back in over this long (s) when a shared hold becomes a lone one. */
+export const SWING_EASE_S = 0.3;
 /** A towing hand's reach ahead of the eye, level (m; PhysBody.towed: the log dolly). */
 export const TOW_REACH = 1.0;
 /** Long timber carried balanced (BodyOptions.carryAhead) is held as if looking this far down (rad). */
@@ -277,6 +279,11 @@ export class Rig {
     hasPrevTarget = false;
     /** The hold point relative to the eye last tick (a hanging bucket's hand eases, see GRAB.handSpeed). */
     prevOffset = { x: 0, y: 0, z: 0 };
+    /**
+     * How far a heavy prop's hand-speed cap (BodyOptions.handSpeed) is in, 0..1: off while it is
+     * carried between two, easing back in over SWING_EASE_S once one of them lets go.
+     */
+    swingBlend = 1;
     grabError = 0;
     grabForce = 0;
     readonly body: RAPIER.RigidBody;
@@ -1043,6 +1050,7 @@ export class PhysicsWorld {
         r.lowering = -1;
         r.stretchTime = 0;
         r.hasPrevTarget = false;
+        r.swingBlend = 1;
         const n = (this.holdCount.get(pb.id) ?? 0) + 1;
         this.holdCount.set(pb.id, n);
         if (n === 1) {
@@ -1206,8 +1214,12 @@ export class PhysicsWorld {
         let ox = d.x * r.holdDist;
         let oy = d.y * r.holdDist;
         let oz = d.z * r.holdDist;
-        // (heavy to swing round, carried alone: BodyOptions.handSpeed)
-        const swing = pb.handSpeed !== undefined && (this.holdCount.get(pb.id) ?? 1) === 1 ? pb.handSpeed : undefined;
+        // (heavy to swing round, carried alone: BodyOptions.handSpeed; carried between two, the cap is
+        // off, and when one lets go it eases back in over SWING_EASE_S rather than all at once)
+        const lone = (this.holdCount.get(pb.id) ?? 1) === 1;
+        if (pb.handSpeed !== undefined) r.swingBlend = lone ? Math.min(1, r.swingBlend + SIM_DT / SWING_EASE_S) : 0;
+        const swing = pb.handSpeed !== undefined && lone ? pb.handSpeed : undefined;
+        const free = { x: ox, y: oy, z: oz };
         if ((pb.grabPoint || swing !== undefined) && r.hasPrevTarget) {
             // something hanging from your hand (the bucket) follows a flick of the view at the
             // speed a hand moves, not at once: snapping the view up from the ground would otherwise
@@ -1222,6 +1234,11 @@ export class PhysicsWorld {
                 ox = r.prevOffset.x + ex * k;
                 oy = r.prevOffset.y + ey * k;
                 oz = r.prevOffset.z + ez * k;
+            }
+            if (swing !== undefined && r.swingBlend < 1) {
+                ox = free.x + (ox - free.x) * r.swingBlend;
+                oy = free.y + (oy - free.y) * r.swingBlend;
+                oz = free.z + (oz - free.z) * r.swingBlend;
             }
         }
         if (pb.towed) {
@@ -1458,8 +1475,12 @@ export class PhysicsWorld {
 
     // ------------------------------------------------------------------------------- step
 
+    /** Bodies the last step put back at their spawn (lost below LIMITS.killY or out of the box). */
+    readonly lostLastStep: number[] = [];
+
     step(): void {
         const t0 = now();
+        this.lostLastStep.length = 0;
         this.weighStanding();
         for (const h of this.stepHooks) h.before();
         this.world.step();
@@ -1499,6 +1520,7 @@ export class PhysicsWorld {
                 p.z > this.killBox.maxZ;
             if (lost) {
                 this.place(pb.id, pb.spawn);
+                this.lostLastStep.push(pb.id);
                 s.recovered++;
             }
         }

@@ -958,17 +958,22 @@ export class LabSim {
             this.applySteps(rules);
             return;
         }
-        // essential item: lost in the creek for 1.5 s -> back on its stump (in a flood, afloat in it)
+        // essential item: lost in the creek (or down in a gap's bed, #152) for 1.5 s -> back at its start
+        // (in a flood, afloat in it)
         const p0 = bk.pose.p;
         const lost =
             p0.y < rules.lostY ||
-            (this.hazards.rise > 0 && p0.y < rules.lostY + this.hazards.rise && !rules.isSafe(p0.x, p0.z));
+            (this.hazards.rise > 0 && p0.y < rules.lostY + this.hazards.rise && !rules.isSafe(p0.x, p0.z)) ||
+            (rules.lostAt?.(p0.x, p0.y, p0.z) ?? false);
         const free = pw.holders(bk.id) === 0;
         this.lostTicks = lost && free ? this.lostTicks + 1 : 0;
         // left on a detour's stepping piece (#87) for a third of a second: as good as fallen in
         const stuck = free && this.detours.length ? this.bucketOnDetour() : null;
         this.stuckTicks = stuck ? this.stuckTicks + 1 : 0;
-        if (this.lostTicks > 90 || this.stuckTicks > 20) {
+        // fell right through (a fast fall into a narrow gap can pass its floor, #152): the physics put
+        // it back at its first spawn; on a journey it goes to the stage start like any lost bucket
+        const fellThrough = this.stage !== null && pw.lostLastStep.includes(bk.id);
+        if (this.lostTicks > 90 || this.stuckTicks > 20 || fellThrough) {
             const how = this.stuckTicks > 20 ? `can't be carried on the ${stuck}` : 'fell in';
             this.lostTicks = this.stuckTicks = 0;
             this.progress.recoveries++;
