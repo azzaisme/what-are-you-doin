@@ -20,6 +20,7 @@ import {
     valleyHeight,
     valleyLevel,
     onIcePatch,
+    RAVINE,
     WORKS_SKID
 } from '../../src/levels/valley.ts';
 import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
@@ -149,7 +150,11 @@ function throwOver(
     const near = gapsAt(cu)[0][0];
     const far = gapsAt(cu).at(-1)![1];
     const t = roadT(cu);
-    walkRoad(pl, routeU(s.player.x, s.player.z), near - 0.6);
+    const from = routeU(s.player.x, s.player.z);
+    walkRoad(pl, from, near - 0.6);
+    // (stood still a moment first when carried over the ravine's rope bridge, #176: the bucket
+    // still swings)
+    if (from < RAVINE.u && near > RAVINE.u) pl.step({}, 30);
     const aim = routeToWorld(far + aimPast, t);
     pl.lookAt(aim.x, s.player.y + EYE_HEIGHT, aim.z, 30);
     pl.pitch = 0.6;
@@ -651,8 +656,10 @@ function refillAcross(
         s.physics.place(s.bucket.id, pose(w.x, valleyHeight(w.x, w.z) + 0.3, w.z));
         for (let i = 0; i < 90; i++) s.step(neutralCommand(s.tick));
     } else {
-        walkRoad(pl, routeU(s.player.x, s.player.z), near - 0.6);
-        // (aimed as throwOver aims)
+        const from = routeU(s.player.x, s.player.z);
+        walkRoad(pl, from, near - 0.6);
+        // (steadied after the ravine's bridge and aimed as throwOver does)
+        if (from < RAVINE.u && near > RAVINE.u) pl.step({}, 30);
         const aim = routeToWorld(far + (cu === CREVASSE.u ? 3 : 4), roadT(cu));
         pl.lookAt(aim.x, s.player.y + EYE_HEIGHT, aim.z, 30);
         pl.pitch = 0.6;
