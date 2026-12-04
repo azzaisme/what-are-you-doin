@@ -1,8 +1,8 @@
 /**
  * The character's own step-up (PhysicsWorld.moveCharacter, Epic 5): the same at every walking
  * speed, as high as CHARACTER.stepHeight empty-handed and CHARACTER.stepHeightBucket with the
- * bucket. Rapier's autostep, which this replaces, lifted nothing at a stroll: a 0.19 m step was
- * climbed only from moveZ 0.6 up, and 0.25 m at no speed.
+ * bucket, sprinting included. Rapier's autostep alone lifted nothing at a stroll (a 0.19 m step was
+ * climbed only from moveZ 0.6 up, and 0.25 m at no speed), and at a sprint went over its height.
  *
  * Setup (placed, and said so): a level timber floor built in the timber yard, a step of a given
  * height on it, and the beaver set down on the floor 1.2 m short of the step's face, facing it.
@@ -106,9 +106,11 @@ describe('the step-up is the same at every walking speed (Epic 5)', () => {
         expect(missed).toEqual([]);
     }, 600_000);
 
-    it(`empty-handed: a step of 0.36 m (over ${CHARACTER.stepHeight}) is not walked up, at any of those speeds`, () => {
+    it(`empty-handed: a step of 0.36 m (over ${CHARACTER.stepHeight}) is not walked up, at any of those speeds nor at a sprint`, () => {
         const up = SPEEDS.filter((mz) => walkAtStep(0.36, mz).up);
         expect(up).toEqual([]);
+        // (Rapier's autostep at the limit itself took a sprinting beaver up 0.39 m: AUTOSTEP_MARGIN)
+        expect(walkAtStep(0.36, 1, false, true).up, 'sprinting').toBe(false);
     }, 300_000);
 
     it(`with the bucket, at moveZ 0.5: 0.20 and 0.23 m are walked up, still holding it`, () => {

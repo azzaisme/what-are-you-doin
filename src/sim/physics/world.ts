@@ -213,8 +213,8 @@ export const CHARACTER = {
     iceSlide: 0.35,
     /**
      * The highest step (m, its top above the ground the beaver stands on) walked up empty-handed, at
-     * any walking speed: our own step-up (PhysicsWorld.moveCharacter), not Rapier's autostep, which
-     * lifted nothing at a stroll and only some low edges at a run.
+     * any walking speed: our own step-up (PhysicsWorld.moveCharacter). Rapier's autostep alone lifted
+     * nothing at a stroll, only some low edges at a run, and at a sprint went over its height.
      */
     stepHeight: 0.32,
     /**
@@ -258,6 +258,15 @@ const STEP_MIN_RISE = 0.03;
 const STEP_GROUND_REACH = 0.1;
 /** How far (m) the top under a stepping character's middle may lie from where its foot meets it. */
 const STEP_TOP_MATCH = 0.03;
+/**
+ * Rapier's autostep stays on, AUTOSTEP_MARGIN (m) under the tick's step limit. Not for the steps
+ * (our step-up is what is the same at every speed): without it, the controller stops dead against a
+ * dynamic body met at a slant (the ute, a staked log) instead of sliding along it. Its height is
+ * kept under the limit by what momentum adds to it at a sprint: at the limit itself, a sprint took
+ * the bucket up 0.33 m (limit 0.26) and an empty-handed beaver 0.39 m (0.32); 0.07 under, neither
+ * gets over its limit (step-up.test.ts).
+ */
+const AUTOSTEP_MARGIN = 0.07;
 /** All of a character, a little wider: what it brushes against. */
 const BODY = new RAPIER.Capsule(CHARACTER.half + 0.05, CHARACTER.radius + 0.05);
 const _v = { x: 0, y: 0, z: 0 };
@@ -776,8 +785,7 @@ export class PhysicsWorld {
             .setSolverGroups(groups(LAYER.player, 0));
         const collider = this.world.createCollider(cd, body);
         const k = this.world.createCharacterController(CHARACTER_SKIN);
-        // (no Rapier autostep: its capsule's round foot, meeting a step's edge at a stroll, found
-        // the edge and no top, and lifted nothing; moveCharacter steps up instead, see stepUp)
+        // (Rapier's autostep, set in moveCharacter below each tick's limit: see AUTOSTEP_MARGIN)
         k.enableSnapToGround(C.snap);
         k.setMaxSlopeClimbAngle(C.maxClimb);
         k.setMinSlopeSlideAngle(C.minSlide);
@@ -850,6 +858,7 @@ export class PhysicsWorld {
         if (stepping) s.vy = 0;
         else s.vy -= GRAVITY * dt;
         if (s.grounded && s.vy < -1) s.vy = -1; // keep pressing into the ground, never accumulate
+        k.enableAutostep(maxStep - AUTOSTEP_MARGIN, C.stepMinWidth, true);
         const heldHandle = r.held ? r.held.body.handle : -1;
         const under = this.underFoot(r);
         const want = { x: s.vx * dt, y: stepping ? Math.max(0, r.stepY - t.y) : s.vy * dt, z: s.vz * dt };
