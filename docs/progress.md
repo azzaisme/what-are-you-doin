@@ -9,6 +9,107 @@ Players carry rope as they carry nails: **X** (D-pad left, a Rope button on touc
 - **On the wire:** player ropes are a second list in the nail section (21-byte records, acknowledged one by one, sharing the nails' reserve). Worst case with 64 ropes and 160 nails, everything moving, eight players: **4032 B**, longest wait 2 snapshots. A late joiner has every rope and nail after 7 snapshots (350 ms). Guests draw the ropes and settle the knots themselves; in the row a knot is drawn 4 mm from where the host's physics put it.
 - **Timber Yard:** a deck of two planks under two outriggers, hung in the creek gap on six ropes tied by input. A beaver carrying a beam walks onto it, and the ropes take what it adds (104 %, in `breaking.test.ts`'s band). A single plank hung by its edges rolled over under a standing beaver.
 
+## The gorge surges: the works' outfall sweeps loose timber off the crossing (2026-12-04, Epic 9, #88)
+
+The last missing piece of #88, river flow changes: the gorge now has a hazard of its own. The owner
+ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed pieces hold.
+
+- **How it plays:**
+    - Leave a loose piece resting over the gorge for 3 s and, a few seconds later, the works' outfall
+      (the waterfall in the far wall) rumbles: "the gorge is about to surge. Nail the timber down,
+      or get it off the gap!" Spray builds at the outfall.
+    - 8 s later the surge comes: for 4 s, water runs down the gorge past the crossing and bears
+      timber up and downstream. Spray is thrown up over the crossing.
+    - Loose timber over the gap goes. Nailed timber stays. Beavers aren't pushed, and neither is the
+      bucket or anything held.
+    - A bridge nailed into the ground throughout (the rims' caps or the pier) brings no surge at all,
+      so it doesn't spend the hazards' turn. A loose piece on it, or a loose beam jammed in it, does
+      bring one: the loose piece goes, the jammed beam holds, and the nailed work holds.
+    - What it sweeps into the gorge is left on the near bank, downstream of the road, so a surge
+      costs time, never the run. Pieces nailed together are washed up together, still nailed.
+    - It takes its turn with the other hazards: none in the first 20 s, one hazard at a time, a quiet
+      spell after each, at most twice a run, and not once the bucket is over.
+- **Measured at the gorge** (bridges laid and nailed as set-up, as Epic 5's tests lay them; the beaver walks up by input; the surge comes by itself):
+
+| bridge                                                                                   | what the surge did                                                                                                            | nails' peak load (1 = break) |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| a lone loose beam on the pier                                                            | swept, left on the near bank                                                                                                  | –                            |
+| Epic 5's cantilevers, 3 nails each, the pier beam loose between their tips               | all held                                                                                                                      | 0.22 (0.08 before)           |
+| the same with 2 nails each                                                               | all held                                                                                                                      | 0.38 (0.12 before)           |
+| the same with no nails                                                                   | all three swept, left on the near bank                                                                                        | –                            |
+| the lever: a span nailed into the loose pier beam, the other span loose                  | all swept (the pier beam isn't fastened to anything); no nail gave to the push (the 4.6 m fall into the gorge can break them) | –                            |
+| Epic 5's cantilevers all nailed, the pier beam nailed to the pier (#175)                 | no surge for it alone; with a loose plank laid on it, the plank was swept and all the bridge held (≤ 3 mm)                    | 0.17                         |
+| the lever all nailed: the pier beam to the pier, both spans into it                      | no surge for it alone; with a loose plank on it, the plank was swept and all the lever held (≤ 11 mm)                         | 0.24                         |
+| the pier beam nailed once, the spans loose 0.3 m onto its ends (the layout that crosses) | both spans swept and washed up; the pier beam stayed                                                                          | –                            |
+
+- **A loose beam jammed between nailed work counts as held** (the Conductor's ruling: nails hold
+  first). In Epic 5's layout the pier beam is wedged between the two cantilevers' tips, and the
+  wedge holds it far harder than its weight does. Pushing hard enough to free it costs the nails:
+    - at 9 m/s² the 2-nail cantilevers reach 1.02 of their break;
+    - at 15 the 3-nail ones reach 0.84, and 2-nail ones break and are swept away.
+      The push is 5 m/s² downstream with 6.5 m/s² of lift, which sweeps every free loose piece.
+- **Fixed on the way, for the creek's flood too:** moving a piece with the physics' `place()`
+  unfastens its nails (that's how recovery works). The first surge washup tore the lever's nailed
+  pair apart that way, and the creek flood's washup had always done the same, quietly un-nailing any
+  bridge a player had nailed across the creek. Both washups now move a nailed group together, as it
+  lies (`src/sim/washup.ts`).
+    - Each lot (a piece alone, or a nailed group) goes to the first spot where it clears whatever is
+      already put down or lying there, so nothing lands inside anything else. A group sits with its
+      lowest point where a lone piece's would be. The gorge has two rows of four spots.
+    - A pair nailed one on the other and a lone beam, washed up together: the lone beam went to the
+      second row, clear of the pair. One tick on and 2 s on, nothing sank into anything. (Placed
+      without the clearance check, the lone beam started 0.115 m inside the pair.)
+    - The flood now leaves alone anything held and any group nailed into the ground, as the surge
+      does. Loose, unheld pieces wash up as before.
+    - Played by input in the Timber Yard: a beaver walks out onto the bridge's two beams and nails a
+      plank across them, two nails into each. The flood takes all three and leaves them on the bank,
+      still nailed, the beams 0.206 m apart (0.207 before).
+    - With one nail per beam, one nail broke while the bridge tumbled in the current, before the
+      washup. That's the flood's force, not the washup.
+- **Rebuilt after a surge, by input:** after the one-nail layout lost both spans, a beaver fetched
+  both from the washup and laid the near one from the cap 0.28 m onto the pier beam's end, all by
+  input. The far span was then laid as set-up, and the bucket was carried over by input with no
+  falls.
+- **Known limit: a solo beaver can't yet rebuild the one-nail layout after a surge.**
+    - With only the near span back, the pier beam tips on its narrow pier as the beaver walks out
+      (it fell at u 83), and standing still to nail broke the pier beam's single nail.
+    - Nailing the near span down first, at its back end into the cap and its tip into the pier beam,
+      lets an empty-handed beaver walk out. But a third nail at each end was refused (2 each), and
+      carrying the 36 kg far span out along it broke the nails, 5 down to 0.
+    - The solo gorge's far span was already out of reach (#54), so this doesn't newly block a solo
+      run. The Conductor has sent the "carrying timber over your own bridge breaks it" finding to
+      Epic 5 to investigate.
+    - A two-player rebuild isn't cheap here: the lone span tips before a second beaver can get out
+      onto the pier beam to help.
+- **Online:** the surge's phase rides in the hazard state the host already sends. An older host
+  sends none, which reads as no surge, so the protocol stays at 6. A guest saw tell, push, recede,
+  gone.
+- **Code:** a new module, `src/sim/hazard-surge.ts`. Small hooks in the director (`hazards.ts`), the
+  Valley's hazard data, the rumble (`game-audio.ts`), and the spray (`particles.ts`, `main.ts`).
+- **Tests** (`tests/unit/gorge-surge.test.ts`, 15 rows; the beaver walks by input; the surge comes
+  by itself):
+    - level data;
+    - the lone beam swept and washed up;
+    - the jammed pier beam held with 3 and with 2 nails, the nails at or under 0.5;
+    - the no-nail layout swept;
+    - the lever, loose and all nailed; layout (1) all nailed; the one-nail layout's spans swept;
+    - the washup moving a nailed group together, clear of what is put down there, and nothing sunk
+      into anything one tick and 2 s on;
+    - a tilted group washed up by its lowest point;
+    - the rebuild after a surge (above);
+    - nothing comes with nothing over the gap, and none in the quiet start;
+    - determinism;
+    - online.
+- **Mutations, each failing its rows:**
+    - no push (the three swept rows fail);
+    - nailed groups moved with `place()` (the lever's nails go; and in the flood row, the plank's);
+    - the phase not sent to guests;
+    - the trigger not needing a piece over the gap;
+    - the surge ignoring the director's budget;
+    - the washup without its clearance check (a lot put down 0.115 m into another);
+    - a group placed by its lowest middle (its lowest point 0.07 m under the floor);
+    - the trigger counting nailed-down bridges (a surge came for one).
+
 ## The water cameras share the sun's shadows (2026-12-04, Epic 10, #24)
 
 The engine Water script renders the scene again from a reflection camera and, on High, from a refraction camera. PlayCanvas gave each of them its own sun shadow cascades, fitted to that camera, so the cascades were drawn two or three times a frame. `src/render/water-shadows.ts` now drops the water cameras from the shadow passes and has them sample the cascades of the camera they mirror. They render before that camera, so they sample its shadow map from the frame before.
@@ -342,7 +443,7 @@ its ends 4/5, 0.7 m 1/5.
       bucket standing on the 0.3 m pier);
     - the set-down test places its beavers on the pier and the far rim by setup (no jump gets there).
 
-## A big celebration at the goal: the orbit, the petals, the beavers' cheer and a stats card (2026-12-04, Epic 10, #105b, NET_PROTOCOL 5)
+## A big celebration at the goal: the orbit, the petals, the beavers' cheer and a stats card (2026-12-04, Epic 10, #105b, NET_PROTOCOL 6)
 
 When the flower drinks (or any level's goal is reached), the run is celebrated. Everything is timed
 from game time since the goal (`src/sim/celebration.ts`), so split-screen views and online guests
@@ -357,8 +458,16 @@ play the same moment.
 - **At three seconds, the card** (`src/ui/victory.ts`): the time, the water the flower had, falls,
   bucket rescues, nails driven and stages, then "Everyone helped": a line for each player who
   played, in player order, by P-number (the game has no player names yet). Never ranked. Keep
-  exploring, Play again (the host restarts; a guest waits for the host) or Choose level.
-- **Skipping:** any key, click or pad button after the first second goes straight to the card.
+  exploring, Play again (the host restarts; a guest waits for the host) or Choose level (which, like
+  Keep exploring, closes the card for that goal).
+- **Skipping:** any key, click or pad button after the first second goes straight to the card. The
+  press only skips: it doesn't also jump, grab or ragdoll in the game.
+- **While the card is open** it has the keyboard, mouse, pad and touch: the game gets no input (keys,
+  the touch stick and look held as it opened let go; a key held from the skip repeats into the card
+  and presses nothing), Tab and the focus stay inside it, and solo play goes on (it doesn't pause or open the
+  settings menu, though it releases the mouse). On a level without journey stages it has no Stages
+  row.
+- **Your own beaver** is drawn whole during the orbit, not as first-person arms.
 - **Reduced motion** (the camera feel setting off, which a device set to reduce motion starts
   with): no orbit and no petals; the card still comes.
 - **Online:** the host's state carries the goal tick and the run's summary (`vic`, a short list of

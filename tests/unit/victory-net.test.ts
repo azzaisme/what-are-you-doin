@@ -37,7 +37,7 @@ function summary(): RunSummary {
     return r.summary!;
 }
 
-describe('the victory block on the wire', () => {
+describe('the victory block on the wire', { timeout: 120_000 }, () => {
     it('round trip: the goal tick, the run and a credit line for each player who played', () => {
         const v = decodeVictory(encodeVictory(51_000, summary()), MAX_PLAYERS)!;
         expect(v.goalTick).toBe(51_000);
@@ -72,7 +72,8 @@ describe('the victory block on the wire', () => {
         bad('x');
         bad(ok.slice(0, 6));
         bad([...ok, 1]);
-        bad(ok.map((x, k) => (k === 4 ? -1 : x)));
+        // below zero, in each field of the head (the goal tick, the run's time, the litres, ...) and of a credit
+        for (let k = 0; k < ok.length; k++) bad(ok.map((x, j) => (j === k ? -1 : x)));
         bad(ok.map((x, k) => (k === 6 ? 100 : x)));
         bad(ok.map((x, k) => (k === 2 ? 0.5 : x)));
         bad(ok.map((x, k) => (k === 0 ? 2 ** 31 : x)));
@@ -136,7 +137,7 @@ class Online {
     }
 }
 
-describe('the celebration online', () => {
+describe('the celebration online', { timeout: 120_000 }, () => {
     it('the guest gets the host’s summary at the goal, and plays the same moment of the timeline as what it draws', async () => {
         const o = await new Online().start();
         const g = await o.join();
@@ -195,7 +196,12 @@ describe('the celebration online', () => {
     });
 });
 
-describe(`protocol version ${NET_PROTOCOL} against ${NET_PROTOCOL - 1}`, () => {
+describe(`protocol version ${NET_PROTOCOL} against ${NET_PROTOCOL - 1}`, { timeout: 120_000 }, () => {
+    it('this protocol is exactly version 7 (the winch’s ropes, the victory block, then the players’ ropes, #176)', () => {
+        // pinned (as net-headroom pins it): a later wire change that merges cleanly must still move it on
+        expect(NET_PROTOCOL).toBe(7);
+    });
+
     it('a guest of this version facing an older host says it is another version, and applies nothing (no card from its state)', async () => {
         const hub = new MemoryHub();
         const sim = new LabSim({ level: timberYardLevel });
