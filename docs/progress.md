@@ -1,5 +1,41 @@
 # Progress log
 
+## Release playthroughs: the whole Valley by input, every crossing built and nailed (2026-12-04, Epic 10, #105a)
+
+`tests/unit/playthrough.test.ts` plays the Valley solo from the spawn to the flower in one simulation,
+with the hazards on, by input alone. Every crossing is now built by input; nothing is placed.
+
+- **The culvert:** two long beams on its headwall seats (as before).
+- **The gorge** (`gorgeByInput`, valley-play.ts), alone from the near rim, a chain of three beams, each
+  nailed:
+    - a cantilever 2.55 m out, nailed to the rock with 4 nails half a metre apart;
+    - the pier beam, laid from its tip with its end 0.3 m onto the tip, nailed into the tip (3) and to
+      the pier (4);
+    - a beam from the pier beam's far end onto the far rim, nailed into the pier beam (3).
+    - Measured on the way there: 3 nails close together let the cantilever go under a beaver carrying
+      a beam at its tip; without the pier nails, the pier beam turns off the tip when the far beam is
+      laid. Nailed, the river's surge (#179) has nothing loose to sweep.
+- **The Works** by its winch, as Epic 9's own solo route plays it. Its actor and steps moved, unchanged,
+  from works-winch.test.ts into `tests/unit/works-play.ts`, which both tests use.
+- **The crevasse** (`crevasseTwoCantilevers`), as Epic 5 designed it (#54 D2), alone:
+    - beam-9 off the near rim, its tip at the middle, 4 nails half a metre apart;
+    - beam-10 carried round over the crevasse's boulders (t 10) to the far bank, taken again by its
+      far end, and laid off the far rim, its tip meeting beam-9's (5 cm apart), 4 nails;
+    - the bucket walks over them at a walk with no creak or break (the test asserts it). The bucket goes
+      up onto the near cantilever's back end on the controller's step-up (#180).
+    - Measured on the way there: a single cantilever with a beam lapped onto its tip tore at its
+      anchor or its lap under a beaver with the bucket, in every layout tried, with or without #182's
+      meter, once the surge (#179) had shifted the run's timeline.
+- **Setting the bucket down:** every set-down now eases into its stop over the last 1.2 m and waits for
+  the bucket to hang still (under 10 degrees, turning slower than 0.3 rad/s, 3 s at most, logged if
+  reached). Stopped dead and set down half a second later, it swung to 39-41 degrees: just under the
+  spill angle before the surge, just over it after, at the Mountain Approach flag.
+- **One run:** 919 s of game time, no falls, 8.7 L poured on the flower; the same at 5 and 10 cm. By
+  stage: Timber Yard 34 s, Shallow Creek 91 s, Forest Road 209 s, Gorge 219 s, Old Industrial Works
+  74 s (the crate stair took 57 s), Mountain Approach 248 s (0.04 L lost; at its flag the bucket was
+  still swinging after the 3 s wait), Flower Summit 43 s. Each stage's ceiling is 1.25 times its
+  measured time.
+
 ## The gorge rebuilt alone after a surge, and the mountain fog moved up for the ravine (2026-12-04, Epic 9, #88 follow-ups)
 
 - **A lone beaver can now rebuild the gorge after a surge, all by input.** This lifts #179's known limit, now that Epic 5's fix for how nailed laps pry (#182, ADR 0017) is in. In the one-nail layout that lost both its spans:
