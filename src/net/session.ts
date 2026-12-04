@@ -34,9 +34,11 @@ import { wireLitres } from '../ui/water-hud.ts';
 import { CHUNK, SnapshotDecoder, SnapshotEncoder, fromBase64Chunks, snapshotTick, toBase64Chunks } from './codec.ts';
 import { NAIL_HEADER_BYTES, NAIL_RECORD_BYTES, NailSyncDecoder, NailSyncEncoder } from './nail-sync.ts';
 import type { NetChannel, NetPeer, NetTransport } from './transport.ts';
+import { decodeVictory, encodeVictory } from './victory-wire.ts';
+import type { VictoryNet } from './victory-wire.ts';
 
-/** Bump whenever host and guest builds stop understanding each other (2: eight player slots; 5: the winch ropes as a list, #86). */
-export const NET_PROTOCOL = 5;
+/** Bump whenever host and guest builds stop understanding each other (2: eight player slots; 5: the winch ropes as a list, #86; 6: the celebration's `vic` block, #105b). */
+export const NET_PROTOCOL = 6;
 /** The host publishes a snapshot every this many ticks (20 Hz). */
 export const SNAPSHOT_EVERY = 3;
 /**
@@ -537,6 +539,8 @@ export class HostSession {
             hud: huds,
             goal: sim.progress.goalReached,
             step: sim.progress.step,
+            // the celebration (#105b): the goal's tick and the run's summary, from the goal on
+            vic: encodeVictory(sim.progress.goalTick, sim.stats.summary),
             // the bucket's water (Epic 7): litres in it and litres the flower has had
             wat: [wireLitres(sim.water.volume), wireLitres(sim.water.poured)],
             ev: this.recent,
@@ -683,6 +687,8 @@ export class GuestSession {
     /** The host's winch ropes (display only), one per winch of the level, in its order; null: on the drum. */
     winchRopes: (WinchRopeEnd | null)[] = [];
     goal = false;
+    /** The host's goal tick and run summary (#105b: the celebration and its stats card), from the goal. */
+    victory: VictoryNet | null = null;
     /** The host's tutorial step. */
     step = 0;
     /** The host's bucket water (litres) and what the flower has had. */
@@ -807,6 +813,7 @@ export class GuestSession {
         this.slot = typeof mine === 'number' && mine >= 1 && mine < this.sim.players.length ? mine : -1;
         this.goal = st.goal === true;
         this.step = num(st.step);
+        this.victory = this.goal ? decodeVictory(st.vic, this.sim.players.length) : null;
         if (Array.isArray(st.wat)) {
             const w = st.wat as unknown[];
             this.water = {
@@ -883,6 +890,14 @@ export class GuestSession {
         const hostNow = (this.now() / 1000) * SIM_HZ + this.offset;
         const t = Math.min(hostNow - GUEST_DELAY_TICKS, this.newestTick);
         return Math.max(0, t) / SIM_HZ;
+    }
+
+    /**
+     * Game time since the host's goal at the moment this guest draws (ticks; null before the goal):
+     * the celebration's clock, so it plays with what this guest sees (#105b).
+     */
+    celebrationTicks(): number | null {
+        return this.victory ? this.renderTime() * SIM_HZ - this.victory.goalTick : null;
     }
 
     /** Publishes this guest's input: absolute state, with presses counted. */

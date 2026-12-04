@@ -1,5 +1,5 @@
 /**
- * The host's state stays inside the room's 4 KiB (UTF-8 bytes) however much moves (NET_PROTOCOL 5):
+ * The host's state stays inside the room's 4 KiB (UTF-8 bytes) however much moves (NET_PROTOCOL 6):
  * snapshots list what the guests playing haven't confirmed, within what the rest of the state leaves.
  * Measured here:
  * - the worst case: every entity visible and moving, the longest messages (emoji and typographic
@@ -34,6 +34,7 @@ import {
     utf8Bytes
 } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
+import { VICTORY_LIMITS } from '../../src/net/victory-wire.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
 import { NAIL } from '../../src/sim/joints/graph.ts';
 import { LabSim, MAX_PLAYERS } from '../../src/sim/lab-sim.ts';
@@ -124,12 +125,33 @@ function allMoving(sim: LabSim, k: number): void {
     }
 }
 
+/** The celebration's block (#105b) at its largest: the goal reached, every field at its limit, all eight players credited. */
+function victoryAtLargest(sim: LabSim): void {
+    sim.progress.goalReached = true;
+    sim.progress.goalTick = VICTORY_LIMITS.ticks;
+    sim.stats.summary = {
+        ticks: VICTORY_LIMITS.ticks,
+        poured: VICTORY_LIMITS.centilitres / 100,
+        carried: VICTORY_LIMITS.centilitres / 100,
+        falls: VICTORY_LIMITS.count,
+        recoveries: VICTORY_LIMITS.count,
+        stages: VICTORY_LIMITS.stages,
+        credits: Array.from({ length: MAX_PLAYERS }, () => ({
+            bucketM: VICTORY_LIMITS.decimetres / 10,
+            pieces: VICTORY_LIMITS.count,
+            nails: VICTORY_LIMITS.count,
+            played: true
+        }))
+    };
+}
+
 const st0 = (hub: MemoryHub) => hostState(hub, 'room-ue-size');
 
-describe('host state size (NET_PROTOCOL 5)', { timeout: 60_000 }, () => {
-    it('stays inside 4 KiB (UTF-8) with every entity moving, the longest messages, 160 nails no guest acknowledges, nail aims and eight players; no entity waits more than 2 snapshots', async () => {
+describe('host state size (NET_PROTOCOL 6)', { timeout: 60_000 }, () => {
+    it('stays inside 4 KiB (UTF-8) with every entity moving, the longest messages, 160 nails no guest acknowledges, nail aims, eight players and the celebration’s block at its largest; no entity waits more than 2 snapshots', async () => {
         const { hub, sim, hs } = await valleyHost();
         const nails = nailEverything(sim);
+        victoryAtLargest(sim);
         let worst = 0;
         let worstChars = 0;
         const lastSeen = new Map<number, number>();
@@ -163,6 +185,8 @@ describe('host state size (NET_PROTOCOL 5)', { timeout: 60_000 }, () => {
         }
         expect(seated).toBe(MAX_PLAYERS - 1);
         expect(nails).toBe(NAIL.maxTotal);
+        // the celebration's block was on the wire the whole time, at its largest
+        expect((st0(hub).vic as number[]).length).toBe(7 + 4 * MAX_PLAYERS);
         // after the first snapshots, every entity was listed, and none waited long
         expect(lastSeen.size).toBe(sim.entities.length);
         for (const [, at] of lastSeen) expect(snaps - at).toBeLessThanOrEqual(2);
@@ -548,6 +572,6 @@ describe('protocol version 4 against 3', () => {
         host.setState({ s: toBase64Chunks(encodeSnapshot(30, sim.entities)), jg: ['AQEAAAAAAAAAAAAA'], hud: [] });
         expect(g.incompatible).toBe(true);
         expect(g.received).toBe(0);
-        expect(NET_PROTOCOL).toBe(5);
+        expect(NET_PROTOCOL).toBe(6);
     });
 });

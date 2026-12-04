@@ -253,6 +253,38 @@ nailed, 4/5 at 0.3 m and 3/5 at 0.6 m.
     - the hand-over across a span checks the near span (the far one is its mirror; no beaver holds the
       bucket standing on the 0.3 m pier);
     - the set-down test places its beavers on the pier and the far rim by setup (no jump gets there).
+## A big celebration at the goal: the orbit, the petals, the beavers' cheer and a stats card (2026-12-04, Epic 10, #105b, NET_PROTOCOL 5)
+
+When the flower drinks (or any level's goal is reached), the run is celebrated. Everything is timed
+from game time since the goal (`src/sim/celebration.ts`), so split-screen views and online guests
+play the same moment.
+
+- **At once:** a longer fanfare (synthesised like every sound) and a burst of petals from the goal.
+- **From half a second:** every beaver raises its arms and hops, for ten seconds. Animation only
+  (the drawn body and its arms): play and physics are untouched, and the snapshots carry it.
+- **From one second:** each view leaves first person for a slow orbit of the goal (8° a second, six
+  seconds; in split screen each view from its own side). Leaves and petals shower down from round
+  the goal until five seconds. At most 200 particles in all.
+- **At three seconds, the card** (`src/ui/victory.ts`): the time, the water the flower had, falls,
+  bucket rescues, nails driven and stages, then "Everyone helped": a line for each player who
+  played, in player order, by P-number (the game has no player names yet). Never ranked. Keep
+  exploring, Play again (the host restarts; a guest waits for the host) or Choose level.
+- **Skipping:** any key, click or pad button after the first second goes straight to the card.
+- **Reduced motion** (the camera feel setting off, which a device set to reduce motion starts
+  with): no orbit and no petals; the card still comes.
+- **Online:** the host's state carries the goal tick and the run's summary (`vic`, a short list of
+  integers, each field bounded; at its largest with eight players the worst-case state is still
+  inside 4 KiB). A guest who joins after the goal gets the card at once.
+
+The flower is part of the summit's static voxels, so it doesn't change shape; the petals are its
+bloom.
+
+**What it costs** (software GL, the Valley's summit, measured in `tests/e2e/victory.spec.ts`
+once the near world has settled): the mean frame goes from 314.6 to 327.6 ms (+4 %) during the
+orbit and petals, and draw calls from 256 to 414. The orbit alone (particles off) is 256 to 309: it
+looks at the summit from round about, so other ground comes into view. The petals add the rest
+(about 105): voxel particles are drawn in the dynamic chunks they fall through, not in one unit.
+With reduced motion nothing is added (256 draw calls, 321.5 then 325.5 ms).
 
 ## Particles in a render unit of their own, and out of the ground (2026-12-03, Epic 10, #161)
 
