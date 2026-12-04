@@ -1,5 +1,16 @@
 # Progress log
 
+## Steam desktop packaging evaluated: an Electron wrapper, if the owner wants Steam (2026-12-04, Epic 10, #106)
+
+**Docs only.** `docs/adr/0015-steam-desktop-packaging.md` (status: proposed) compares Electron, Tauri and NW.js for a Steam build of the unchanged web game. It recommends Electron: one bundled Chromium on Windows, macOS and SteamOS, the engine our browser tests run, where Tauri would put the game on WebKitGTK on the Deck.
+
+- The build is served from a custom protocol, because the voxel worker is a module worker and Chromium won't run those from `file://`.
+- Input goes through the Gamepad API and a Steam Input default configuration.
+- Online play is unchanged: desktop and itch.io players can meet.
+- Steamworks comes second: the overlay is fragile from Electron, while Steam lobbies and relays would fix ADR 0012's NAT gap.
+
+**Measured:** only the web build's size, 15 MB (5.4 MB gzipped), which Electron grows to over 100 MB per platform. **Not measured:** any desktop or Steam Deck frame time; the ADR lists the Deck measurement to do first. **For the owner:** whether to go to Steam at all ($100 Steam Direct fee per app, recoupable).
+
 ## Particles in a render unit of their own, and out of the ground (2026-12-03, Epic 10, #161)
 
 **What changed.** Two commits, each revertable on its own.
