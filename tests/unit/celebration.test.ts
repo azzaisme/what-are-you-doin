@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { BEAVER_ARM_RAISE } from '../../src/assets/beaver.ts';
 import { UTE_TRACK_HALF } from '../../src/assets/ute.ts';
+import { ParticleFX } from '../../src/fx/particles.ts';
 import { BRIDGE, BRIDGE_X, BUCKET_STUMP, YARD_Y, timberYardLevel } from '../../src/levels/timber-yard.ts';
 import { CELEBRATION, RunStats, celebrationAt, cheerAt } from '../../src/sim/celebration.ts';
 import { SIM_HZ } from '../../src/sim/clock.ts';
@@ -23,12 +24,11 @@ beforeAll(() => initPhysics());
 const S = (s: number) => Math.round(s * SIM_HZ);
 
 describe('the celebration timeline: a pure function of game time since the goal', () => {
-    it('nothing before the goal; bloom, burst, orbit, shower and card in order after it', () => {
-        expect(celebrationAt(-1)).toMatchObject({ bloom: 0, orbit: false, particles: 0, card: false });
+    it('nothing before the goal; burst, orbit, shower and card in order after it', () => {
+        expect(celebrationAt(-1)).toMatchObject({ orbit: false, particles: 0, card: false });
         const at0 = celebrationAt(0);
         expect(at0.particles, 'the burst at the goal').toBe(CELEBRATION.burst);
         expect(at0.orbit).toBe(false);
-        expect(celebrationAt(S(0.5)).bloom).toBeCloseTo(0.5, 5);
         expect(celebrationAt(S(CELEBRATION.orbitS) + 1).orbit).toBe(true);
         expect(celebrationAt(S(CELEBRATION.orbitS + CELEBRATION.orbitForS) + 1).orbit).toBe(false);
         expect(celebrationAt(S(CELEBRATION.cardS) - 1).card).toBe(false);
@@ -193,5 +193,44 @@ describe('the run stats and co-op credits', () => {
         s.reset();
         expect(s.stats.summary).toBeNull();
         expect(s.stats.credits.every((c) => c.nails === 0 && c.pieces === 0 && c.bucketM === 0)).toBe(true);
+    });
+});
+
+describe('the celebration’s particles', () => {
+    it('the burst and the shower: up to the timeline’s count, never more than 200, and gone after a skip', () => {
+        const s = new LabSim({ level: timberYardLevel });
+        s.step(neutralCommand(0));
+        const fx = new ParticleFX(timberYardLevel, []);
+        fx.enabled = true;
+        const goal = { x: BUCKET_STUMP.x, y: YARD_Y + 0.6, z: BUCKET_STUMP.z };
+        fx.celebrate(10, goal.x, goal.y, goal.z);
+        let most = 0;
+        let atShowerEnd = 0;
+        for (let t = 10; t < 18; t += 0.05) {
+            fx.update(t, s.ring);
+            most = Math.max(most, fx.celebrationDrawn);
+            if (Math.abs(t - 10 - CELEBRATION.showerToS) < 0.03) atShowerEnd = fx.celebrationDrawn;
+        }
+        expect(most, 'never more than 200').toBeLessThanOrEqual(CELEBRATION.burst + CELEBRATION.shower);
+        expect(most).toBeGreaterThan(CELEBRATION.burst);
+        expect(atShowerEnd, 'the shower is out by its end').toBeGreaterThan(CELEBRATION.shower / 2);
+        fx.update(19, s.ring);
+        expect(fx.celebrationDrawn, 'all gone afterwards').toBe(0);
+        // a skip ends it at once
+        fx.celebrate(30, goal.x, goal.y, goal.z);
+        fx.update(32, s.ring);
+        expect(fx.celebrationDrawn).toBeGreaterThan(0);
+        fx.endCelebration();
+        fx.update(32.05, s.ring);
+        expect(fx.celebrationDrawn).toBe(0);
+        // a restart (time back to the start): bursts from before it never come back (fx.update
+        // clears them when time goes back)
+        fx.celebrate(40, goal.x, goal.y, goal.z);
+        fx.update(40.5, s.ring);
+        expect(fx.celebrationDrawn).toBeGreaterThan(0);
+        for (let t = 0; t < 45; t += 0.25) {
+            fx.update(t, s.ring);
+            expect(fx.celebrationDrawn, `nothing from before the restart at ${t} s`).toBe(0);
+        }
     });
 });

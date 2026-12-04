@@ -38,8 +38,6 @@ export const CELEBRATION = {
 export interface CelebrationPhase {
     /** Seconds since the goal (negative: not yet). */
     s: number;
-    /** 0..1: the flower's bloom (eases in over the first second). */
-    bloom: number;
     /** The orbit shot is on, and how far round it has gone (radians). */
     orbit: boolean;
     orbitYaw: number;
@@ -65,7 +63,6 @@ export function celebrationAt(ticks: number, skipped = false, reducedMotion = fa
     const shower = clamp01((s - C.showerFromS) / (C.showerToS - C.showerFromS));
     return {
         s,
-        bloom: s < 0 ? 0 : clamp01(s),
         orbit,
         orbitYaw: orbit ? ((s - C.orbitS) * C.orbitDegPerS * Math.PI) / 180 : 0,
         particles: on && !reducedMotion ? C.burst + Math.floor(C.shower * shower) : 0,
