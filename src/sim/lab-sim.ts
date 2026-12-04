@@ -54,6 +54,7 @@ import {
 import type { Vec3 } from '../voxels/math.ts';
 
 import { BucketWaterState } from './bucket-water.ts';
+import { RunStats, cheerAt } from './celebration.ts';
 import { SIM_DT } from './clock.ts';
 import {
     ACTION_DROP,
@@ -261,6 +262,8 @@ export class LabSim {
     readonly hazards: HazardDirector;
     /** Level progress (rules): the objective, once reached, stays reached until reset. */
     readonly progress = { goalReached: false, goalTick: -1, falls: 0, recoveries: 0, step: 0 };
+    /** Each player's share of the work this run, frozen at the goal (#105b: the stats card). */
+    readonly stats = new RunStats(MAX_PLAYERS);
     private lookAccum = 0;
     private lastLookYaw: number | null = null;
     private jumped = false;
@@ -387,6 +390,7 @@ export class LabSim {
         this.player.prevCarry = false;
         this.stressEnabled.fill(-1);
         Object.assign(this.progress, { goalReached: false, goalTick: -1, falls: 0, recoveries: 0, step: 0 });
+        this.stats.reset();
         this.lookAccum = 0;
         this.lastLookYaw = null;
         this.jumped = false;
@@ -676,9 +680,23 @@ export class LabSim {
         this.readVehicle();
         this.looseBeamHint();
         this.stepWater();
+        if (this.physicsProps)
+            for (let k = 0; k < this.players.length; k++) {
+                const q = this.players[k];
+                this.stats.carrying(k, q.x, q.z, this.playerActive(k) && pw.heldIdOf(k) === this.bucket.id);
+            }
         this.watchUte();
         if (this.physicsProps) this.stepWood();
         this.applyRules();
+        if (this.progress.goalReached)
+            this.stats.finish({
+                ticks: this.progress.goalTick,
+                poured: this.water.poured,
+                carried: this.water.volume,
+                falls: this.progress.falls,
+                recoveries: this.progress.recoveries,
+                stages: this.progress.step
+            });
         const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
         this.physicsMs = t1 - t0;
     }
@@ -828,7 +846,11 @@ export class LabSim {
             !this.winch?.drop(i, eye, cmd.yaw, cmd.pitch, pw.heldIdOf(i), this.winchEvents)
         )
             pw.release(i);
-        if (cmd.action === ACTION_NAIL) this.joints.nail(eye, cmd.yaw, cmd.pitch, i, this.tick);
+        if (cmd.action === ACTION_NAIL) {
+            const before = this.joints.graph.nailCount;
+            this.joints.nail(eye, cmd.yaw, cmd.pitch, i, this.tick);
+            this.stats.nails(i, this.joints.graph.nailCount - before);
+        }
         if (cmd.throw) {
             if (pw.heldIdOf(i) >= 0) ev.thrown = true;
             pw.throwHeld(cmd.yaw, cmd.pitch, i);
@@ -848,6 +870,10 @@ export class LabSim {
             else if (!this.enterUte(i, eye, cmd)) ev.missed = true;
         }
         pw.applyGrab(eye, cmd.yaw, cmd.pitch, i);
+        // a piece taken in hand (the stats card's credits; the bucket is counted in metres)
+        const nowHeld = pw.heldIdOf(i);
+        if (heldBefore < 0 && nowHeld >= 0 && nowHeld !== this.bucket.id) this.stats.piece(i);
+        this.stats.playing(i);
         // no taking hold of the bucket in mid-air (Epic 9): jumped empty-handed and grabbed on the
         // way up, it would be carried over a crossing all the same
         const air = !p.grounded && (p.vy > 0.5 || this.airTicks[i] >= 3);
@@ -1886,9 +1912,14 @@ export class LabSim {
                 _animOut
             );
             ev.grabbed = ev.missed = ev.thrown = ev.dropped = ev.balked = false;
-            a.anim[BEAVER_ARM_RAISE] = o.raise;
+            // the celebration (#105b): arms up and a hop of the drawn body, from the goal's tick
+            const cheer = this.progress.goalReached ? cheerAt(this.tick - this.progress.goalTick, i) : null;
+            a.pose.p.y = p.y + (cheer?.hop ?? 0);
+            const arms = cheer?.raise ?? 0;
+            // (arms overhead, about 2.6 rad, and out in a V)
+            a.anim[BEAVER_ARM_RAISE] = o.raise + (2.6 - o.raise) * arms;
             a.anim[BEAVER_ARM_REACH] = o.reach;
-            a.anim[BEAVER_ARM_SPREAD] = o.spread;
+            a.anim[BEAVER_ARM_SPREAD] = o.spread + (0.45 - o.spread) * arms;
             a.anim[BEAVER_LEAN] = o.lean;
             a.anim[BEAVER_HEAD_PITCH] = o.headPitch;
             a.anim[BEAVER_FIRST_PERSON] = 0;
