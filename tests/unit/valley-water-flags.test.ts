@@ -872,12 +872,11 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
     }, 60_000);
 
     it('the gorge since #54 (3.85 m from each rim to the pier): from the rim cap’s stable edge to the pier’s, the feet are beyond the reach and it can’t be handed over', () => {
-        // (the far span is the near one's mirror; a beaver can't stand holding the bucket on the 0.3 m
-        // pier to hand it on from there)
-        expect(gapsAt(GORGE.u)[1][1] - gapsAt(GORGE.u)[1][0]).toBeCloseTo(
-            gapsAt(GORGE.u)[0][1] - gapsAt(GORGE.u)[0][0],
-            6
-        );
+        // (the far span is the near one's mirror, to within one of the terrain's 0.2 m collision cells
+        // that gapsAt reads it off; a beaver can't stand holding the bucket on the 0.3 m pier to hand it
+        // on from there)
+        const span = (k: number) => gapsAt(GORGE.u)[k][1] - gapsAt(GORGE.u)[k][0];
+        expect(Math.abs(span(1) - span(0)), 'the far span the near one’s mirror').toBeLessThanOrEqual(0.2);
         // (#132 measured this at 2.2 m spans: the stable edges 1.73 m apart, inside the 1.9 m reach,
         // and the ground-between rule refused it; that rule's in-reach case is the crate stacks' test
         // now. Each span, from its near side's stable edge to its far side's.)
