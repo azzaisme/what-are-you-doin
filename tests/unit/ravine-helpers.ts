@@ -18,7 +18,6 @@ import { pose, quatFromYawPitchRoll, quatMul, quatRotate } from '../../src/voxel
 import type { Vec3 } from '../../src/voxels/math.ts';
 
 import { FLAT_ALONG_Z, hammerAt } from './bridge-helpers.ts';
-import { ALONG_U } from './crossing-helpers.ts';
 
 /** Ground height at a route-frame point. */
 const hAt = (u: number, t: number): number => {
@@ -46,8 +45,6 @@ const CHAIN = LINE_PLANKS * 2 * PLANK_HALF.x;
  */
 const LAP = (CHAIN - (FAR_RIM - NEAR_RIM - 2 * CANTILEVER_OUT)) / 2;
 const START = NEAR_RIM + CANTILEVER_OUT - LAP;
-/** How much higher the chain is built in its middle than it will settle (m). */
-export const CAMBER = Number(process.env.CAMBER ?? 0);
 /** The main cables' design sag (m) between the rocks. */
 export const CABLE_SAG = 1.8;
 
@@ -73,14 +70,17 @@ export interface RavineBridge {
  * - a nailed cantilever from each rim (a beam, 3 nails at its back end, CANTILEVER_OUT over the gap,
  *   as the crevasse's), so the deck meets each rim flat;
  * - the hung walkway between them, two planks wide (one line alone rolled and slid a few cm under a
- *   beaver walking it, and it walked off its 0.2 m: ADR 0016), its ends lapped with the
- *   cantilevers' tips: six planks end to end in each line, on seven cross planks (one under each
- *   joint, one just past each cantilever's tip); each plank nailed to its own cross plank, its far
- *   end bearing on the next (so the walkway's joints turn freely as it settles), each cross plank
- *   with its two planks 0.4 m wide, hung from its tips: it neither rolls nor slides off the line;
- * - two main cables slung between the rock pillars, CABLE_SAG of sag, knotted over each cross
- *   plank, its tips tied to the knots over them;
- * - built cambered (CAMBER higher in its middle), so it settles near level with the rims.
+ *   beaver walking it, and it walked off its 0.2 m: ADR 0016), lapped under the near cantilever's
+ *   tip and over the far one's: six bays, each two planks side by side nailed to a cross plank
+ *   under their near end (4 nails each) and hung by it from its tips, 2.2 m apart (so a bay doesn't
+ *   roll), and by its planks' far ends, each from the cable on the other side (crossed: the two pull
+ *   each other in, not apart). No nailed joint between bays, and no nailed loop: nailed into one
+ *   ladder, settling pried 14 to 40 nails out (ADR 0016; still so with ADR 0017's prying rule);
+ * - two main cables slung between the rock pillars, CABLE_SAG of sag, tied short by what the deck's
+ *   weight stretches them, knotted over each joint;
+ * - built level from rim to rim on props, which then go; the hangers are then taken up, a little at
+ *   a time, until the deck is back where it was built (the cables swing in and stretch under it,
+ *   and it sank a metre in its middle), as a builder shortens a rope that hangs low.
  * `lines: 1` lays the single-line walkway instead (the reported row). `ropes: false` lays the timber
  * with no ropes (a control: timber alone).
  */
@@ -96,19 +96,14 @@ export function ravineBridge(s: LabSim, opts: { ropes?: boolean; lines?: 1 | 2 }
         rimCantilever(s, cantilevers[1], FAR_RIM, -1, t, 0.3)
     ];
     // the walkway's underside: under the near cantilever's tip (a plank's and a beam's depth below
-    // its top), on the far one's (which slopes up the mountain road's climb), cambered between
+    // its top), on the far one's (which slopes up the mountain road's climb), straight between
     const e0 = START;
     const e1 = START + CHAIN;
     const c0 = tops[0](NEAR_RIM + CANTILEVER_OUT - 0.05) - 2 * BEAM_HALF.z - 2 * PLANK_HALF.z - 0.005;
     const c1 = tops[1](FAR_RIM - CANTILEVER_OUT + 0.05) + 0.005;
-    // (cambered between the tips only: where it laps under the near one's, it must not rise into it)
     const tip0 = NEAR_RIM + CANTILEVER_OUT;
     const tip1 = FAR_RIM - CANTILEVER_OUT;
-    const under = (u: number) => {
-        const f = Math.max(0, Math.min(1, (u - e0) / (e1 - e0)));
-        const g = Math.max(0, Math.min(1, (u - tip0) / (tip1 - tip0)));
-        return c0 + (c1 - c0) * f + 4 * CAMBER * g * (1 - g);
-    };
+    const under = (u: number) => c0 + (c1 - c0) * Math.max(0, Math.min(1, (u - e0) / (e1 - e0)));
     // the bays: one plank per line in each, end to end; joints at bayU[k]
     const bayU = Array.from({ length: LINE_PLANKS + 1 }, (_, k) => START + k * 2 * PLANK_HALF.x);
     let pileN = 0;
@@ -157,7 +152,12 @@ export function ravineBridge(s: LabSim, opts: { ropes?: boolean; lines?: 1 | 2 }
             const w = routeToWorld(mid, lt);
             s.physics.place(
                 sid,
-                pose(w.x, at(mid) + PLANK_HALF.z / Math.cos(pitch), w.z, quatMul(quatFromYawPitchRoll(ROUTE_YAW, pitch, 0), FLAT_ALONG_Z))
+                pose(
+                    w.x,
+                    at(mid) + PLANK_HALF.z / Math.cos(pitch),
+                    w.z,
+                    quatMul(quatFromYawPitchRoll(ROUTE_YAW, pitch, 0), FLAT_ALONG_Z)
+                )
             );
             segIds.push(sid);
             bay.segs.push(sid);
@@ -170,22 +170,21 @@ export function ravineBridge(s: LabSim, opts: { ropes?: boolean; lines?: 1 | 2 }
     // nailed joints, and no nailed joint between bays for the deck's sag to pry: each bay hangs
     // by itself)
     bays.forEach((bay) => {
-            for (const sid of bay.segs) {
-                const c = s.physics.bodies.get(sid)!.body.translation();
-                const st = routeT(c.x, c.z);
-                // (close in to the cross plank's middle: the hammer's blow slants, and one near its
-                // edge comes out past it)
-                // (where the cross plank lies now: it settles on its props)
-                const cp = s.physics.bodies.get(bay.cross!)!.body.translation();
-                const cu = routeU(cp.x, cp.z);
-                for (const du of [-0.035, 0.035])
-                    for (const dt of [-0.05, 0.05]) {
-                        const u = cu + du;
-                        const w = routeToWorld(u, st + dt);
-                        const r = hammerAt(s.joints, { x: w.x, y: bay.at(u) + 2 * PLANK_HALF.z, z: w.z }, s.tick);
-                        if (process.env.TAKEUP) console.log('blow', u.toFixed(2), (st + dt).toFixed(2), JSON.stringify(r).slice(0, 200));
-                    }
-            }
+        for (const sid of bay.segs) {
+            const c = s.physics.bodies.get(sid)!.body.translation();
+            const st = routeT(c.x, c.z);
+            // (close in to the cross plank's middle: the hammer's blow slants, and one near its
+            // edge comes out past it)
+            // (where the cross plank lies now: it settles on its props)
+            const cp = s.physics.bodies.get(bay.cross!)!.body.translation();
+            const cu = routeU(cp.x, cp.z);
+            for (const du of [-0.035, 0.035])
+                for (const dt of [-0.05, 0.05]) {
+                    const u = cu + du;
+                    const w = routeToWorld(u, st + dt);
+                    hammerAt(s.joints, { x: w.x, y: bay.at(u) + 2 * PLANK_HALF.z, z: w.z }, s.tick);
+                }
+        }
     });
     const nails = s.joints.graph.nailCount - nails0;
     const ropes0 = [...s.ropes.ropes()].filter((r) => r.owner === PLAYER_ROPE).length;
@@ -219,7 +218,8 @@ export function ravineBridge(s: LabSim, opts: { ropes?: boolean; lines?: 1 | 2 }
             let mass = 0;
             for (const id2 of [...segIds, ...crossIds]) mass += s.physics.bodies.get(id2)!.body.mass();
             const H = ((mass * 9.81) / 2) * (L / (8 * CABLE_SAG));
-            const stretch = (i: number) => (H * seg(i)) / Math.abs(routeU(pts[i + 1].x, pts[i + 1].z) - routeU(pts[i].x, pts[i].z)) / ROPE.EA;
+            const stretch = (i: number) =>
+                (H * seg(i)) / Math.abs(routeU(pts[i + 1].x, pts[i + 1].z) - routeU(pts[i].x, pts[i].z)) / ROPE.EA;
             let len = 0;
             for (let i = 0; i + 1 < pts.length; i++) len += seg(i) / (1 + stretch(i));
             let rest = s.ropes.tie(GROUND, pts[0], GROUND, pts[pts.length - 1], len, PLAYER_ROPE);
@@ -269,7 +269,6 @@ export function ravineBridge(s: LabSim, opts: { ropes?: boolean; lines?: 1 | 2 }
             s.step(neutralCommand(s.tick + 1));
         }
         for (let k = 0; k < 90; k++) s.step(neutralCommand(s.tick + 1));
-        if (process.env.TAKEUP) console.log('take-up pass', pass, hangers.map((h) => (h.y - worldOf(s, h.body, h.la).y).toFixed(2)).join(' '));
     }
     // the storm guys: from each cross plank's tips down and out to the bed (GUY_OUT past the tip,
     // tied GUY_SHORT short so both sides pull)
@@ -378,9 +377,9 @@ const GUYS = process.env.GUYS === '1';
 const GUY_OUT = Number(process.env.GUY_OUT ?? 2.5);
 const GUY_SHORT = Number(process.env.GUY_SHORT ?? 0.03);
 /** Hanger take-up passes in the set-up (see ravineBridge). */
-const TAKE_UP_PASSES = Number(process.env.PASSES ?? 8);
+const TAKE_UP_PASSES = 8;
 /** How much of what each hanger's end sank one pass takes up (the hangers share knots: all of it overshoots). */
-const TAKE_UP_GAIN = Number(process.env.GAIN ?? 0.5);
+const TAKE_UP_GAIN = 0.5;
 
 /** A body's local point in the world. */
 function worldOf(s: LabSim, id: number, l: Vec3): Vec3 {

@@ -25,7 +25,7 @@ import { EXTRA_BEAMS } from '../../src/sim/lab-entities.ts';
 import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { PLAYER_ROPE } from '../../src/sim/rope-tool.ts';
-import { pose, quatRotate } from '../../src/voxels/math.ts';
+import { pose } from '../../src/voxels/math.ts';
 
 import { aim } from './bridge-helpers.ts';
 import { Player } from './play.ts';
@@ -96,26 +96,9 @@ function carrySolo(s: LabSim, br: RavineBridge, v: Variant, pl: Player = new Pla
     pl.lookAt(ahead.x, s.player.y + EYE_HEIGHT, ahead.z, 30);
     const w: Watch = { tension: 0, low: Infinity, snaps: 0, breaks: 0 };
     const send0 = pl.send;
-    let told = false;
-    const rimY = hAt(NEAR_RIM - 1, br.t);
     pl.send = (c) => {
         send0(c);
         watch(s, br, w);
-        if (!told && s.player.y < rimY - 1.5) {
-            told = true;
-            const desc = (id: number) => {
-                const b = s.physics.bodies.get(id)!.body;
-                const p = b.translation();
-                const q = b.rotation();
-                const up = { x: 0, y: 0, z: 0 };
-                // (the beam's thickness axis: how far it has rolled from upright)
-                quatRotate(q, 0, 0, 1, up);
-                return `u ${routeU(p.x, p.z).toFixed(2)} t ${routeT(p.x, p.z).toFixed(2)} y ${p.y.toFixed(2)} up.y ${up.y.toFixed(2)}`;
-            };
-            console.log(
-                `FELL at u ${routeU(s.player.x, s.player.z).toFixed(2)} t ${routeT(s.player.x, s.player.z).toFixed(2)}; far cantilever ${desc(br.cantilevers[1])}; last segment ${desc(br.segments.at(-1)!)}; near cantilever ${desc(br.cantilevers[0])}`
-            );
-        }
     };
     // to the near rim, then over: steering each tick at a point a metre ahead on the deck piece
     // there (as a player follows the deck), `v.across` off its line
@@ -127,15 +110,7 @@ function carrySolo(s: LabSim, br: RavineBridge, v: Variant, pl: Player = new Pla
         const u = routeU(s.player.x, s.player.z);
         furthest = Math.max(furthest, u);
         if (u >= end) break;
-        if (process.env.DBG && br.cross.length && u > Number(process.env.DBG) && u < Number(process.env.DBG) + 2.5 && n % 4 === 0) {
-            const d = (id: number) => { const b2 = s.physics.bodies.get(id)!.body; const q = b2.translation(); const zz = { x: 0, y: 0, z: 0 }; quatRotate(b2.rotation(), 0, 0, 1, zz); const ax = { x: 0, y: 0, z: 0 }; quatRotate(b2.rotation(), 1, 0, 0, ax); return `${routeU(q.x, q.z).toFixed(2)}/${routeT(q.x, q.z).toFixed(2)}/${q.y.toFixed(2)}/r${zz.y.toFixed(2)}/a${ax.y.toFixed(2)}`; };
-            const k = Math.max(0, Math.min(5, Math.floor((u - 130.3) / 2.4)));
-            const bay = (j: number) => (j < 0 || j > 5 ? '' : `| bay${j} c ${d(br.cross[j])} A ${d(br.segments[2 * j])} B ${d(br.segments[2 * j + 1])}`);
-            console.log('DBG', n, 'me', u.toFixed(2), routeT(s.player.x, s.player.z).toFixed(2), s.player.y.toFixed(2), 'bucket', routeU(s.bucket.pose.p.x, s.bucket.pose.p.z).toFixed(2), s.bucket.pose.p.y.toFixed(2), 'held', s.physics.heldIdOf(0), 'tgt', deckLineAt(s, br, u + 1).toFixed(2), bay(k - 1), bay(k), bay(k + 1));
-        }
         if (s.player.y < hAt(NEAR_RIM - 1, br.t) - 1.5) {
-            if (process.env.DBG) console.log('DBG out', n, u, s.player.y, hAt(NEAR_RIM - 1, br.t));
-            if (process.env.DBG) for (const id of [...br.segments, ...br.cross]) { const b2 = s.physics.bodies.get(id)!.body; const q = b2.translation(); const ax = { x: 0, y: 0, z: 0 }; const zz = { x: 0, y: 0, z: 0 }; quatRotate(b2.rotation(), 1, 0, 0, ax); quatRotate(b2.rotation(), 0, 0, 1, zz); if (Math.abs(routeU(q.x, q.z) - u) < 3) console.log('  piece', id, routeU(q.x, q.z).toFixed(2), routeT(q.x, q.z).toFixed(2), q.y.toFixed(2), 'ax.y', ax.y.toFixed(2), 'up.y', zz.y.toFixed(2)); }
             ok = false;
             break;
         }
@@ -275,7 +250,14 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
 
     it('duo by input: two beavers on the bridge at once, the bucket with the first: over, 3 of 3', () => {
         const rows: string[] = [];
-        const results: { name: string; both: boolean; over: boolean; second: boolean; snaps: number; tension: number }[] = [];
+        const results: {
+            name: string;
+            both: boolean;
+            over: boolean;
+            second: boolean;
+            snaps: number;
+            tension: number;
+        }[] = [];
         for (const v of VARIANTS.slice(0, 3)) {
             const s = stage6();
             const br = ravineBridge(s);
@@ -312,12 +294,6 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
                 });
                 s.step(cmds[0], cmds[1]);
                 watch(s, br, w);
-                if (process.env.DBG && v === VARIANTS[0] && n >= 740 && n <= 850 && n % 6 === 0) {
-                    const d = (id: number) => { const b2 = s.physics.bodies.get(id)!.body; const q = b2.translation(); const zz = { x: 0, y: 0, z: 0 }; quatRotate(b2.rotation(), 0, 0, 1, zz); const ax = { x: 0, y: 0, z: 0 }; quatRotate(b2.rotation(), 1, 0, 0, ax); return `${routeU(q.x, q.z).toFixed(2)}/${routeT(q.x, q.z).toFixed(2)}/${q.y.toFixed(2)}/r${zz.y.toFixed(2)}/a${ax.y.toFixed(2)}`; };
-                    console.log('TR', n, [0, 1].map((i) => `${routeU(s.players[i].x, s.players[i].z).toFixed(2)}/${routeT(s.players[i].x, s.players[i].z).toFixed(2)}/${s.players[i].y.toFixed(2)}`).join(' '), '| b3 A', d(br.segments[6]), 'B', d(br.segments[7]), '| b4 c', d(br.cross[4]), 'A', d(br.segments[8]), 'B', d(br.segments[9]));
-                }
-                if (process.env.DBG && n % 30 === 0)
-                    console.log('DUO', v.name.slice(0, 6), n, [0, 1].map((i) => `${routeU(s.players[i].x, s.players[i].z).toFixed(2)}/${routeT(s.players[i].x, s.players[i].z).toFixed(2)}/${s.players[i].y.toFixed(2)}`).join(' '), 'bucket', routeU(s.bucket.pose.p.x, s.bucket.pose.p.z).toFixed(2), s.bucket.pose.p.y.toFixed(2), s.physics.heldIdOf(0));
                 const on = [0, 1].filter((i) => {
                     const u = routeU(s.players[i].x, s.players[i].z);
                     return u > NEAR_RIM + 1 && u < FAR_RIM - 1;
@@ -332,10 +308,9 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
                 p.y > hAt(FAR_RIM + 1, br.t) - 0.5;
             const second = routeU(s.players[1].x, s.players[1].z) > FAR_RIM;
             const snaps = s.events.filter((e) => e.kind === 'rope' && e.text.startsWith('Snap')).length;
-            const breaks = s.events.filter((e) => e.kind === 'break');
-            if (process.env.DBG) console.log('BREAKS', v.name, breaks.map((e) => e.tick).join(' '));
+            const breaks = s.events.filter((e) => e.kind === 'break').length;
             rows.push(
-                `${v.name}: bucket ${over ? 'over' : 'NOT over'}, the second beaver ${second ? 'over' : 'NOT over'}, both on the bridge at once ${both}, deck low ${(hAt(NEAR_RIM - 1, 0) - w.low).toFixed(2)} m under the rim, most tension ${w.tension.toFixed(0)} N, ${snaps} snapped, ${s.progress.falls} falls`
+                `${v.name}: bucket ${over ? 'over' : 'NOT over'}, the second beaver ${second ? 'over' : 'NOT over'}, both on the bridge at once ${both}, deck low ${(hAt(NEAR_RIM - 1, 0) - w.low).toFixed(2)} m under the rim, most tension ${w.tension.toFixed(0)} N, ${snaps} snapped, ${breaks} nails broke, ${s.progress.falls} falls`
             );
             results.push({ name: v.name, both, over, second, snaps, tension: w.tension });
         }
@@ -423,20 +398,10 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
             [farU - 0.6, ct - 0.3]
         ];
         let furthest = -Infinity;
-        if (process.env.DBG) {
-            const send0 = pl.send;
-            let n = 0;
-            pl.send = (c) => {
-                send0(c);
-                if (n++ % 15 === 0 && routeT(s.player.x, s.player.z) < -2.5)
-                    console.log('R', s.tick, routeU(s.player.x, s.player.z).toFixed(2), routeT(s.player.x, s.player.z).toFixed(2), s.player.y.toFixed(2), 'g', hAt(routeU(s.player.x, s.player.z), routeT(s.player.x, s.player.z)).toFixed(2));
-            };
-        }
         for (const [u, t] of path) {
             const p = along(u, t);
             const ok = pl.walkTo(p.x, p.z, 0.35, 1500, 0.6);
             furthest = Math.max(furthest, routeU(s.player.x, s.player.z));
-            if (process.env.DBG) console.log('RAMP', u, t, ok, routeU(s.player.x, s.player.z).toFixed(2), routeT(s.player.x, s.player.z).toFixed(2), s.player.y.toFixed(2), s.ropeTool.carried[0]?.paidOut.toFixed(2));
             if (!ok) break;
             expect(s.ropeTool.carried[0], `still carrying at (${u.toFixed(1)}, ${t})`).toBeTruthy();
         }
@@ -508,7 +473,9 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
             }
         };
         const r = carrySolo(s, br, VARIANTS[0], pl);
-        console.log(`the meter on the ravine's bridge: ${br.nails} nails; ${r.over ? 'over' : 'NOT over'}; ${r.breaks} broke; peak utilization ${peak.toFixed(2)} ${peakConn}`);
+        console.log(
+            `the meter on the ravine's bridge: ${br.nails} nails; ${r.over ? 'over' : 'NOT over'}; ${r.breaks} broke; peak utilization ${peak.toFixed(2)} ${peakConn}`
+        );
         expect(r.over).toBe(true);
         expect(r.breaks).toBe(0);
         expect(peak).toBeLessThan(1);
