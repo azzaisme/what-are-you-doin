@@ -10,7 +10,6 @@
  *   the game's hazards on. Every beam over every crossing is fetched from its pile and laid by
  *   input (`layBeam` in valley-play.ts, its gaps from the terrain); the rain is waited out and the
  *   creek's flood beaten by having the bucket ready before the bridge is finished.
- *   TODO(#105a part 2): the works is still the crate stair placed, until Epic 9's winch-only works.
  * - Set PLAYTHROUGH_TRACE=1 to log each step of the Valley run.
  *
  * docs/releasing.md lists every release check.
@@ -30,10 +29,8 @@ import {
     GORGE,
     SUMMIT_U,
     VALLEY_STAGES,
-    WALL,
     roadT,
     routeToWorld,
-    routeU,
     valleyLevel,
     yardToWorld
 } from '../../src/levels/valley.ts';
@@ -42,11 +39,34 @@ import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import type { SimEntity } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { WATER } from '../../src/sim/water.ts';
-import { pose } from '../../src/voxels/math.ts';
 
 import { Player } from './play.ts';
-import { CREVASSE_AT, CULVERT, bridge, crevasseByInput, gapsAt, layBeam, ut, walkUpRoad } from './valley-play.ts';
+import {
+    CREVASSE_AT,
+    CULVERT,
+    GORGE_AT,
+    crevasseByInput,
+    gorgeByInput,
+    gapsAt,
+    layBeam,
+    ut,
+    walkUpRoad
+} from './valley-play.ts';
 import type { LaidBeam } from './valley-play.ts';
+import {
+    Actor,
+    WAIT,
+    act,
+    climbStair,
+    crankUp,
+    downRamp,
+    hookSkid,
+    pickUp as worksPickUp,
+    setAside,
+    takeHook,
+    toFlag,
+    upRamp
+} from './works-play.ts';
 
 beforeAll(() => initPhysics());
 
@@ -65,12 +85,12 @@ const MEASURED = {
     /** The Valley, stage by stage: game time and litres lost from pickup to flag (the summit: poured). */
     valley: [
         { s: 33, lost: 1.21 }, // spilt as it is lifted off the stump and walked down to the flag
-        { s: 88, lost: 0 },
-        { s: 208, lost: 0 },
-        { s: 226, lost: 0 },
-        { s: 57, lost: 0 },
-        { s: 191, lost: 1.23 },
-        { s: 42, lost: 0 }
+        { s: 87, lost: 0 },
+        { s: 210, lost: 0 },
+        { s: 216, lost: 0 }, // the gorge built by input and nailed (gorgeByInput)
+        { s: 74, lost: 0 }, // the works by its winch (works-play.ts), for the crate stair's 57 s
+        { s: 204, lost: 0 }, // the crevasse by input, the bucket over it on the step-up (it spilt 1.23 L before)
+        { s: 43, lost: 0 }
     ]
 };
 const LOSS_MARGIN = 0.5;
@@ -445,74 +465,51 @@ describe('release playthroughs, solo, by input', () => {
         setDown();
         done(2);
 
-        // 3 the Gorge: TODO(#105a PR2) by input once Epic 5's gorge change is in epics-part-3 (a nailed
-        // cantilever from each rim to a beam on the pier, or the lever). Until then (dev only) D2's
-        // gorge is placed as foot-crossings.test builds it.
-        bridge(s, GORGE.u, ['beam-5', 'beam-6', 'beam-7']);
+        // 3 the Gorge: alone from the near side, Epic 5's lever with every piece nailed (gorgeByInput):
+        // a cantilever from the near rim, the pier beam laid from its tip and nailed to the pier, a beam
+        // from the pier beam onto the far rim nailed into it. (Nailed, the river's surge leaves it be.)
+        const gb = gorgeByInput(p, trace);
+        built.push(...gb.lines);
+        expect(gb.nails, `the gorge's nails (${gb.refusals.join(', ')})`).toEqual({
+            near: 4,
+            pier: 3,
+            toPier: 4,
+            far: 3
+        });
         pickUp();
-        walkRoad(CHECKPOINTS[3].u, GORGE.u, 0);
+        walkRoad(GORGE_AT.near - 3, GORGE.u, gb.t);
+        go(at(GORGE_AT.near - 2.2, gb.t), 'lined up on the gorge bridge', 0.06, 0.4);
+        const beyond = at(GORGE_AT.far + 2, gb.t);
+        p.lookAt(beyond.x, s.player.y + EYE_HEIGHT, beyond.z, 30);
+        walkRoad(CHECKPOINTS[3].u, GORGE.u, gb.t);
         setDown();
         done(3);
 
-        // 4 the Old Industrial Works: TODO(#105a PR2) by input with the winch once Epic 9's winch-only
-        // Works is in epics-part-3. Until then (dev only) the crate stair is placed.
-        const su = WALL.u - 0.42;
-        for (const [n, u, t, level] of [
-            [0, su - 0.5, 0, 0],
-            [1, su, 0, 0],
-            [2, su, 0, 1],
-            [3, su, 1, 0]
-        ] as const) {
-            const w = at(u, t);
-            s.physics.place(byName(`crate-${n}`).id, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z));
-        }
-        p.step({}, 60);
+        // 4 the Old Industrial Works, by its winch (Epic 9, #86), alone, as works-winch.test plays it
+        // (works-play.ts): the bucket carried to the works and set aside, the lowered hook taken and
+        // hooked into the skid, up the operator's steps, cranked up into a ramp and let go, down it, and
+        // the bucket up it to the flag
         pickUp();
-        walkRoad(su - 3);
-        go(at(su - 2.1, 1), 'into the lower yard by the crates', 0.15, 0.4);
-        const up = at(su + 2, 1);
-        p.lookAt(up.x, s.player.y + EYE_HEIGHT, up.z, 30);
-        const cw = at(su, 1);
-        p.lookAt(cw.x, WALL.low + 1, cw.z, 20);
-        const by = at(su - 0.95, 1);
-        p.walkTo(by.x, by.z, 0.15, 600, 0.3);
-        p.lookAt(cw.x, WALL.low + 1, cw.z, 20);
-        p.step({}, 40);
-        p.step({ grab: true });
-        for (let i = 0; i < 150 && s.physics.heldIdOf(0) >= 0; i++) p.step();
-        p.step({}, 30);
-        expect(s.bucket.pose.p.y, 'on the crate').toBeGreaterThan(WALL.low + 0.45);
-        for (const [u, y] of [
-            [su - 0.5, WALL.low + 0.5],
-            [su, WALL.low + 1],
-            [WALL.u + 0.3, WALL.high]
-        ] as const) {
-            const w = at(u, 0);
-            for (
-                let i = 0;
-                i < 200 &&
-                !(Math.abs(routeU(s.player.x, s.player.z) - u) < 0.15 && s.player.y > y - 0.05 && s.player.grounded);
-                i++
-            ) {
-                const dx = w.x - s.player.x;
-                const dz = w.z - s.player.z;
-                p.yaw = Math.atan2(-dx, -dz);
-                p.step({
-                    moveZ: Math.min(0.6, Math.hypot(dx, dz) * 2),
-                    jump: s.player.grounded && s.player.y < y - 0.2 && i % 10 === 0
-                });
-            }
-            p.step({}, 20);
-        }
-        expect(s.player.y, 'on top of the wall').toBeGreaterThan(WALL.high);
-        const edge = at(WALL.u + 0.2, 0.8);
-        p.walkTo(edge.x, edge.z, 0.15, 600, 0.3);
-        expect(p.grabBucket(), 'reached from the top of the wall').toBe(true);
-        p.step({}, 60);
-        const flag4 = at(CHECKPOINTS[4].u, CHECKPOINTS[4].t);
-        p.lookAt(flag4.x, s.player.y + EYE_HEIGHT, flag4.z, 30);
-        go(flag4, 'to the upper-yard flag', 0.5, 0.5);
-        setDown();
+        walkRoad(WAIT.u - 3);
+        const a = new Actor(s);
+        a.yaw = p.yaw;
+        a.pitch = p.pitch;
+        act(
+            a,
+            (function* () {
+                yield* setAside(a);
+                yield* takeHook(a);
+                yield* hookSkid(a);
+                yield* climbStair(a);
+                yield* crankUp(a);
+                yield* downRamp(a);
+                yield* worksPickUp(a);
+                yield* upRamp(a);
+                yield* toFlag(a);
+            })()
+        );
+        p.yaw = a.yaw;
+        p.pitch = a.pitch;
         done(4);
 
         // 5 Mountain Approach: the crevasse alone from the near side, as Epic 5 means it (D2): beam-9
@@ -527,10 +524,8 @@ describe('release playthroughs, solo, by input', () => {
         expect(fb - BEAM_HALF.x, `${cv.lines[1]}: on the near beam's tip`).toBeLessThan(tip - 0.15);
         expect(fb + BEAM_HALF.x, `${cv.lines[1]}: on the far rim`).toBeGreaterThan(CREVASSE_AT.far + 0.15);
         pickUp();
-        // TODO(#105a PR2): at a walk, a beaver with the bucket can't yet step up onto the cantilever's
-        // back end (nailed 0.19-0.22 m up, pivoting on the edge's lip): the autostep wants moveZ >= 0.7
-        // for 0.19 m and a full walk for 0.22 m. Epic 5's controller step-up (0.26 m with the bucket, at
-        // any walking speed) fixes it; this crossing is re-measured across both droops once it lands.
+        // (the cantilever's back end lies 0.19-0.22 m over the rim, pivoting on the edge's lip: the
+        // bucket goes up onto it at this walk on the controller's step-up, 0.26 m with the bucket, #180)
         walkRoad(CREVASSE_AT.near - 3, CREVASSE.u, cv.t);
         // lined up on the beams' line (0.2 m wide) before stepping on
         go(at(CREVASSE_AT.near - 2.2, cv.t), 'lined up on the crevasse bridge', 0.06, 0.4);

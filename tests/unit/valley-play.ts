@@ -223,6 +223,8 @@ export interface LayOptions {
     lower?: number;
     /** Keep hold of it at the end (to nail it), rather than let it down. */
     keep?: boolean;
+    /** The view's pitch it is carried at, once taken again (over a span already built: 0.25 unless given). */
+    carryPitch?: number;
 }
 
 /**
@@ -335,7 +337,7 @@ export function layBeam(
             continue;
         }
         // (over a span already built, held high: low, its far end butts into the laid beams)
-        ease(pl, pl.yaw, approach < gap[0] - 3.5 ? 0.25 : CARRY_VIEW_PITCH, 40);
+        ease(pl, pl.yaw, approach < gap[0] - 3.5 ? (opts.carryPitch ?? 0.25) : CARRY_VIEW_PITCH, 40);
         pl.step({}, 30);
         square();
         for (let i = 0; i < 240 && held() && Math.abs(at().t - t) > 0.03; i++)
@@ -553,4 +555,195 @@ export function crevasseByInput(
     }
     // (the line the near beam lies on now it is nailed: it settles a little from where it was held)
     return { t: ut(s.entities.find((x) => x.name === near)!.pose.p).t, lines, nearNails, farNails: fn, refusals };
+}
+
+/** The gorge's edges and pier (u) where the road (t) crosses it. */
+export const GORGE_AT = (() => {
+    const t = roadT(GORGE.u);
+    const gu = GORGE.u + 1.2 * Math.sin(0.06 * t);
+    return { t, gu, near: gu - GORGE.hw, far: gu + GORGE.hw };
+})();
+
+/**
+ * The gorge by input, alone from the near side: a chain of three beams, each nailed (Epic 5's lever,
+ * #54, laid from the near rim):
+ * 1. `near` held out 2.55 m over the near span by its back end, let down onto the rim at a steep
+ *    view and nailed to the rock with 4 nails half a metre apart (the blow that lets go of it, one
+ *    more by its back end, two by the edge from on it): it carries a beaver with a beam at its tip;
+ * 2. `pier` carried out along it and let down across the pier with its near end 0.3 m onto the
+ *    tip, nailed through that end into the tip (3), then to the pier from on it (4; the pier takes
+ *    nails, the owner's ruling): out past the pier a beaver with a beam would turn it off the tip;
+ * 3. `far` carried out over both and let down from 0.4 m onto the pier beam's far end onto the far
+ *    rim, and nailed through its near end into the pier beam (beam to beam, 3).
+ * Then back off it all to the near rim. Returns the line the beams lie on, and the nails.
+ */
+export function gorgeByInput(
+    pl: Player,
+    trace?: (line: string) => void,
+    near = 'beam-6',
+    pier = 'beam-5',
+    far = 'beam-7'
+): {
+    t: number;
+    lines: string[];
+    nails: { near: number; pier: number; toPier: number; far: number };
+    refusals: string[];
+} {
+    const s = pl.s;
+    const G = GORGE_AT;
+    const lines: string[] = [];
+    const refusals: string[] = [];
+    const id = (name: string) => s.entities.find((x) => x.name === name)!.id;
+    const uOf = (name: string) => ut(s.entities.find((x) => x.name === name)!.pose.p).u;
+    const log = (l: string) => {
+        lines.push(l);
+        trace?.(l);
+    };
+    const where = (what: string) => {
+        const nb = s.entities.find((x) => x.name === near)!.pose.p;
+        trace?.(
+            `gorge ${what}: player u ${ut(pl.p).u.toFixed(2)} y ${pl.p.y.toFixed(2)}, falls ${s.progress.falls}, ${near} at u ${ut(nb).u.toFixed(2)} y ${nb.y.toFixed(2)}, ${pier} at u ${uOf(pier).toFixed(2)} y ${s.entities.find((x) => x.name === pier)!.pose.p.y.toFixed(2)}`
+        );
+    };
+    /** Stands on the line `t` at u, facing up the road, looking down at `pitch`. */
+    const standAt = (u: number, t: number, pitch: number) => {
+        ease(pl, yawUT(1, 0), pitch, 20);
+        for (let i = 0; i < 360 && Math.abs(ut(pl.p).u - u) > 0.04; i++)
+            pl.step({
+                moveZ: Math.max(-0.3, Math.min(0.3, (u - ut(pl.p).u) * 1.5)),
+                moveX: Math.max(-0.2, Math.min(0.2, (t - ut(pl.p).t) * 1.5))
+            });
+        pl.step({}, 20);
+    };
+    // 1 the near cantilever, 2.55 m out (0.65 m of it on the rim)
+    const b6 = layBeam(pl, near, [G.near, G.far], G.t, trace, G.near - 3.5, {
+        mid: G.near + 2.55 - BEAM_HALF.x,
+        lower: -1.48,
+        keep: true
+    });
+    log(b6.line);
+    const n0 = s.joints.graph.nailCount;
+    pl.step({ action: ACTION_NAIL });
+    const first = s.joints.graph.nailCount - n0;
+    refusals.push(first ? 'none' : 'first blow refused');
+    pl.step({}, 10);
+    // (stood on its back end where it was held: back off it onto the rim, just behind that end, and
+    // nail it by that end, looking steeply down; then from on it, out over the edge, looking back down,
+    // the rest by the edge. One connection takes 4 nails, and holds a turn by their spread: half a
+    // metre apart, it carries a beaver with a beam out at its tip.)
+    const back = uOf(near) - BEAM_HALF.x;
+    standAt(back - 0.3, b6.t, -1.2);
+    const r6 = nailAt(
+        pl,
+        id(near),
+        [
+            [back + 0.06, b6.t + 0.05],
+            [back + 0.06, b6.t - 0.05],
+            [back + 0.12, b6.t + 0.05],
+            [back + 0.12, b6.t - 0.05]
+        ],
+        Math.max(0, 2 - first)
+    );
+    standAt(G.near + 0.15, b6.t, -1.2);
+    const r6b = nailAt(
+        pl,
+        id(near),
+        [
+            [G.near - 0.08, b6.t + 0.05],
+            [G.near - 0.08, b6.t - 0.05],
+            [G.near - 0.14, b6.t + 0.05],
+            [G.near - 0.14, b6.t - 0.05],
+            [G.near - 0.2, b6.t + 0.05],
+            [G.near - 0.2, b6.t - 0.05]
+        ],
+        4 - first - r6.nails
+    );
+    refusals.push(...r6.refusals, ...r6b.refusals);
+    const nearNails = first + r6.nails + r6b.nails;
+    const tip = uOf(near) + BEAM_HALF.x;
+    log(`${near}: ${nearNails} nails, ${(G.near - back).toFixed(2)} m on the rim, its tip at u ${tip.toFixed(2)}`);
+    where('near beam nailed');
+    pl.step({}, 30);
+    // 2 the pier beam, carried out along it and let down across the pier, its near end 0.3 m onto the
+    // tip; nailed through that end into the tip (beam to beam), from the near beam
+    const b5 = layBeam(pl, pier, [tip, G.far], b6.t, trace, G.near - 4.5, { mid: tip - 0.3 + BEAM_HALF.x });
+    log(b5.line);
+    where('pier beam let down');
+    const o5 = (tip + uOf(pier) - BEAM_HALF.x) / 2;
+    standAt(o5 - 0.35, b6.t, -1.0);
+    where('stood to nail the pier beam');
+    const r5 = nailAt(
+        pl,
+        id(pier),
+        [
+            [o5, b5.t + 0.04],
+            [o5, b5.t - 0.04],
+            [o5 - 0.09, b5.t + 0.04],
+            [o5 - 0.09, b5.t - 0.04],
+            [o5 + 0.09, b5.t + 0.04],
+            [o5 + 0.09, b5.t - 0.04]
+        ],
+        3
+    );
+    refusals.push(...r5.refusals);
+    log(
+        `${pier}: ${r5.nails} nails into ${near}'s tip (${r5.refusals.join(' ')}), its middle ${(uOf(pier) - G.gu).toFixed(2)} m from the pier's`
+    );
+    // and to the pier, from on it just short of the pier, looking steeply down (out past the pier a
+    // beaver with a beam turns it about the pier, and its end lifts off the tip)
+    standAt(G.gu - 0.45, b5.t, -1.2);
+    const rp = nailAt(
+        pl,
+        id(pier),
+        [
+            [G.gu - 0.07, b5.t + 0.05],
+            [G.gu - 0.07, b5.t - 0.05],
+            [G.gu + 0.07, b5.t + 0.05],
+            [G.gu + 0.07, b5.t - 0.05],
+            [G.gu, b5.t + 0.05],
+            [G.gu, b5.t - 0.05]
+        ],
+        4
+    );
+    refusals.push(...rp.refusals);
+    log(`${pier}: ${rp.nails} nails into the pier (${rp.refusals.join(' ')})`);
+    where('pier beam nailed to the pier');
+    // 3 the far beam, from 0.4 m onto the pier beam's far end onto the far rim
+    const pend = uOf(pier) + BEAM_HALF.x;
+    const b7 = layBeam(pl, far, [pend, G.far], b5.t, trace, G.near - 4.5, {
+        mid: pend - 0.4 + BEAM_HALF.x,
+        carryPitch: 0.1
+    });
+    log(b7.line);
+    where('far beam laid');
+    const o = (pend + uOf(far) - BEAM_HALF.x) / 2;
+    standAt(o - 0.35, b5.t, -1.0);
+    const r7 = nailAt(
+        pl,
+        id(far),
+        [
+            [o, b7.t + 0.04],
+            [o, b7.t - 0.04],
+            [o - 0.09, b7.t + 0.04],
+            [o - 0.09, b7.t - 0.04],
+            [o + 0.09, b7.t + 0.04],
+            [o + 0.09, b7.t - 0.04]
+        ],
+        3
+    );
+    refusals.push(...r7.refusals);
+    log(
+        `${far}: ${r7.nails} nails into ${pier} (${r7.refusals.join(' ')}), on the far rim ${(uOf(far) + BEAM_HALF.x - G.far).toFixed(2)} m`
+    );
+    // back off it all onto the near rim, facing on
+    for (let i = 0; i < 60 * 30 && ut(pl.p).u > G.near - 1.5; i++) {
+        pl.yaw = yawUT(1, 0);
+        pl.step({ moveZ: -0.35, moveX: Math.max(-0.2, Math.min(0.2, (b6.t - ut(pl.p).t) * 1.5)) });
+    }
+    return {
+        t: ut(s.entities.find((x) => x.name === near)!.pose.p).t,
+        lines,
+        nails: { near: nearNails, pier: r5.nails, toPier: rp.nails, far: r7.nails },
+        refusals
+    };
 }
