@@ -65,6 +65,8 @@ import { SmoothRenderer } from './render/smooth-renderer.ts';
 import { VoxelClient } from './render/voxel-pipeline.ts';
 import type { LaneSpec } from './render/voxel-pipeline.ts';
 import { VoxelRenderer } from './render/voxel-renderer.ts';
+import { shareWaterShadows } from './render/water-shadows.ts';
+import type { WaterCameras } from './render/water-shadows.ts';
 import { WinchRope } from './render/winch-rope.ts';
 import { CELEBRATION, celebrationAt } from './sim/celebration.ts';
 import { FAST_CATCHUP_STEPS, FixedStepClock, SIM_DT, SIM_HZ, VOXEL_RATES, VoxelClock } from './sim/clock.ts';
@@ -181,6 +183,13 @@ function goToLevel(id: string, extra: Record<string, string> = {}): void {
 }
 const terrainHeight = level.terrainHeight;
 const scene = await createLabScene(canvas, initialQuality, level);
+// the water's cameras sample the main camera's sun shadows instead of drawing their own (#24), with
+// one view only (each player's camera draws its own cascades, into the same shadow map);
+// ?planarShadows=engine keeps the engine default (each camera its own), for debugging
+const waterShadows = shareWaterShadows(scene.app, [scene.water as unknown as WaterCameras], scene.sun.light!, {
+    active: () => scene.views === 1
+});
+if (params.get('planarShadows') === 'engine') waterShadows.enabled = false;
 const { app, camera } = scene;
 
 // ------------------------------------------------------------------------------------- voxel world
@@ -1195,6 +1204,7 @@ function applyViews(): void {
     state.players = n;
     if (n > 1 && state.mode !== 'firstPerson') setMode('firstPerson', false);
     scene.setViews(n);
+    applyWater();
     document.body.classList.toggle('split', n > 1);
     for (let k = 2; k <= MAX_VIEWS; k++) document.body.classList.toggle(`views-${k}`, n === k);
     layoutViewHud();
@@ -1322,9 +1332,10 @@ function toSpawn(): void {
     clock.reset(sim.tick);
 }
 
+/** The water's settings; in split screen it reflects the sky and has no refraction (setViews). */
 function applyWater(): void {
-    scene.water.reflectionSource = state.reflection ? 'planar' : 'sky';
-    scene.water.refraction = state.refraction;
+    scene.water.reflectionSource = state.reflection && !scene.split ? 'planar' : 'sky';
+    scene.water.refraction = state.refraction && !scene.split;
     scene.water.textureScale = state.reflectionScale;
 }
 
@@ -3038,6 +3049,11 @@ window.__riverLab = {
         };
     },
     dynamicHash: () => pipeline.query<number>('hash'),
+    /** The water cameras sharing the main camera's sun shadows (#24): set `on` to switch it (tests). */
+    waterShadows: (on?: boolean) => {
+        if (on !== undefined && waterShadows.installed) waterShadows.enabled = on;
+        return { installed: waterShadows.installed, enabled: waterShadows.enabled, reason: waterShadows.reason };
+    },
     /**
      * Every dynamic unit on every lattice, with the names of the objects it holds cells of
      * ('particles' for the particle cells; none for an emptied unit waiting to be freed).
