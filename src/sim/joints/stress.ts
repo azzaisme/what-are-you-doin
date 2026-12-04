@@ -36,6 +36,7 @@ const FRICTION_PREFERENCE = 1000;
 const MIN_REACH = 0.02;
 /** A folded contact counts as the pieces pressing there from this share of the strongest one. */
 const BEARING_SHARE = 0.1;
+
 /** Friction of the faces a joint presses together (timber on timber or stone, static). */
 export const FRICTION = 0.5;
 /** The time a connection's load is averaged over, for what it carries asleep (s). */
@@ -341,6 +342,7 @@ export class StressMeter {
         for (const id of [...this.loads.keys()]) if (!this.graph.get(id)) this.loads.delete(id);
         for (const id of [...this.mean.keys()]) if (!this.graph.get(id)) this.mean.delete(id);
         for (const id of [...this.drift.keys()]) if (!this.graph.get(id)) this.drift.delete(id);
+
         // asleep, a connection carries what it carried on average as it came to rest (its last
         // step alone may be a settling wobble: a cantilever that slept on one read 11 % short)
         for (const c of this.graph.connections()) {
@@ -590,13 +592,16 @@ export class StressMeter {
                 a ? support(nearestCollider(a.colliders, P), P, ul) : 0,
                 other ? support(other, P, ul) : Infinity
             );
-            // where the pieces really press. In a loop of nailed pieces (a span nailed at both
-            // ends, one of them a lap into another beam) the solve can give the moment the opposite
-            // sign to the physics: it tipped a lap onto its tip edge, 4 cm from the nails (7.1 kN
-            // of withdrawal under one beaver), with the tip lifted 12 mm clear and the pieces
-            // bearing at the lap's other edge, 0.26 m away. Pressed together only the other way,
-            // they pry about the furthest point they press at there (ADR 0017).
-            const pressed = this.bearings.get(c.id);
+            // where the pieces really press, timber to timber. In a loop of nailed pieces (a span
+            // nailed at both ends, one of them a lap into another beam) the solve can give the moment
+            // the opposite sign to the physics: it tipped a lap onto its tip edge, 4 cm from the nails
+            // (7.1 kN of withdrawal under one beaver), with the tip lifted 12 mm clear and the pieces
+            // bearing at the lap's other edge, 0.26 m away. Pressed together only the other way, they
+            // pry about the furthest point they press at there (ADR 0017). Not into stone: measured
+            // pivoting on the right side, and a wheel knocking an anchored beam's end for a tick, read
+            // as a bearing behind its nails, cracked the yard's underbuilt bridge at once (132 kN).
+            const pressed = c.b === GROUND ? undefined : this.bearings.get(c.id);
+            let far = 0;
             if (pressed && pressed.length > 0) {
                 let most = 0;
                 for (const q of pressed) most = Math.max(most, q.jn);
@@ -608,8 +613,9 @@ export class StressMeter {
                     ahead = Math.max(ahead, s);
                     behind = Math.max(behind, -s);
                 }
-                if (ahead <= MIN_REACH && behind > MIN_REACH) reach = Math.min(NAIL.faceReach, behind);
+                if (ahead <= MIN_REACH && behind > MIN_REACH) far = behind;
             }
+            if (far > 0) reach = Math.min(NAIL.faceReach, far);
         }
         let pull: number;
         let moment: number;

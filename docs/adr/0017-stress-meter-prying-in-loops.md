@@ -41,7 +41,7 @@ Joints to stone, in the probes, pivot on the right side.
 
 ## Decision
 
-A connection's prying edge must be one its pieces actually press on.
+For a joint between two pieces of timber, the prying edge must be one its pieces actually press on.
 
 - **The contacts.** The contacts folded into a connection in a step are kept (`bearings`), with their
   impulses.
@@ -51,7 +51,13 @@ A connection's prying edge must be one its pieces actually press on.
   contact's impulse.
     - The lever is the distance to that point, up to `NAIL.faceReach`.
     - The moment's size stays what the solve gave; only the edge comes from the physics.
-- **With no folded contacts at all:** the geometric rule stands as it was.
+- **With no folded contacts:** the geometric rule stands as it was.
+- **Joints into stone keep the geometric rule.** The probes measured them pivoting on the right side.
+  Applied to them, the rule cracked the yard's underbuilt bridge at once:
+    - the ute's front wheels knocked its anchored beams' ends for one tick;
+    - the only contact that tick was behind the nails, 0.088 m away;
+    - that read as 132 kN of withdrawal (utilization 16.6), an impact crack;
+    - so the bridge broke after the 0.5 s floor, not after its 1.47–2.38 s of creaking.
 
 ## Alternatives
 
@@ -59,6 +65,9 @@ A connection's prying edge must be one its pieces actually press on.
   they were nailed). More general, but it changes the solve itself. Parked.
 - **(c) Leave it, and teach "don't nail a span down into an anchored pier beam."** Rejected: it would
   teach around a meter error.
+- **Hysteresis on the edge across a few steps** (a wheel's one-tick knock ignored) was tried
+  alongside. Once joints into stone were left out, nothing in the suite needed it: a run of one step
+  passed the same. So it isn't there, untested.
 - **The nails holding such a moment as a moment** (the meter's rule for a joint with no face to tip
   onto) was tried first. It read stricter than the faces do: the yard bridge's idle utilization 0.49
   against its 0.275 bound, creep and loose-load rows over their bounds. Rejected.

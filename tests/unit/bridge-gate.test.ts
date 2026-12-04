@@ -29,6 +29,13 @@ beforeAll(() => initPhysics());
  */
 const RUN_UP = 6;
 
+/**
+ * The underbuilt bridge creaks at least this long (s) before it gives way under the ute: the yard
+ * teaches the creak as the warning. Measured 1.47 to 2.38 s over the five variations, 1.62 asleep
+ * first; a wheel's knock read as a new bearing edge once cracked it at the 0.5 s floor (ADR 0017).
+ */
+const UNDERBUILT_CREAK = 1.0;
+
 const yawOf = (q: { x: number; y: number; z: number; w: number }) =>
     Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
 
@@ -332,6 +339,8 @@ describe('the gate: an underbuilt bridge fails every time, a proper one holds ev
             expect(under.kinds[0], v.name).toBe('creak');
             expect(under.kinds, v.name).toContain('break');
             expect(under.tell, v.name).toBeGreaterThanOrEqual(BREAK.tell - 1e-9);
+            // and not cracked at once by the wheels' knock: a creak a player can act on
+            expect(under.tell, `${v.name}: creaks for a while first`).toBeGreaterThanOrEqual(UNDERBUILT_CREAK);
             expect(under.reached, v.name).toBe(false);
             expect(under.uteY, v.name).toBeLessThan(YARD_Y - 0.3);
             expect(under.clamps, v.name).toBe(0);
@@ -383,6 +392,7 @@ describe('the gate: a bridge that has fallen asleep holds, or gives way, as one 
         expect(u.kinds[0]).toBe('creak');
         expect(u.kinds).toContain('break');
         expect(u.tell).toBeGreaterThanOrEqual(BREAK.tell - 1e-9);
+        expect(u.tell, 'creaks for a while first').toBeGreaterThanOrEqual(UNDERBUILT_CREAK);
         expect(u.reached).toBe(false);
         expect(u.uteY).toBeLessThan(YARD_Y - 0.3);
     }, 900_000);
