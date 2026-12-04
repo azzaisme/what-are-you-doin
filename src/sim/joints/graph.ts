@@ -35,8 +35,11 @@ export const NAIL = {
     anchorSite: 0.5,
     /** Nails per connection: more spread the load, up to this many. */
     maxPerJoint: 4,
-    /** Nails in the whole world (bounded network state). */
-    maxTotal: 64,
+    /**
+     * Nails in the whole world. Settled nails cost nothing on the wire since NET_PROTOCOL 4 (they are
+     * ack-listed); what bounds this is a late joiner's catch-up and the joints' step cost.
+     */
+    maxTotal: 160,
     /**
      * Shear capacity of one nail (N), and its withdrawal capacity (N), for a calibrated break
      * (#49): an 8 mm x 300 mm spike in C24 softwood (rho_k 350 kg/m3), characteristic values of

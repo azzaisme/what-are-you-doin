@@ -30,6 +30,110 @@
 - **Out of the ground**, against the particle unit: shadows off, yard-0 9 pixels and yard-1 137; the rest 0. Most change by 1 level (8 of 9 in yard-0, 135 of 137 in yard-1); 3 change visibly (by 72, 76 and 71), the particles sunk into the ground now drawn as ground. All but one are pixels the particles draw (a capture with no particles is the mask: `compare <unit> <ground> --order <no particles>`); the one more is 1 level in one channel, 1 pixel from a particle. `docs/screenshots/render-units/particles-in-ground-yard-1.png` and `…-yard-0.png`: before, after, and a map (yellow: particle pixels; red: changed, on a particle; blue: changed elsewhere). Shadows on: 1 and 2 pixels, in shadow pixels.
 - Both commits' builds, captured twice without shadows, are identical to themselves.
 
+## Release checks: nothing piles up over long sessions, and the grid holds in the Valley and split screen (2026-12-03, Epic 10, #105)
+
+What has to pass before a release now has a map: `docs/releasing.md`, "Release checks", lists
+each check with its test. New ones:
+
+**Ten minutes, four players, nothing piles up** (`tests/unit/soak.test.ts`), in the yard and in the
+Valley: walking, sprinting, jumping, grabbing and throwing by their commands every tick.
+
+- Physics bodies (the game's and Rapier's), colliders and entities stay exactly what they were.
+- The JS heap after a forced collection: +0.8 % (yard) and +0.6 % (Valley) from minutes 1–2 to the
+  last two, against a 10 % limit that catches a leak of about 6 KB a second.
+- The yard is also hosted, with a guest that acknowledges. In ten minutes 12,000 snapshots reached
+  it, and the host's history stayed bounded: the snapshot times kept for measuring lag, the listings
+  kept for acknowledgements (the entities' and the nails'), the acks and the recent messages.
+- The game's messages and the hazards' outcomes grow only with what happens (about 15 and 0.2 a
+  minute here, each held under 60): they are read by position and kept whole on purpose.
+- The playtest log keeps at most 4000 entries, however long the session.
+- Each bound fails when what keeps it is taken out (the host's lag window never pruned, the
+  acknowledgement listings never dropped, the nails' listings never dropped, the log's cap removed,
+  a hazard outcome every tick), and
+  so do a planted heap leak and a collider that's never removed.
+
+**The same in the browser** (`tests/e2e/release-checks.spec.ts`): ten minutes in the yard, two
+players in split screen. Voxel objects, bodies and entities stay the same
+(35, 23 and 142 at e37cf71). Render units went 70 to 62 with none waiting out their
+2 s (at most 142 on the way), and the heap went 101.5 to 98.9 MB (the median of minutes 3-4
+against 8-9).
+
+- This soak found the render-unit leak fixed in #161 (units kept wherever anything had ever moved).
+- It catches a leak above about 100 KB a second (a planted 240 KB/s one fails it); the unit soak
+  above is the fine one.
+
+**The 10 cm grid, where it hadn't been checked:** every vertex on the grid in the Valley as it
+streams in at all six stage starts, and in split screen in two, three and four views with the
+players moving. With meshes 3 cm off the grid in split screen, 346,560 vertices fail.
+
+`npm test` is 1482 tests in 162 files and takes 25 m 24 s here, against 24 m 45 s before
+this change: the unit soak adds under a minute.
+
+## Nails on the wire one by one: settled nails cost nothing, and a level may have 160 (2026-12-03, Epic 10, NET_PROTOCOL 4)
+
+Epic 5's Valley crossings need more nails than the network allowed. Until now the host sent its
+whole nail graph whenever it changed, and the room kept it in every update: about 14.5 bytes a nail,
+all the time, which capped a level at 64 nails. A full Valley run at proper builds needs about 66–82
+(the culvert 34, the creek 8–12, the gorge 16, the crevasse 8–12), and structures stay built through
+checkpoints.
+
+**Now each nail is sent like a moving piece** (`src/net/nail-sync.ts`, protocol 4):
+
+- A nail is listed until every guest has acknowledged it in its current state (where it is, and
+  how hard it's working). **A settled structure costs nothing:** with 160 nails and two guests, the
+  nail bytes went 1645, 449, then 0 from the third update on.
+- **A break or a strain change reaches every guest that has the nail the next update**, ahead of
+  everything else, even while another guest is still catching up (that one gets the nail later,
+  with its strain). A whole structure collapsing at once (34 nails gone, the 120 around it groaning,
+  in one tick) took 435 bytes, and the update stayed inside the room's 4 KiB with every piece
+  moving (4042 bytes).
+- **A late joiner gets its nails nearest first**, from a share of each update kept for nails (520
+  bytes) while the pieces catch up too: 152 nails in 4 updates (40, 80, 121, 152) with every piece
+  moving. Until then it only misses some nail heads: guests run no physics, and nothing else on a
+  guest uses nails.
+- **Whatever a guest does, what's sent stays bounded.** A guest that acknowledges nothing for 20 s
+  (a frozen tab, a page that left, a peer that never answers) is dropped, and starts again from
+  nothing when it's back (the host tells it). 20 s is a round trip, so a slow but healthy connection
+  is never dropped: at 1.5–1.8 s each way with a tenth of updates lost, a guest went 60 s without a
+  reset and never lacked a nail. The host remembers 20 s of its lists to match acknowledgements
+  against, so at 3.5–3.8 s each way, with a joint replaced every 2 s for 3 minutes, every
+  acknowledgement still counted: no reset, at most 16 gone nails waiting, and nothing listed once it
+  settled. Gone nails wait only for the guests still known, never more than
+  256 of them, so nail ids stay below 576 and can't run out. With a peer that never acknowledges and
+  1,600 nails made and broken, 256 waited (the cap) and the pieces kept at least 2,228 bytes of each
+  update (before this, 27).
+- **No ghost nails.** A guest the host loses for a moment keeps what it had and is sent the breaks it
+  missed. A guest whose host went missing asks for everything again, and a new page under an old
+  name is told apart. While a guest is starting again, gone nails wait for it too (it may pick up
+  nails sent to another guest meanwhile), for 20 s at most: a guest that hasn't confirmed by then is
+  made to start again, and nothing more waits for it until it has.
+- **Restarting the level while online** used to stall guests until the restarted game's clock
+  passed where it had been (they dropped every update as old). A restart is now a new run: guests
+  start their updates and nails again at once, even after two restarts a moment apart.
+- **The worst case still fits:** 160 nails no guest ever acknowledges, every piece moving, the
+  longest messages and eight players: 4039 of 4096 bytes, and no piece waits more than 2 updates.
+  Under the most must-sends there can be (256 gone nails and a strain change on all 160 at once), the
+  audit measured a piece waiting 4.
+- Ids are reused once every guest knows a nail is gone: after 70,000 nails made and broken, the
+  highest id was 47.
+- **The limit is now 160 nails** (`NAIL.maxTotal`). The Valley's whole simulation step with 160
+  nails settled (44 planks and beams laid by the spawn and nailed down by the hammer): 1.2–1.45 ms,
+  against 0.8–1.05 ms with the same pieces loose (+0.2 to +0.6 ms over four runs). Physics and
+  joints alone, 40 planks with four nails each: 0.37–0.48 ms against 0.08–0.11 ms.
+- An older version's game is refused, as before.
+
+The first version was audited and failed on two of these: a guest that never acknowledged made gone
+nails pile up until the pieces had no room left, and a guest the host lost for a moment could keep
+nails that had broken. The re-audit failed the fix on two more: a guest the host lost for a moment
+after it had once started again ended with no nails at all, and a 3 s limit dropped slow but healthy
+guests over and over. Each new test fails with what it guards taken out (among them
+acks ignored, gone nails freed early, a quiet guest never dropped, no cap on gone nails, a strain
+owed only when every guest has the nail, a restart not starting a new run, a guest starting again on
+any change of its generation, a 3 s limit, and an acknowledgement from before a restart counted).
+The third audit passed, with two follow-ups made since: the host kept only 6.4 s of lists to match
+acknowledgements against (a guest further away than that had every nail listed again and again),
+and the wait for a guest starting again renewed itself instead of ending (25 mutations in all).
+
 ## The Valley in fewer draws: whole tile columns (2026-12-03, Epic 10, #109)
 
 **What changed.** A static render unit on the near lattices is now a whole tile column: 6.4 m across and 51.2 m tall, from 12.8 m below the origin. Every level lies inside that, so a tile is one unit, at most three draws (one per surface class). Before, it was 3.2 m tall, three to four units a tile in the Valley. The far lattice's units are 25.6 m columns of the same height (they were 12.8 m tall). Code: `src/voxels/dirty.ts` (`STATIC_REGION`, `SLAB`, `collectDirty`), `src/workers/voxel-service.ts` (meshing a column, split-out slabs, unit bounds), `src/voxels/mesher.ts` (`skip`), `src/render/voxel-renderer.ts` (`setBounds`).
