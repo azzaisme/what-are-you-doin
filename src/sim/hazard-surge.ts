@@ -3,8 +3,10 @@
  * surges: a burst of water runs down the gorge's channel past the crossing and takes whatever loose
  * timber lies over it.
  *
- * - **Trigger:** a piece resting unheld over the gap at deck height (`SurgeSpec.span`) for
- *   SURGE.restS, then a seeded SURGE.delayS (+ up to delayJitterS). Through the director's budget
+ * - **Trigger:** a piece resting unheld over the gap at deck height (`SurgeSpec.span`), not nailed
+ *   into the ground (alone, or in a nailed group fastened to nothing: a bridge nailed down throughout
+ *   sets off no surge; a loose beam jammed in it does), for SURGE.restS, then a seeded
+ *   SURGE.delayS (+ up to delayJitterS). Through the director's budget
  *   (one hazard at a time, the quiet start and spells, the weather), SURGE.max a run, a cooldown
  *   between; not once the bucket is over.
  * - **Tell (SURGE.tellS):** a rumble from the outfall and its spray building (guests: the phase in
@@ -147,7 +149,12 @@ export class SurgeHazard {
     }
 
     /** How many unheld pieces rest over the gap now. */
-    resting(pw: PhysicsWorld, bucketId: number): number {
+    /**
+     * How many unheld pieces rest over the gap that aren't nailed into the ground: alone, or in a
+     * nailed group fastened to nothing (`group`: a piece nailed, through any others, to a rim's cap
+     * or the pier is fastened; one jammed between nailed work but itself loose is not).
+     */
+    resting(pw: PhysicsWorld, bucketId: number, group?: NailedGroup): number {
         let n = 0;
         for (const pb of pw.bodies.values()) {
             if (pb.kind !== 'dynamic' || !pb.enabled || !pb.grabbable || pb.id === bucketId) continue;
@@ -155,6 +162,7 @@ export class SurgeHazard {
             if (!this.spec.span(p.x, p.y, p.z)) continue;
             const v = pb.body.linvel();
             if (Math.hypot(v.x, v.y, v.z) > SURGE.restSpeed || pw.holders(pb.id) > 0) continue;
+            if (group?.(pb.id).anchored) continue;
             n++;
         }
         return n;
@@ -163,7 +171,7 @@ export class SurgeHazard {
     step(c: SurgeContext, canStart: boolean): void {
         const pw = c.physics;
         if (this.phase === SURGE_PHASE.idle && this.pending < 0) {
-            this.restTicks = this.resting(pw, c.bucketId) > 0 ? this.restTicks + 1 : 0;
+            this.restTicks = this.resting(pw, c.bucketId, c.group) > 0 ? this.restTicks + 1 : 0;
             if (
                 this.restTicks >= S(SURGE.restS) &&
                 this.count < SURGE.max &&
@@ -209,7 +217,15 @@ export class SurgeHazard {
         const dt = 1 / SIM_HZ;
         for (const pb of pw.bodies.values()) {
             const s = pb.shape;
-            if (pb.kind !== 'dynamic' || !pb.enabled || !s || pb.id === bucketId || pw.holders(pb.id) > 0) continue;
+            if (
+                pb.kind !== 'dynamic' ||
+                !pb.enabled ||
+                !pb.grabbable ||
+                !s ||
+                pb.id === bucketId ||
+                pw.holders(pb.id) > 0
+            )
+                continue;
             const b = pb.body;
             const t = b.translation();
             if (t.y - 4 > top) continue;

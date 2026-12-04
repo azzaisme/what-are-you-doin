@@ -27,10 +27,10 @@ import { SURGE, SURGE_ACTIVE_TEXT, SURGE_PHASE, SURGE_TELL_TEXT } from '../../sr
 import { HAZARD, packHazardNet, readHazardNet } from '../../src/sim/hazards.ts';
 import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
-import { washUpLots } from '../../src/sim/washup.ts';
-import { pose, quatRotate, vec3 } from '../../src/voxels/math.ts';
+import { shapeBox, washUpLots } from '../../src/sim/washup.ts';
+import { pose, quatFromAxisAngle, quatFromYawPitchRoll, quatMul, quatRotate, vec3 } from '../../src/voxels/math.ts';
 
-import { hammerAt } from './bridge-helpers.ts';
+import { FLAT_ALONG_Z, hammerAt } from './bridge-helpers.ts';
 import { ALONG_U, cantilever } from './crossing-helpers.ts';
 import { Player } from './play.ts';
 
@@ -46,6 +46,8 @@ const pierTop = WALL.low + 0.1;
 /** Epic 5's layout: the pier beam reaches 1.45 m out over each span; each cantilever meets it. */
 const OUT = GORGE.hw - GORGE.pierHalfU - (BEAM_HALF.x - GORGE.pierHalfU);
 const NAIL_FROM = 0.55;
+/** A plank laid flat across the route (its long axis along t). */
+const ACROSS_U = quatMul(quatFromYawPitchRoll(ROUTE_YAW + Math.PI / 2, 0, 0), FLAT_ALONG_Z);
 /** From the first tell to the washup, and the most the trigger and its delay take (ticks). */
 const SURGE_TICKS = S(SURGE.tellS + SURGE.pushS + SURGE.recedeS) + 2;
 const TO_TELL = S(SURGE.restS + SURGE.delayS + SURGE.delayJitterS) + 5;
@@ -243,6 +245,20 @@ function carryOver(s: LabSim): { over: boolean; furthest: number } {
 }
 
 /**
+ * By input, the beaver waits on the near rim a surge's whole span: none comes (a bridge nailed into the
+ * ground throughout sets off none). Then set-up: a loose plank laid across the deck over the pier, to
+ * bring one.
+ */
+function noSurgeThenPlank(s: LabSim, pl: Player): void {
+    for (let k = 0; k < TO_TELL + SURGE_TICKS; k++) pl.step();
+    expect(s.hazards.surge!.count, 'a bridge nailed down throughout sets off no surge').toBe(0);
+    const c = routeToWorld(gu, T);
+    const top = Math.max(...['beam-5', 'beam-6', 'beam-7'].map((n) => at(s, n).y)) + BEAM_HALF.z + 0.1;
+    s.physics.place(idOf(s, 'extra-plank-5'), pose(c.x, top, c.z, ACROSS_U));
+    for (let k = 0; k < 60; k++) pl.step();
+}
+
+/**
  * By input, the beaver stands on the near rim (stepping in place: it only waits) while the surge comes
  * and goes. Returns when it set off (tick of the tell) and the joints' peak utilization meanwhile.
  */
@@ -370,42 +386,72 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
         for (const a of left) expect(a.u, 'off the gorge, on the near bank').toBeLessThan(near - 1);
     });
 
-    it('the washup moves a nailed group together, as it lies; a piece alone lies as it was laid out', () => {
-        const s = new LabSim({ level: valleyLevel, hazards: false });
-        s.step(neutralCommand(0));
-        // set-up: two beams nailed one on the other, and a third alone, all down in the gorge
+    /** Set-up: two beams nailed one on the other, and a third alone, down in the gorge; settled. */
+    const downInTheGorge = (s: LabSim) => {
         const bed = routeToWorld(gu, T - 8);
-        const flat = ALONG_U;
         const y0 = WALL.low - 3;
-        s.physics.place(idOf(s, 'beam-5'), pose(bed.x, y0, bed.z, flat));
-        s.physics.place(idOf(s, 'beam-6'), pose(bed.x, y0 + 2 * BEAM_HALF.z + 0.005, bed.z, flat));
+        s.physics.place(idOf(s, 'beam-5'), pose(bed.x, y0, bed.z, ALONG_U));
+        s.physics.place(idOf(s, 'beam-6'), pose(bed.x, y0 + 2 * BEAM_HALF.z + 0.005, bed.z, ALONG_U));
         const lone = routeToWorld(gu - 1, T - 10);
-        s.physics.place(idOf(s, 'beam-7'), pose(lone.x, y0, lone.z, flat));
-        const lowY = (n: string) => at(s, n).y;
-        // (let them settle on the bed)
+        s.physics.place(idOf(s, 'beam-7'), pose(lone.x, y0, lone.z, ALONG_U));
         for (let k = 0; k < 120; k++) s.step(neutralCommand(s.tick + 1));
         let got = 0;
         for (let k = 0; k < 6 && got < 2; k++) {
             const p = routeToWorld(gu + 0.2 * (k - 2), T - 8);
             const before = nailCount(s);
-            hammerAt(s.joints, { x: p.x, y: lowY('beam-6') + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
+            hammerAt(s.joints, { x: p.x, y: at(s, 'beam-6').y + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
             if (nailCount(s) > before) got++;
         }
         expect(got, 'nailed (set-up)').toBe(2);
+    };
+    const groupOf = (s: LabSim) => (id: number) => {
+        const out = [id];
+        for (let k = 0; k < out.length; k++)
+            for (const c of s.joints.graph.connections()) {
+                const o = c.a === out[k] ? c.b : c.b === out[k] ? c.a : null;
+                if (o !== null && o >= 0 && !out.includes(o)) out.push(o);
+            }
+        return { ids: out, anchored: false };
+    };
+    /** The deepest any two of these pieces sink into each other (m; negative: into), from Rapier's contacts. */
+    const deepest = (s: LabSim, names: string[], others: string[]) => {
+        let d = Infinity;
+        for (const n of names)
+            for (const o of others) {
+                const b1 = s.physics.bodies.get(idOf(s, n))!;
+                const b2 = s.physics.bodies.get(idOf(s, o))!;
+                for (const c1 of b1.colliders)
+                    for (const c2 of b2.colliders)
+                        s.physics.world.contactPair(c1, c2, (m) => {
+                            for (let k = 0; k < m.numContacts(); k++) d = Math.min(d, m.contactDist(k));
+                        });
+            }
+        return d;
+    };
+    /** The lowest point of these pieces' shapes (m). */
+    const lowest = (s: LabSim, names: string[]) =>
+        Math.min(
+            ...names.map((n) => {
+                const b = s.physics.bodies.get(idOf(s, n))!;
+                return shapeBox(b.shape!, b.body.translation(), b.body.rotation()).min.y;
+            })
+        );
+
+    it('the washup moves a nailed group together, as it lies, where it clears what is put down there; 2 s on, nothing sinks into anything', () => {
+        const s = new LabSim({ level: valleyLevel, hazards: false });
+        s.step(neutralCommand(0));
+        downInTheGorge(s);
         const a0 = at(s, 'beam-5');
         const b0 = at(s, 'beam-6');
-        const ids = ['beam-5', 'beam-6', 'beam-7'].map((n) => idOf(s, n));
+        const names = ['beam-5', 'beam-6', 'beam-7'];
         const spots = VALLEY_HAZARDS.surge!.washup;
-        const group = (id: number) => {
-            const out = [id];
-            for (let k = 0; k < out.length; k++)
-                for (const c of s.joints.graph.connections()) {
-                    const o = c.a === out[k] ? c.b : c.b === out[k] ? c.a : null;
-                    if (o !== null && o >= 0 && !out.includes(o)) out.push(o);
-                }
-            return { ids: out, anchored: false };
-        };
-        const lots = washUpLots(s.physics, ids, spots, (y) => y < WALL.low - 1, group);
+        const lots = washUpLots(
+            s.physics,
+            names.map((n) => idOf(s, n)),
+            spots,
+            (y) => y < WALL.low - 1,
+            groupOf(s)
+        );
         expect(
             lots.map((l) => l.length),
             'the pair, then the lone beam'
@@ -417,18 +463,73 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
             Math.hypot(a.x - b.x - (a0.x - b0.x), a.y - b.y - (a0.y - b0.y), a.z - b.z - (a0.z - b0.z)),
             'as they lay'
         ).toBeLessThan(1e-4);
-        expect(Math.hypot(a.x - spots[0].x, a.z - spots[0].z), 'at the first spot').toBeLessThan(1e-4);
+        expect(Math.hypot(a.x - spots[0].x, a.z - spots[0].z), 'the pair at the first spot').toBeLessThan(1e-4);
+        // the lone beam: the first spot clear of the pair (the pair lies along the road, across the
+        // first row's spots)
         const c = at(s, 'beam-7');
-        expect(Math.hypot(c.x - spots[1].x, c.z - spots[1].z), 'the lone beam at the next').toBeLessThan(1e-4);
+        const k = spots.findIndex((w) => Math.hypot(c.x - w.x, c.z - w.z) < 1e-4);
+        console.log(`the washup: the pair at spot 0, the lone beam at spot ${k}`);
+        expect(k, 'on a spot').toBeGreaterThan(0);
+        // between the lots (the pair's own two beams, nailed one on the other, are one lot): as put
+        // down (a tick on, before the solver has pushed anything apart) and 2 s on
+        s.step(neutralCommand(s.tick + 1));
+        const d0 = deepest(s, ['beam-7'], ['beam-5', 'beam-6']);
+        for (let n = 0; n < 119; n++) s.step(neutralCommand(s.tick + 1));
+        const d = deepest(s, ['beam-7'], ['beam-5', 'beam-6']);
+        const own = deepest(s, ['beam-5'], ['beam-6']);
+        console.log(
+            `the washup: the deepest contact between the lots as put down ${d0 === Infinity ? 'none' : d0.toFixed(4)} m, 2 s on ${d === Infinity ? 'none' : d.toFixed(4)} m (within the nailed pair, ${own === Infinity ? 'none' : own.toFixed(4)} m, as it lay)`
+        );
+        expect(d0, 'no lot put down into another').toBeGreaterThanOrEqual(-0.01);
+        expect(d, 'nor sunk into one 2 s on').toBeGreaterThanOrEqual(-0.01);
     });
 
-    it('layout (1) with the pier beam nailed to the pier (1 nail) and the cantilevers 3 each: all of it holds, the nails well under their break', () => {
+    it('a nailed group washed up tilted: its lowest point, not its lowest middle, goes where a piece alone would have its own', () => {
+        const s = new LabSim({ level: valleyLevel, hazards: false });
+        s.step(neutralCommand(0));
+        downInTheGorge(s);
+        // set-up: the pair turned 25 degrees about the road (rigidly, nails and all), as if it lay on a slope
+        const lead = s.physics.bodies.get(idOf(s, 'beam-5'))!.body;
+        const o = { ...lead.translation() };
+        const tilt = quatFromAxisAngle(
+            routeToWorld(1, 0).x - routeToWorld(0, 0).x,
+            0,
+            routeToWorld(1, 0).z - routeToWorld(0, 0).z,
+            (25 * Math.PI) / 180
+        );
+        for (const n of ['beam-5', 'beam-6']) {
+            const b = s.physics.bodies.get(idOf(s, n))!.body;
+            const p = b.translation();
+            const r = quatRotate(tilt, p.x - o.x, p.y - o.y, p.z - o.z, vec3());
+            b.setTranslation({ x: o.x + r.x, y: o.y + r.y, z: o.z + r.z }, true);
+            b.setRotation(quatMul(tilt, b.rotation()), true);
+        }
+        const spots = VALLEY_HAZARDS.surge!.washup;
+        washUpLots(
+            s.physics,
+            ['beam-5', 'beam-6'].map((n) => idOf(s, n)),
+            spots,
+            (y) => y < WALL.low - 1,
+            groupOf(s)
+        );
+        const b5 = s.physics.bodies.get(idOf(s, 'beam-5'))!;
+        const floor = spots[0].y + shapeBox(b5.shape!, vec3(), b5.spawn.q).min.y;
+        const lo = lowest(s, ['beam-5', 'beam-6']);
+        console.log(
+            `the tilted pair washed up: its lowest point ${(lo - floor).toFixed(4)} m from where a lone beam's would be`
+        );
+        expect(Math.abs(lo - floor), 'its lowest point on the floor').toBeLessThan(1e-4);
+        expect(nailCount(s)).toBe(2);
+    });
+
+    it('layout (1) with the pier beam nailed to the pier (1 nail) and the cantilevers 3 each: no surge for it alone; a loose plank on it brings one, and the plank goes while all the bridge holds, the nails well under their break', () => {
         const { s, pl } = gorge();
         pierBeam(s);
         expect(nailPier(s, 1)).toBe(1);
         expect(cantilever(s, 'beam-6', near, 1, OUT, T, capTop, 3, NAIL_FROM)).toBe(3);
         expect(cantilever(s, 'beam-7', far, -1, OUT, T, capTop, 3, NAIL_FROM)).toBe(3);
         for (let k = 0; k < 60; k++) pl.step();
+        noSurgeThenPlank(s, pl);
         const names = ['beam-5', 'beam-6', 'beam-7'];
         const before = names.map((n) => at(s, n));
         const r = weather(s, pl);
@@ -443,13 +544,14 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
         expect(nailCount(s), 'every nail holds').toBe(7);
         expect(r.peakUtil).toBeLessThanOrEqual(0.5);
         for (const m of moved) expect(m).toBeLessThan(0.1);
-        expect(s.hazards.surge!.moved).toBe(0);
+        expect(s.hazards.surge!.moved, 'the loose plank swept and washed up').toBe(1);
     });
 
-    it('the lever with everything nailed (the pier beam to the pier, both spans into it): all of it holds', () => {
+    it('the lever with everything nailed (the pier beam to the pier, both spans into it): no surge for it alone; with a loose plank on it, the plank goes and all the lever holds', () => {
         const { s, pl } = gorge();
         expect(stack(s, 0.6, 2, 1)).toBe(7);
         for (let k = 0; k < 60; k++) pl.step();
+        noSurgeThenPlank(s, pl);
         const names = ['beam-5', 'beam-6', 'beam-7'];
         const before = names.map((n) => at(s, n));
         const r = weather(s, pl);
@@ -464,7 +566,7 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
         expect(nailCount(s), 'every nail holds').toBe(7);
         expect(r.peakUtil).toBeLessThanOrEqual(0.5);
         for (const m of moved) expect(m).toBeLessThan(0.1);
-        expect(s.hazards.surge!.moved).toBe(0);
+        expect(s.hazards.surge!.moved, 'the loose plank swept and washed up').toBe(1);
     });
 
     it('the pier beam nailed once, the spans loose 0.3 m onto its ends (the layout that crosses): the spans are swept and washed up; the pier beam stays', () => {
