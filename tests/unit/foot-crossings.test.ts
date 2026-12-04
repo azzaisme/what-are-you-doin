@@ -27,6 +27,7 @@ import {
     valleyLevel
 } from '../../src/levels/valley.ts';
 import { ACTION_NAIL, neutralCommand } from '../../src/sim/commands.ts';
+import { GROUND } from '../../src/sim/joints/graph.ts';
 import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { hammerHint } from '../../src/ui/hammer-hud.ts';
@@ -358,14 +359,23 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
     /**
      * Setup: the pier beam laid loose across the pier, and a loose beam from each rim (or only the near
      * one, `oneSpan`) with its tip `ov` onto the pier beam's end; `nailed` of the spans (the near one
-     * first) nailed down through its tip into the pier beam, 3 nails each, by aimed blows. Nothing
-     * nailed to a rim. Returns the nails that went in.
+     * first) nailed down through its tip into the pier beam, 3 nails each, by aimed blows; and
+     * `pierNails` nails (by aimed blows, before the spans are laid) through the pier beam's middle into
+     * the pier. Nothing nailed to a rim. Returns the nails that went in.
      */
-    const stack = (s: LabSim, v: Variant, ov: number, nailed: number, oneSpan = false): number => {
+    const stack = (s: LabSim, v: Variant, ov: number, nailed: number, oneSpan = false, pierNails = 0): number => {
         const pb = s.entities.find((e) => e.name === 'beam-5')!;
         const pc = routeToWorld(gu + v.along, T + v.across);
         s.physics.place(pb.id, pose(pc.x, pierTop + BEAM_HALF.z + 0.02, pc.z, ALONG_U));
         for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
+        let nails = 0;
+        for (let k = 0; k < 6 && nails < pierNails; k++) {
+            const y = s.physics.bodies.get(pb.id)!.body.translation().y;
+            const p = routeToWorld(gu + v.along + 0.06 * ((k >> 1) - 0.5), T + v.across + (k % 2 ? 0.05 : -0.05));
+            const before = nailCount(s);
+            hammerAt(s.joints, { x: p.x, y: y + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
+            if (nailCount(s) > before) nails++;
+        }
         const top = Math.max(pierTop + 2 * BEAM_HALF.z, capTop) + BEAM_HALF.z + 0.03;
         const spans = (
             [
@@ -378,7 +388,6 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
             s.physics.place(s.entities.find((x) => x.name === name)!.id, pose(c.x, top, c.z, ALONG_U));
         }
         for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
-        let nails = 0;
         for (const [name, dir] of spans.slice(0, nailed)) {
             const y = s.physics.bodies.get(s.entities.find((x) => x.name === name)!.id)!.body.translation().y;
             let got = 0;
@@ -395,8 +404,8 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
         return nails;
     };
 
-    it('the other layout: a span nailed beam-to-beam into the pier beam (a lever over the pier, 3 nails) gets the bucket over every variation; not loose (no nails), nor three loose beams', () => {
-        type Row = { name: string; ov: number; nailed: number; asserted?: boolean };
+    it('the other layouts: a span nailed beam-to-beam into the pier beam (a lever, 3 nails), or the pier beam nailed to the pier (1 nail), get the bucket over every variation; not loose (no nails), nor three loose beams', () => {
+        type Row = { name: string; ov: number; nailed: number; pier?: number; asserted?: boolean };
         const rows: Row[] = [
             { name: 'three loose beams', ov: 0.6, nailed: 0, asserted: false },
             { name: 'three loose beams', ov: 0.7, nailed: 0, asserted: false },
@@ -405,13 +414,24 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
             // reported, not judged
             { name: 'the near span nailed into the pier beam', ov: 0.3, nailed: 1 },
             { name: 'both spans nailed into the pier beam', ov: 0.3, nailed: 2 },
-            { name: 'both spans nailed into the pier beam', ov: 0.6, nailed: 2 }
+            { name: 'both spans nailed into the pier beam', ov: 0.6, nailed: 2 },
+            // the pier takes nails (the owner's ruling): the pier beam nailed to it once, the spans loose
+            {
+                name: 'the pier beam nailed to the pier once, the spans loose',
+                ov: 0.3,
+                nailed: 0,
+                pier: 1,
+                asserted: true
+            },
+            // (reported: further onto the pier beam's ends, a loose span's back end bears less on its rim)
+            { name: 'the pier beam nailed to the pier once, the spans loose', ov: 0.6, nailed: 0, pier: 1 },
+            { name: 'the pier beam nailed to the pier once, the spans loose', ov: 0.7, nailed: 0, pier: 1 }
         ];
         const runs = rows.flatMap((row) =>
             VARIANTS.map((v) => {
                 const s = valleyAt(3);
                 roadTAt = (u) => (Math.abs(u - gu) < GORGE.hw + 3 ? T + v.across : roadT(u));
-                const nails = stack(s, v, row.ov, row.nailed);
+                const nails = stack(s, v, row.ov, row.nailed, false, row.pier ?? 0);
                 return { row, v, nails, r: carryOver(s, near - 3.5, path(v), far, v.speed) };
             })
         );
@@ -426,12 +446,12 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
         );
         for (const { row, v, nails, r } of runs) {
             if (row.asserted === undefined) continue;
-            expect(nails, `${row.name}, ${v.name}: nails`).toBe(row.nailed * 3);
+            expect(nails, `${row.name}, ${v.name}: nails`).toBe(row.nailed * 3 + (row.pier ?? 0));
             expect(r.over, `${row.name}, ${row.ov} m, ${v.name}`).toBe(row.asserted);
         }
     });
 
-    it('the pier takes no nails: a beaver on the pier beam, by input, aims down at it over the pier and is told so; the blow drives none', () => {
+    it('the pier takes nails: a beaver on the pier beam, by input, aims down at it over the pier, is offered the nail, and nails it to the pier; the nail holds with the beaver on it', () => {
         const s = valleyAt(3);
         // setup: the designed crossing (the pier beam loose, the cantilevers nailed)
         const pb = s.entities.find((e) => e.name === 'beam-5')!;
@@ -463,13 +483,27 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
         const ids = s.interactionIds(0);
         const told = hammerHint(ids.nail, 'F');
         console.log(`aiming down at the pier beam over the pier: "${told}"`);
-        expect(told).toBe("no nail: can't nail into that");
+        expect(told).toBe('F to nail');
         const before = nailCount(s);
-        const joints = s.joints.graph.size;
         pl.step({ action: ACTION_NAIL });
         pl.step({}, 10);
-        expect(nailCount(s), 'no nail driven').toBe(before);
-        expect(s.joints.graph.size).toBe(joints);
+        expect(nailCount(s), 'one nail driven').toBe(before + 1);
+        const toPier = () =>
+            [...s.joints.graph.connections()].find((c) => [c.a, c.b].includes(pb.id) && [c.a, c.b].includes(GROUND));
+        expect(toPier()?.nails.length, 'the pier beam nailed to the stone').toBe(1);
+        // it holds: the beaver stands on it 3 s, then walks back off it
+        const p0 = s.physics.bodies.get(pb.id)!.body.translation();
+        pl.step({}, 180);
+        const p1 = s.physics.bodies.get(pb.id)!.body.translation();
+        const back = routeToWorld(near + OUT - 0.3, T);
+        expect(pl.walkTo(back.x, back.z, 0.15, 1500, 0.4), 'walked back off it').toBe(true);
+        pl.step({}, 60);
+        console.log(
+            `the nailed pier beam moved ${(100 * Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toFixed(2)} cm under the beaver in 3 s`
+        );
+        expect(toPier()?.nails.length, 'still nailed').toBe(1);
+        expect(s.events.filter((e) => e.kind === 'break').length, 'nothing broke').toBe(0);
+        expect(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toBeLessThan(0.01);
     });
 
     it('a loose pier beam on the 0.3 m pier tips under one span resting on its end, its weight alone (no beaver needed)', () => {
