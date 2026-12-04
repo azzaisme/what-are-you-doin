@@ -141,7 +141,7 @@ test('the grid invariant holds in the Valley as it streams in at every stage sta
         ['Forest Road', 8, roadT(8)],
         ['Gorge', 50, roadT(50)],
         ['Old Industrial Works', 96, 1],
-        ['Mountain Approach', 128, -2],
+        ['Mountain Approach', 125, -2],
         ['Flower Summit', 175, roadT(175)]
     ];
     for (const [stage, u, t] of starts) {

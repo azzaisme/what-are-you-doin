@@ -29,6 +29,7 @@ import type { VoxelWorld } from '../../src/voxels/world.ts';
 import type * as WorldMod from '../../src/voxels/world.ts';
 
 import { Player } from './play.ts';
+import { ravineBridge, ravineLane } from './ravine-helpers.ts';
 import { bridge, walkUpRoad } from './valley-play.ts';
 
 beforeAll(() => initPhysics());
@@ -323,6 +324,8 @@ describe('ice on the mountain road (#86)', () => {
             const pl = new Player(s);
             // set-up: the crevasse bridged (two beams), the bucket full at the stage start
             bridge(s, CREVASSE.u, ['beam-9', 'beam-10']);
+            // and the ravine (#176) by its designed rope bridge
+            ravineBridge(s);
             const st = VALLEY_STAGES[5];
             s.physics.place(s.bucket.id, pose(st.bucket.x, st.bucket.y + 0.02, st.bucket.z));
             pl.step({}, 30);
@@ -334,7 +337,7 @@ describe('ice on the mountain road (#86)', () => {
             pl.step({}, 30);
             const t0 = s.tick;
             // up the icy pitch, across the bench and along the bridge, to the flag
-            const lane = (u: number) => (Math.abs(u - CREVASSE.u) < 3 ? roadT(CREVASSE.u) : roadT(u));
+            const lane = ravineLane((u: number) => (Math.abs(u - CREVASSE.u) < 3 ? roadT(CREVASSE.u) : roadT(u)));
             walkUpRoad(pl, CHECKPOINTS[5].u, lane);
             expect(s.physics.heldIdOf(0), 'still carrying it').toBe(s.bucket.id);
             pl.step({ grab: true });

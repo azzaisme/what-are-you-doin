@@ -362,9 +362,13 @@ export const RAVINE = {
     hw: 8,
     bed: WALL.high - 4,
     lip: 0.1,
-    /** The bridge's line across it (t) and its rock pillars: along u from each rim, across from the line. */
-    line: 0,
-    rocks: { back: 2, half: 2.5, r: 0.45, top: 3.6 },
+    /**
+     * The bridge's line across it (t: where the road, bending past u 140, meets the far rim) and its
+     * rock pillars: along u from each rim, across from the line (the far +t one just off the bent
+     * road, the -t ones where the ramps' path passes them).
+     */
+    line: 1.1,
+    rocks: { back: 2, half: 3.6, r: 0.45, top: 3.6 },
     ramps: { top: -3, bottom: -13, half: 0.55, thick: 0.15 }
 };
 const ravineU = () => RAVINE.u;
@@ -538,8 +542,10 @@ export const DETOUR_PATHS: SidePath[] = [
             [145.8, -3.2],
             // (straight on along the rim before it turns back to the road: level across the
             // beaver's width, not across the edge)
-            [147.2, -3.2],
-            [148.8, roadT(148.8) - 2.2]
+            [146.3, -3.2],
+            // (and back towards the road short of the far -t rock pillar and the ice, which its
+            // grading would reach 2.2 m round)
+            [147.0, -1.4]
         ],
         halfWidth: 0.6
     }
