@@ -48,8 +48,8 @@ import type { NetChannel, NetPeer, NetTransport } from './transport.ts';
 import { decodeVictory, encodeVictory } from './victory-wire.ts';
 import type { VictoryNet } from './victory-wire.ts';
 
-/** Bump whenever host and guest builds stop understanding each other (2: eight player slots; 5: the winch ropes as a list, #86; 6: the celebration's `vic` block, #105b). */
-export const NET_PROTOCOL = 6;
+/** Bump whenever host and guest builds stop understanding each other (2: eight player slots; 5: the winch ropes as a list, #86; 6: the celebration's `vic` block, #105b; 7: player ropes in the nail section and the rope prompt in the HUD row, #176). */
+export const NET_PROTOCOL = 7;
 /** The host publishes a snapshot every this many ticks (20 Hz). */
 export const SNAPSHOT_EVERY = 3;
 /**

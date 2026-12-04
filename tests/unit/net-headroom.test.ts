@@ -1,5 +1,5 @@
 /**
- * The host's state stays inside the room's 4 KiB (UTF-8 bytes) however much moves (NET_PROTOCOL 6):
+ * The host's state stays inside the room's 4 KiB (UTF-8 bytes) however much moves (NET_PROTOCOL 7):
  * snapshots list what the guests playing haven't confirmed, within what the rest of the state leaves.
  * Measured here:
  * - the worst case: every entity visible and moving, the longest messages (emoji and typographic
@@ -167,7 +167,7 @@ function victoryAtLargest(sim: LabSim): void {
 
 const st0 = (hub: MemoryHub) => hostState(hub, 'room-ue-size');
 
-describe('host state size (NET_PROTOCOL 6)', { timeout: 60_000 }, () => {
+describe('host state size (NET_PROTOCOL 7)', { timeout: 60_000 }, () => {
     it('stays inside 4 KiB (UTF-8) with every entity moving, the longest messages, 160 nails no guest acknowledges, nail aims, eight players and the celebration’s block at its largest; no entity waits more than 2 snapshots', async () => {
         const { hub, sim, hs } = await valleyHost();
         const nails = nailEverything(sim);
@@ -668,6 +668,6 @@ describe('protocol version 4 against 3', () => {
         host.setState({ s: toBase64Chunks(encodeSnapshot(30, sim.entities)), jg: ['AQEAAAAAAAAAAAAA'], hud: [] });
         expect(g.incompatible).toBe(true);
         expect(g.received).toBe(0);
-        expect(NET_PROTOCOL).toBe(6);
+        expect(NET_PROTOCOL).toBe(7);
     });
 });
