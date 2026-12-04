@@ -174,6 +174,11 @@ export interface PhysicsStats {
     /** Velocity clamps applied (cumulative) - a rising count means something is fighting. */
     linClamps: number;
     angClamps: number;
+    /**
+     * Of those, the clamps on a nailed piece (cumulative): its joints fighting. A loose piece
+     * spinning off after its joints broke (kicked by a wheel) is counted above, not here.
+     */
+    jointedClamps: number;
     /** Bodies put back after falling out of the world (cumulative). */
     recovered: number;
     /** Post-release speed bounds applied (cumulative; see RELEASE_GUARD_TICKS). */
@@ -421,6 +426,7 @@ export class PhysicsWorld {
         enabledBodies: 0,
         linClamps: 0,
         angClamps: 0,
+        jointedClamps: 0,
         recovered: 0,
         releaseClamps: 0,
         holding: -1,
@@ -1718,6 +1724,7 @@ export class PhysicsWorld {
                 const k = LIMITS.maxLinvel / ls;
                 b.setLinvel({ x: lv.x * k, y: lv.y * k, z: lv.z * k }, true);
                 s.linClamps++;
+                if (pb.nailed) s.jointedClamps++;
             }
             const w = b.angvel();
             const ws = Math.hypot(w.x, w.y, w.z);
@@ -1725,6 +1732,7 @@ export class PhysicsWorld {
                 const k = LIMITS.maxAngvel / ws;
                 b.setAngvel({ x: w.x * k, y: w.y * k, z: w.z * k }, true);
                 s.angClamps++;
+                if (pb.nailed) s.jointedClamps++;
             }
             const p = b.translation();
             const lost =

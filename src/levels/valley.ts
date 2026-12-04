@@ -27,6 +27,7 @@
 import { BEAM_HALF, SKID_HALF } from '../assets/props.ts';
 import { BARRIER_HALF } from '../assets/road-closure.ts';
 import type { RoadClosureSpec } from '../sim/hazard-road.ts';
+import type { SurgeSpec } from '../sim/hazard-surge.ts';
 import { crossingFrame } from '../sim/hazards.ts';
 import type { HazardSpec } from '../sim/hazards.ts';
 import { CULVERT_PLANK0, CULVERT_PLANKS, EXTRA_BEAMS, RAVINE_PLANK0, RAVINE_PLANKS, SAWN_PLANK0 } from '../sim/lab-entities.ts';
@@ -2115,6 +2116,58 @@ export const VALLEY_WEATHER_ZONES: WeatherZone[] = [
 ];
 
 /**
+ * The gorge's surge (#88, src/sim/hazard-surge.ts): from the works' outfall in the far wall, down the
+ * gorge's channel past the crossing (towards -t), up to a little over the deck. Timber it takes is
+ * left on the near bank downstream of the road.
+ */
+export const GORGE_SURGE = {
+    /** Its top over the rims (m): the deck (a beam on a cap) and a little more. */
+    over: 0.6,
+    /**
+     * The near bank's washup spots, downstream of the road: two rows (t), and in each, side by side
+     * this far back from the near edge (m). Timber is left lying along t, as the pile's beams lie, so
+     * they sit 0.5 m apart, and the rows a beam's length and a little apart.
+     */
+    washT: [-5.5, -9.0],
+    washBack: [2.0, 2.5, 3.0, 3.5],
+    /** The channel it runs in, from the outfall down past the crossing (t). */
+    fromT: 16,
+    toT: -14,
+    /** A piece this near the road's line (t), over the gap, sets it off. */
+    spanHalfT: 2.0
+};
+
+function gorgeSurge(): SurgeSpec {
+    const inGap = (u: number, t: number) => Math.abs(u - gorgeU(t)) < GORGE.hw;
+    const d0 = routeToWorld(GORGE.u, 0);
+    const d1 = routeToWorld(GORGE.u, -1);
+    return {
+        span: (x, y, z) => {
+            const t = routeT(x, z);
+            return Math.abs(t) < GORGE_SURGE.spanHalfT && y > WALL.low - 0.5 && inGap(routeU(x, z), t);
+        },
+        zone: (x, z) => {
+            const t = routeT(x, z);
+            return t < GORGE_SURGE.fromT && t > GORGE_SURGE.toT && inGap(routeU(x, z), t);
+        },
+        top: WALL.low + GORGE_SURGE.over,
+        dir: { x: d1.x - d0.x, z: d1.z - d0.z },
+        downY: WALL.low - 0.8,
+        washup: GORGE_SURGE.washT.flatMap((t) =>
+            GORGE_SURGE.washBack.map((back) => {
+                const w = routeToWorld(gorgeU(t) - GORGE.hw - back, t);
+                return { x: w.x, y: valleyHeight(w.x, w.z) + BEAM_HALF.z + 0.05, z: w.z };
+            })
+        ),
+        over: (x, z) => routeU(x, z) > gorgeU(routeT(x, z)) + GORGE.hw + 0.3,
+        fx: (() => {
+            const c = routeToWorld(gorgeU(0), 0);
+            return { outfall: valleyWaterfall(), crossing: { x: c.x, y: WALL.low + 0.2, z: c.z } };
+        })()
+    };
+}
+
+/**
  * The Valley's hazards: the Timber Yard's flood at Shallow Creek (the same crossing, turned with
  * the yard), and the weather. No aimed gust: the Valley's water covers the whole map, so "near the
  * water" would be everywhere; the snow's crosswind is the mountain's gust.
@@ -2140,6 +2193,7 @@ export const VALLEY_HAZARDS: HazardSpec = (() => {
             channel: inCreek
         },
         weather: { zones: VALLEY_WEATHER_ZONES },
+        surge: gorgeSurge(),
         // the Timber Yard's goose, on its bank by the bucket's stump (#78)
         goose: (() => {
             const g = yardToWorld(GOOSE_PATCH.x, GOOSE_PATCH.z);

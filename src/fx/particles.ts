@@ -375,6 +375,14 @@ export class ParticleFX {
     }
 
     /**
+     * Spray (the gorge surge's, #88): droplets thrown up at (x, y, z), like a splash. Every device
+     * starts it from the host's hazard state, so all see it.
+     */
+    spray(t0: number, x: number, y: number, z: number, n: number): void {
+        this.spawn(t0, x, y, z, 'splash', n);
+    }
+
+    /**
      * The celebration (#105b): petals bursting up from the goal at `t0`, then leaves and petals
      * showering down from three points round it (src/sim/celebration.ts has the timeline and the
      * counts: at most 200 in all). Every device starts it from the host's goal tick, so all see it.
