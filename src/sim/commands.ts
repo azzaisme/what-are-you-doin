@@ -17,7 +17,14 @@ export const ACTION_DROP = 4;
 export const ACTION_POUR = 5;
 /** Swing the hammer: nail what the crosshair is on to what lies behind it (F). */
 export const ACTION_NAIL = 6;
-export const ACTION_MAX = 6;
+/**
+ * The rope (X; Epic 11, #176): tie a rope's first end to what the crosshair is on, or its other end
+ * tight (src/sim/rope-tool.ts).
+ */
+export const ACTION_ROPE = 7;
+/** The rope button held (the client times it): tie the other end slack, or cut the rope aimed at. */
+export const ACTION_ROPE_ALT = 8;
+export const ACTION_MAX = 8;
 
 export interface PlayerCommand {
     seq: number;

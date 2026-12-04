@@ -13,6 +13,7 @@ import type { PlayerCommand } from '../sim/commands.ts';
 
 import { actionForKey, defaultBindings } from './bindings.ts';
 import type { Action, Bindings } from './bindings.ts';
+import { HoldButton } from './hold-button.ts';
 
 export class FirstPersonInput {
     yaw = 0;
@@ -36,6 +37,8 @@ export class FirstPersonInput {
     private throwQueued = false;
     private reachQueued = 0;
     private actionQueued = ACTION_NONE;
+    /** The rope key: a tap or a hold (#176). */
+    readonly rope = new HoldButton();
 
     constructor(canvas: HTMLCanvasElement) {
         this.canvas = canvas;
@@ -96,6 +99,7 @@ export class FirstPersonInput {
         else if (action === 'throw') this.throwQueued = true;
         else if (action === 'drop') this.actionQueued = ACTION_DROP;
         else if (action === 'nail') this.actionQueued = ACTION_NAIL;
+        else if (action === 'rope') this.rope.press();
         else if (action === 'pour') this.actionQueued = ACTION_POUR;
         else if (action === 'ragdoll') this.actionQueued = ACTION_RAGDOLL;
         else if (action === 'reachFar') this.reachQueued += 0.2;
@@ -113,6 +117,7 @@ export class FirstPersonInput {
         this.keys.clear();
         this.jumpQueued = this.grabQueued = this.throwQueued = false;
         this.reachQueued = 0;
+        this.rope.reset();
     }
 
     get locked(): boolean {
@@ -144,6 +149,8 @@ export class FirstPersonInput {
         const h = (a: Action) => (this.held(a) ? 1 : 0);
         const moveZ = h('forward') - h('back');
         const moveX = h('right') - h('left');
+        const rope = this.rope.update(this.active && this.held('rope'), performance.now());
+        if (rope !== ACTION_NONE && this.active) this.actionQueued = rope;
         const cmd: PlayerCommand = {
             seq: ++this.seq,
             moveX: this.active ? moveX : 0,

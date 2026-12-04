@@ -20,6 +20,7 @@ import type { PlayerCommand } from '../sim/commands.ts';
 
 import { PAD_ACTIONS, defaultBindings } from './bindings.ts';
 import type { Bindings, PadAction } from './bindings.ts';
+import { HoldButton } from './hold-button.ts';
 
 export const PAD = {
     A: 0,
@@ -36,6 +37,7 @@ export const PAD = {
     R3: 11,
     UP: 12,
     DOWN: 13,
+    LEFT: 14,
     RIGHT: 15
 } as const;
 
@@ -69,6 +71,8 @@ export class PadPlayer {
     private moveZ = 0;
     private sprint = false;
     private q = { jump: false, grab: false, throw: false, reach: 0, action: ACTION_NONE as number };
+    /** The rope button: a tap or a hold (#176). */
+    readonly rope = new HoldButton();
 
     constructor(padIndex: number) {
         this.padIndex = padIndex;
@@ -104,6 +108,8 @@ export class PadPlayer {
         if (edge('throw')) this.q.throw = true;
         if (edge('drop')) this.q.action = ACTION_DROP;
         if (edge('nail')) this.q.action = ACTION_NAIL;
+        const rope = this.rope.update(down.has('rope'), performance.now());
+        if (rope !== ACTION_NONE) this.q.action = rope;
         if (edge('pour')) this.q.action = ACTION_POUR;
         if (edge('ragdoll')) this.q.action = ACTION_RAGDOLL;
         if (edge('reachFar')) this.q.reach += 0.25;

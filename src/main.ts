@@ -76,6 +76,7 @@ import type { NailMark } from './sim/joints/wire.ts';
 import { EYE_HEIGHT, LabSim, MAX_PLAYERS } from './sim/lab-sim.ts';
 import type { PropsMode } from './sim/lab-sim.ts';
 import { initPhysics } from './sim/physics/world.ts';
+import { unpackRopeHud } from './sim/rope-tool.ts';
 import { ANIM_MAX } from './sim/snapshots.ts';
 import { WATER } from './sim/water.ts';
 import { weatherCovers, weatherFog } from './sim/weather.ts';
@@ -88,6 +89,7 @@ import { withHammer } from './ui/hammer-hud.ts';
 import { OnlinePanel } from './ui/online-panel.ts';
 import { PlaytestPanel } from './ui/playtest-panel.ts';
 import { controlNames, interactionPrompt } from './ui/prompts.ts';
+import { withRope } from './ui/rope-hud.ts';
 import { SettingsMenu } from './ui/settings-menu.ts';
 import type { SettingValue } from './ui/settings-menu.ts';
 import {
@@ -1882,7 +1884,15 @@ function interactionText(i: number, pad: boolean): string {
     );
     // the hammer's hint, on foot (src/ui/hammer-hud.ts)
     if (it.driving || it.seat >= 0 || it.target === 'ute') return base;
-    return withHammer(base, it.nail, pad ? names.padVerb('nail') : keyVerb('nail'));
+    const hammered = withHammer(base, it.nail, pad ? names.padVerb('nail') : keyVerb('nail'));
+    // the rope's (src/ui/rope-hud.ts)
+    return withRope(
+        hammered,
+        it.rope,
+        pad ? names.padVerb('rope') : keyVerb('rope'),
+        pad ? names.padVerb('drop') : keyVerb('drop'),
+        !it.holding
+    );
 }
 
 /** A stand tree's cut so far, from the newest snapshot (the same for host and guests). */
@@ -1909,10 +1919,11 @@ function guestInteraction(): {
     driving: boolean;
     seat: number;
     nail: number;
+    rope: number;
 } | null {
     if (!guestSession) return null;
     const h = guestSession.hud[guestSession.slot];
-    if (!h) return { holding: null, target: null, shared: false, driving: false, seat: -1, nail: 0 };
+    if (!h) return { holding: null, target: null, shared: false, driving: false, seat: -1, nail: 0, rope: 0 };
     const name = (id: number) => (id < 0 ? null : (sim.entities.find((e) => e.id === id)?.name ?? null));
     return {
         holding: name(h.held),
@@ -1920,7 +1931,8 @@ function guestInteraction(): {
         shared: h.shared,
         driving: h.driving,
         seat: h.seat,
-        nail: h.nail
+        nail: h.nail,
+        rope: h.rope ?? 0
     };
 }
 
@@ -2010,12 +2022,20 @@ function followUte(view: number, slot: number, time: number): void {
     }
 }
 
+/** The touch rope button's label: Tie while carrying a rope, Cut when only a hold would do anything. */
+function ropeButtonLabel(code: number): string {
+    const h = unpackRopeHud(code);
+    if (h.out >= 0) return 'Tie';
+    return h.tap === 'none' && h.hold === 'cut' ? 'Cut' : 'Rope';
+}
+
 function updatePrompt(): void {
     let t = '';
     if (state.mode === 'firstPerson') {
         if (touch.enabled) {
             const it = guestInteraction() ?? sim.interaction(0);
             touch.setHolding(!!it.holding, it.holding === 'bucket');
+            touch.setRopeLabel(ropeButtonLabel(it.rope));
             t = it.driving
                 ? 'Driving · stick to drive · jump to brake · drop to recover · grab to get out'
                 : woodPrompt(it, 'touch', treeCut, sawBeams())
@@ -2023,10 +2043,25 @@ function updatePrompt(): void {
                   : it.seat >= 0
                     ? 'Riding along · grab to get out'
                     : it.holding
-                      ? withHammer(`Holding ${propLabel(it.holding)}${it.shared ? ' together' : ''}`, it.nail, 'Nail')
+                      ? withRope(
+                            withHammer(
+                                `Holding ${propLabel(it.holding)}${it.shared ? ' together' : ''}`,
+                                it.nail,
+                                'Nail'
+                            ),
+                            it.rope,
+                            'Rope',
+                            'Drop',
+                            false
+                        )
                       : it.target === 'ute'
                         ? 'Grab to drive the ute'
-                        : withHammer(it.target ? `Grab ${propLabel(it.target)}` : '', it.nail, 'Nail');
+                        : withRope(
+                              withHammer(it.target ? `Grab ${propLabel(it.target)}` : '', it.nail, 'Nail'),
+                              it.rope,
+                              'Rope',
+                              'Drop'
+                          );
         } else if (!fpInput.locked && !pads.players[0]) t = 'Click to look around';
         else t = interactionText(0, !fpInput.locked);
     }

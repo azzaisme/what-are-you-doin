@@ -613,6 +613,8 @@ const EVENT_SOUNDS: Record<SimEvent['kind'], (text: string) => EventSound[]> = {
     wood: () => soft('knock', 0.6, 0.9),
     // the hand winch (Epic 5, #52): its rope snapping, or its hook, crank and pawl (a metal clank)
     winch: (text) => (text.startsWith('Snap!') ? soft('snap', 1, 0.9) : soft('clank', 0.5, 1)),
+    // a player's rope (Epic 11, #176): parting, or tied, cut, let go (a soft wooden knock)
+    rope: (text) => (text.startsWith('Snap!') ? soft('snap', 1, 1.05) : soft('knock', 0.35, 1.3)),
     creak: () => NONE,
     break: () => NONE,
     fell: () => NONE

@@ -153,6 +153,11 @@ export interface HudSlot {
     nail: number;
     /** Where the nail would go (world), or null. */
     nailAt: { x: number; y: number; z: number } | null;
+    /**
+     * The rope (#176): what a tap or a hold would do and how much rope is out, packed
+     * (src/sim/rope-tool.ts packRopeHud; 0 nothing to say). Optional from a caller: 0.
+     */
+    rope?: number;
 }
 
 export interface NetEvent {
@@ -505,7 +510,7 @@ export class HostSession {
         const cm = (v: number) => Math.round(v * 100);
         for (let s = 0; s < sim.players.length; s++) {
             const h = hud(s);
-            const row = [h.held, h.target, h.shared ? 1 : 0, h.seat + 1, h.nail];
+            const row = [h.held, h.target, h.shared ? 1 : 0, h.seat + 1, h.nail, h.rope ?? 0];
             if (h.nailAt) row.push(cm(h.nailAt.x), cm(h.nailAt.y), cm(h.nailAt.z));
             huds.push(row);
         }
@@ -829,7 +834,7 @@ export class GuestSession {
             this.hud = (st.hud as unknown[]).map((x) => {
                 const a = Array.isArray(x) ? x : [];
                 const seat = num(a[3], 0) - 1;
-                const at = a.length >= 8 ? { x: num(a[5]) / 100, y: num(a[6]) / 100, z: num(a[7]) / 100 } : null;
+                const at = a.length >= 9 ? { x: num(a[6]) / 100, y: num(a[7]) / 100, z: num(a[8]) / 100 } : null;
                 return {
                     held: num(a[0], -1),
                     target: num(a[1], -1),
@@ -837,7 +842,8 @@ export class GuestSession {
                     driving: seat === 0,
                     seat: seat === 0 || seat === 1 ? seat : -1,
                     nail: Math.max(0, Math.trunc(num(a[4]))),
-                    nailAt: at
+                    nailAt: at,
+                    rope: Math.max(0, Math.trunc(num(a[5])))
                 };
             });
         }

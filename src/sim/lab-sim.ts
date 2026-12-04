@@ -60,6 +60,8 @@ import {
     ACTION_DROP,
     ACTION_DROP_TEST,
     ACTION_NAIL,
+    ACTION_ROPE,
+    ACTION_ROPE_ALT,
     ACTION_POUR,
     ACTION_RAGDOLL,
     ACTION_RESET_PROPS,
@@ -74,7 +76,7 @@ import type { JointEvent } from './joints/breaking.ts';
 import { GROUND, nailCode } from './joints/graph.ts';
 import { JointSystem } from './joints/joints.ts';
 import type { NailPreview } from './joints/joints.ts';
-import { RopeSystem } from './joints/rope.ts';
+import { ROPE, RopeSystem } from './joints/rope.ts';
 import { MAX_PLAYERS, MAX_STRESS, createLabEntities } from './lab-entities.ts';
 import type { SimEntity } from './lab-entities.ts';
 import {
@@ -92,6 +94,8 @@ import { CHARACTER } from './physics/world.ts';
 import type { HeldInfo, PhysicsWorld } from './physics/world.ts';
 import { PlayerAnimator } from './player-anim.ts';
 import type { AnimEvents, AnimOutput } from './player-anim.ts';
+import { PLAYER_ROPE, RopeTool, packRopeHud } from './rope-tool.ts';
+import type { RopeAim } from './rope-tool.ts';
 import { Sawmill } from './sawmill.ts';
 import { ANIM_MAX, SnapshotRing, writeEntity } from './snapshots.ts';
 import { WATER } from './water.ts';
@@ -127,6 +131,11 @@ export const HANDOVER_TEXT = 'Can’t take the bucket across a gap or from far o
 export const HEAVY_JUMP_TEXT = 'Too heavy to jump with the bucket: build the crossing to get it over.';
 /** The toast the first time a beaver steps on ice (#86). */
 export const ICE_TEXT = 'Ice on the road: you slide on it. Lay planks over it for a grip.';
+/** The rope tool's how-to, told the first time a rope is tied on in a run (#176). */
+export const ROPE_HOWTO =
+    'Rope tied on. Walk it out and tie the other end: tap to tie it tight, hold for slack. Drop lets it go.';
+/** The longest rope, as the toast says it. */
+const ROPE_MAX_TEXT = `${ROPE.maxLength} m`;
 /** Stress bodies get a deterministic upward kick this often (ticks), so 25 bodies keep moving. */
 export const STRESS_KICK_TICKS = 150;
 
@@ -155,7 +164,8 @@ export interface SimEvent {
         | 'creak'
         | 'break'
         | 'hint'
-        | 'winch';
+        | 'winch'
+        | 'rope';
     text: string;
 }
 
@@ -183,6 +193,8 @@ export class LabSim {
     joints!: JointSystem;
     /** Ropes (#52; hazards, #75): rebuilt with the physics. */
     ropes!: RopeSystem;
+    /** The players' rope tool (Epic 11, #176): what each carries, and tying, cutting, letting go. */
+    ropeTool!: RopeTool;
     /** The level's hand winches (#52; the works', #86): rebuilt with the physics. */
     winches: Winch[] = [];
     private readonly winchEvents: WinchEvent[] = [];
@@ -459,6 +471,7 @@ export class LabSim {
         this.vehicle = drivable ? new UteVehicle(pw, this.ute.id, ute.pose) : null;
         this.joints = new JointSystem(pw);
         this.ropes = new RopeSystem(pw);
+        this.ropeTool = new RopeTool(pw, this.ropes);
         // (its hook never goes into the bucket: the bucket crosses only over what is built, #132; it
         // goes into the works' skid at an end, #86)
         const skid = this.entities.find((e) => e.name === 'skid')?.id ?? -1;
@@ -676,6 +689,13 @@ export class LabSim {
                 );
             this.winchMessages();
         }
+        if (this.physicsProps) {
+            for (let k = 0; k < this.players.length; k++) {
+                const q = this.players[k];
+                this.ropeTool.update(k, this.playerActive(k) ? { x: q.x, y: q.y + EYE_HEIGHT, z: q.z } : null, q.yaw);
+            }
+            this.ropeMessages();
+        }
         if (this.physicsProps) this.hazards.step(this);
         // nobody driving: the handbrake is on
         // (unless the handbrake prank has let it off: src/sim/hazards.ts)
@@ -751,6 +771,41 @@ export class LabSim {
                       { tick: this.tick, kind: 'winch', text: 'Snap! The winch rope parted' }
                     : { tick: this.tick, kind: 'winch', text: 'The winch rope comes free: what it held is gone.' }
             );
+    }
+
+    /** Whether the rope tool's how-to has been told this run (the first rope tied on). */
+    private ropeTold = false;
+    /** The rope tool's doings and the players' ropes parting, as player events (#176). */
+    private ropeMessages(): void {
+        for (const e of this.ropeTool.events.splice(0)) {
+            if (e.kind === 'tied-first') {
+                if (this.ropeTold) continue;
+                this.ropeTold = true;
+                this.events.push({ tick: this.tick, kind: 'rope', text: ROPE_HOWTO });
+            } else if (e.kind === 'tied') this.events.push({ tick: this.tick, kind: 'rope', text: 'Tied.' });
+            else if (e.kind === 'cut') this.events.push({ tick: this.tick, kind: 'rope', text: 'You cut the rope.' });
+            else if (e.kind === 'let-go')
+                this.events.push({ tick: this.tick, kind: 'rope', text: 'You let the rope go.' });
+            else
+                this.events.push({
+                    tick: this.tick,
+                    kind: 'rope',
+                    text: `The rope runs out (${ROPE_MAX_TEXT}): you let it go.`
+                });
+        }
+        for (const e of this.ropes.events(PLAYER_ROPE))
+            this.events.push({
+                tick: this.tick,
+                kind: 'rope',
+                text: e.kind === 'snap' ? 'Snap! A rope parted' : 'A rope comes loose.'
+            });
+    }
+
+    /** What the rope button would do for player `i` now: a tap, or (alt) a hold (read-only). */
+    ropePreview(i: number, alt = false, out?: RopeAim): RopeAim | null {
+        const p = this.players[i];
+        if (!p || !this.physicsProps || !this.playerActive(i) || this.seatOf(i) >= 0) return null;
+        return this.ropeTool.preview({ x: p.x, y: p.y + EYE_HEIGHT, z: p.z }, p.yaw, p.pitch, i, alt, out);
     }
 
     private lastCreakTick = -1e9;
@@ -865,13 +920,17 @@ export class LabSim {
         if (
             cmd.action === ACTION_DROP &&
             !this.winches.some((w) => w.drop(i, eye, cmd.yaw, cmd.pitch, pw.heldIdOf(i), this.winchEvents))
-        )
-            pw.release(i);
+        ) {
+            // empty-handed, Drop lets go of a carried rope (#176); holding a piece, it drops that first
+            if (pw.heldIdOf(i) >= 0 || !this.ropeTool.letGo(i)) pw.release(i);
+        }
         if (cmd.action === ACTION_NAIL) {
             const before = this.joints.graph.nailCount;
             this.joints.nail(eye, cmd.yaw, cmd.pitch, i, this.tick);
             this.stats.nails(i, this.joints.graph.nailCount - before);
         }
+        if (cmd.action === ACTION_ROPE || cmd.action === ACTION_ROPE_ALT)
+            this.ropeTool.act(eye, cmd.yaw, cmd.pitch, i, cmd.action === ACTION_ROPE_ALT);
         if (cmd.throw) {
             if (pw.heldIdOf(i) >= 0) ev.thrown = true;
             pw.throwHeld(cmd.yaw, cmd.pitch, i);
@@ -1982,6 +2041,7 @@ export class LabSim {
         driving: boolean;
         seat: number;
         nail: number;
+        rope: number;
     } {
         const ids = this.interactionIds(i);
         const name = (id: number) => (id < 0 ? null : (this.entities.find((e) => e.id === id)?.name ?? null));
@@ -1991,8 +2051,18 @@ export class LabSim {
             shared: ids.shared,
             driving: ids.driving,
             seat: ids.seat,
-            nail: ids.nail
+            nail: ids.nail,
+            rope: ids.rope
         };
+    }
+
+    /** The rope's prompt for player i (src/ui/rope-hud.ts packRopeHud): a tap, a hold, rope out. */
+    ropeHud(i: number): number {
+        const tap = this.ropePreview(i, false);
+        if (!tap) return 0;
+        const hold = this.ropePreview(i, true)!;
+        const c = this.ropeTool.carried[i];
+        return packRopeHud({ tap: tap.kind, hold: hold.kind, out: c ? c.paidOut : -1 });
     }
 
     /** What a hammer blow by player i would do now (read-only; a 'none' refusal with a >= 0 means it holds). */
@@ -2016,8 +2086,10 @@ export class LabSim {
         /** The hammer (nailCode) and where its nail would go. */
         nail: number;
         nailAt: Vec3 | null;
+        /** The rope's prompt (packRopeHud). */
+        rope: number;
     } {
-        const none = { held: -1, target: -1, shared: false, driving: false, seat: -1, nail: 0, nailAt: null };
+        const none = { held: -1, target: -1, shared: false, driving: false, seat: -1, nail: 0, nailAt: null, rope: 0 };
         if (!this.playerActive(i) || !this.physicsProps) return none;
         const seat = this.seatOf(i);
         if (seat >= 0) return { ...none, driving: seat === 0, seat };
@@ -2046,7 +2118,8 @@ export class LabSim {
             driving: false,
             seat: -1,
             nail: pv ? nailCode(pv.a, pv.refusal) : 0,
-            nailAt: pv && pv.a >= 0 && pv.refusal !== 'not-timber' ? { ...pv.head } : null
+            nailAt: pv && pv.a >= 0 && pv.refusal !== 'not-timber' ? { ...pv.head } : null,
+            rope: this.ropeHud(i)
         };
     }
 
