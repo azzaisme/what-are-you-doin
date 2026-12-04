@@ -719,14 +719,21 @@ for (const [view, width, height] of [
                 box.x < o.x + o.width && o.x < box.x + box.width && box.y < o.y + o.height && o.y < box.y + box.height;
             expect(overlap, `Rope overlaps ${other}`).toBe(false);
         }
-        const cdp = await context.newCDPSession(page);
+        // a tap: down and up in one go (two separate CDP calls land three slow software-GL frames
+        // apart, which reads as a 0.5 s hold: #181)
         const tap = async (sel: string) => {
-            const b = (await page.locator(sel).boundingBox())!;
-            await cdp.send('Input.dispatchTouchEvent', {
-                type: 'touchStart',
-                touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2, id: 2, radiusX: 4, radiusY: 4, force: 1 }]
+            await page.locator(sel).evaluate((el) => {
+                const r = el.getBoundingClientRect();
+                const t = new Touch({
+                    identifier: 2,
+                    target: el,
+                    clientX: r.x + r.width / 2,
+                    clientY: r.y + r.height / 2
+                });
+                const opts = { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] };
+                el.dispatchEvent(new TouchEvent('touchstart', opts));
+                el.dispatchEvent(new TouchEvent('touchend', { ...opts, touches: [], targetTouches: [] }));
             });
-            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         };
         // a beam on the ground in front, looked at
         const p0 = await lab(page, (l) => l.player());

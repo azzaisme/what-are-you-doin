@@ -6,8 +6,9 @@
  * Timed by its events and by the frame, not by the moment it is polled: the game takes a command
  * for each catch-up step of a long frame, one after another, while a release waits in the event
  * queue, so a poll's clock would read a quick tap as a hold (#181's audit: a knot became a cut).
- * Press and release times come from the events (their timeStamp); a hold is judged against the
- * frame's time (frameNow), which stands still through the frame's steps.
+ * Press and release are stamped with the frame's time when their events are handled, and a hold is
+ * judged against the frame's time (frameNow), which stands still through a frame's steps: all on
+ * one clock (an event's own timeStamp need not be on the timeline's: synthesized touches weren't).
  */
 
 import { ACTION_NONE, ACTION_ROPE, ACTION_ROPE_ALT } from '../sim/commands.ts';
@@ -32,18 +33,18 @@ export class HoldButton {
     private fired = false;
     private pressed = false;
 
-    /** It went down (`at`: the event's time; else the next poll's). A press between polls still counts. */
-    press(at?: number): void {
+    /** It went down (at the frame's time, `at`). A press between polls still counts. */
+    press(at: number = frameNow()): void {
         this.pressed = true;
         if (this.since < 0) {
-            this.since = at ?? -1;
+            this.since = at;
             this.upAt = -1;
             this.fired = false;
         }
     }
 
-    /** It was let go, at the event's time `at`. */
-    release(at: number): void {
+    /** It was let go (at the frame's time, `at`). */
+    release(at: number = frameNow()): void {
         if (this.since >= 0 || this.pressed) this.upAt = at;
     }
 

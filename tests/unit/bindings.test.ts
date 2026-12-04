@@ -169,7 +169,7 @@ describe('remappable controls', () => {
         expect(h.update(true, 3000)).toBe(ACTION_NONE);
         expect(h.update(false, 3100)).toBe(ACTION_NONE);
         // pressed and let go between two polls: still a tap
-        h.press();
+        h.press(3990);
         expect(h.update(false, 4000)).toBe(ACTION_ROPE);
         // the pad: D-pad left tapped, then held
         let now = 10_000;
@@ -194,21 +194,22 @@ describe('remappable controls', () => {
     });
 
     it('a tap stays a tap through a long frame: timed by its events and the frame, not by the polls (#181)', () => {
-        // (a 700 ms frame: the key went down at 1000 and up at 1100, but the release waits in the
-        // event queue while the frame's catch-up steps each take a command; their frame time is
-        // the frame's, 1010, however long the steps take)
+        // (a 700 ms frame from 1010: the key went down at 1000 and was let go during the frame,
+        // but the release waits in the event queue while the frame's catch-up steps each take a
+        // command; their frame time is the frame's, 1010, however long the steps take, and the
+        // release is stamped with it too when it is handled)
         const h = new HoldButton();
         h.press(1000);
         for (let k = 0; k < 42; k++) expect(h.update(true, 1010), `catch-up step ${k}`).toBe(ACTION_NONE);
-        // the frame after: the release has been handled, at its own time
-        h.release(1100);
+        // the frame after: the release has been handled (stamped with the long frame's time)
+        h.release(1010);
         expect(h.update(false, 1710)).toBe(ACTION_ROPE);
-        // a real hold across a long frame is still a hold: let go at 1650 after going down at 1000,
-        // with no poll in between that saw it held long enough
+        // a real hold across frames is still a hold: let go in the frame at 1650 after going down
+        // at 1000, with no poll in between that saw it held long enough
         h.press(1000);
         expect(h.update(true, 1010)).toBe(ACTION_NONE);
         h.release(1650);
-        expect(h.update(false, 1710)).toBe(ACTION_ROPE_ALT);
+        expect(h.update(false, 1660)).toBe(ACTION_ROPE_ALT);
         // held on, polled each frame: the hold comes once its frame time reaches 0.5 s
         h.press(2000);
         expect(h.update(true, 2010)).toBe(ACTION_NONE);

@@ -73,15 +73,15 @@ export class TouchControls {
                 else if (k === 'pour') this.q.action = ACTION_POUR;
                 else if (k === 'rope') {
                     this.ropeDown = true;
-                    this.rope.press(e.timeStamp);
+                    this.rope.press();
                 }
                 b.classList.add('down');
             });
-            const up = (e: TouchEvent) => {
+            const up = () => {
                 b.classList.remove('down');
                 if (b.dataset.b === 'rope') {
                     this.ropeDown = false;
-                    this.rope.release(e.timeStamp);
+                    this.rope.release();
                 }
             };
             b.addEventListener('touchend', up);
