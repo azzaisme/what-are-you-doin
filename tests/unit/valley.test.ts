@@ -9,6 +9,8 @@ import {
     ROUTE_YAW,
     VALLEY_STAGES,
     WALL,
+    culvertSeats,
+    ditchU,
     roadT,
     routeT,
     routeToWorld,
@@ -56,7 +58,7 @@ describe('the Valley: one map, seven areas', () => {
         }
     });
 
-    it('each crossing runs right across the valley, too wide to jump, spannable by a beam', () => {
+    it('each crossing runs right across the valley; since #54 a beam spans only the culvert’s headwalls, and falls short of the road’s gaps', () => {
         // across the whole width of the map at that point, the crossing floor is below the fall line
         for (let t = -60; t <= 60; t += 3) {
             expect(hAt(DITCH.u + 0.6 * Math.sin(0.11 * t), t)).toBeLessThan(valleyLevel.rules!.fallY);
@@ -65,25 +67,46 @@ describe('the Valley: one map, seven areas', () => {
         }
         // the creek crossing is the Timber Yard's (same gap)
         expect(BRIDGE.gap).toBeGreaterThan(2.3);
-        // culvert, gorge spans either side of the pier, crevasse: under a 3.2 m beam with bearing
-        for (const gap of [DITCH.hw * 2, GORGE.hw - GORGE.pierHalfU, CREVASSE.hw * 2]) {
-            expect(gap).toBeGreaterThan(2.0);
-            expect(gap).toBeLessThan(3.2 - 0.4);
-        }
+        // the culvert, on the road: wider than a 3.2 m beam (#54: the ute needs a deck over its
+        // headwalls); between its headwalls, at the road's edges, a beam bears on both
+        expect(DITCH.hw * 2).toBeGreaterThan(3.2);
+        // between the culvert's headwalls: under a 3.2 m beam with bearing
+        expect(DITCH.seat.reach * 2).toBeGreaterThan(2.0);
+        expect(DITCH.seat.reach * 2).toBeLessThan(3.2 - 0.4);
+        // the gorge's spans either side of the pier and the crevasse (#54): beyond a 3.2 m beam, by at
+        // least 0.1 m at each end (the cantilevers are the way over: foot-crossings.test)
+        for (const gap of [DITCH.hw * 2, GORGE.hw - GORGE.pierHalfU, CREVASSE.hw * 2])
+            expect(gap).toBeGreaterThan(3.2 + 0.2 - 1e-9);
         // the works' retaining wall: too high to jump (about 0.86 m)
         expect(hAt(WALL.u + 1, 0) - hAt(WALL.u - 1, 0)).toBeGreaterThan(1.3);
         // the road climbs: the summit is the highest point of the route
         expect(hAt(202, 0)).toBeGreaterThan(hAt(150, roadT(150)) + 5);
     });
 
-    it('a beam laid across each crossing rests on both banks (and on the gorge pier)', () => {
+    it('a beam laid over the culvert’s headwalls rests on both; laid centred over a gorge span or the crevasse it falls in (#54)', () => {
         const s = new LabSim({ level: valleyLevel });
         s.step(cmd(0));
         const fall = valleyLevel.rules!.fallY;
         const beams = s.entities.filter((e) => e.name.startsWith('beam-')).slice(0, 6);
         let used = 0;
-        const placed: { id: number; u: number; t: number; rim: number }[] = [];
-        for (const c of [DITCH.u, GORGE.u, CREVASSE.u]) {
+        const placed: { id: number; u: number; t: number; rim: number; short?: boolean }[] = [];
+        // the culvert (#54): a beam on each headwall pair, at the road's edges (static pieces: their
+        // tops are the rims), along the road
+        for (const side of [-1, 1]) {
+            const near = culvertSeats().find((q) => q.bank === -1 && q.side === side)!;
+            const far = culvertSeats().find((q) => q.bank === 1 && q.side === side)!;
+            const t = (near.t + far.t) / 2;
+            const m = ditchU(t);
+            const w = routeToWorld(m, t);
+            const e = beams[used++];
+            const skew = Math.atan2(far.t - near.t, far.u - near.u);
+            s.physics.place(e.id, {
+                p: { x: w.x, y: Math.max(near.top, far.top) + 0.2, z: w.z },
+                q: quatFromYawPitchRoll(ROUTE_YAW + Math.PI / 2 - skew, Math.PI / 2, 0)
+            });
+            placed.push({ id: e.id, u: m, t, rim: Math.min(near.top, far.top) + 0.1 });
+        }
+        for (const c of [GORGE.u, CREVASSE.u]) {
             const t = roadT(c);
             // the gaps along the road: runs of ground well below the rims (the crevasse's bed is at
             // the fall line itself, so "below the fall line" would miss its edges)
@@ -105,8 +128,8 @@ describe('the Valley: one map, seven areas', () => {
                 gaps.push([a, GORGE.u - GORGE.pierHalfU], [GORGE.u + GORGE.pierHalfU, b]);
             }
             for (const [a, b] of gaps) {
-                expect(b - a, `gap at ${c}`).toBeGreaterThan(1.9); // too far to step or jump
-                expect(b - a, `gap at ${c}`).toBeLessThan(2.9); // a 3.2 m beam bears on both sides
+                // (#54: longer than a 3.2 m beam, whose ends fall short of both sides)
+                expect(b - a, `gap at ${c}`).toBeGreaterThan(3.2);
                 const m = (a + b) / 2;
                 const rim = Math.max(hAt(a - 0.3, t), hAt(b + 0.3, t));
                 const w = routeToWorld(m, t);
@@ -116,12 +139,16 @@ describe('the Valley: one map, seven areas', () => {
                     p: { x: w.x, y: rim + 0.2, z: w.z },
                     q: quatFromYawPitchRoll(ROUTE_YAW + Math.PI / 2, Math.PI / 2, 0)
                 });
-                placed.push({ id: e.id, u: m, t, rim });
+                placed.push({ id: e.id, u: m, t, rim, short: true });
             }
         }
         for (let n = 0; n < 180; n++) s.step(cmd(n + 1));
         for (const p of placed) {
             const e = s.entities.find((x) => x.id === p.id)!;
+            if (p.short) {
+                expect(e.pose.p.y, `beam over u=${p.u.toFixed(1)}: fallen in`).toBeLessThan(p.rim - 1);
+                continue;
+            }
             expect(e.pose.p.y, `beam over u=${p.u.toFixed(1)}`).toBeGreaterThan(p.rim - 0.25);
             expect(Math.abs(routeU(e.pose.p.x, e.pose.p.z) - p.u)).toBeLessThan(0.5);
         }

@@ -6,10 +6,12 @@ import {
     CREVASSE,
     DETOURS,
     DETOUR_PATHS,
+    DITCH,
     ROUTE_YAW,
     SIDE_PATHS,
     STAGE_COLOURS,
     VALLEY_STAGES,
+    ditchU,
     roadT,
     routeT,
     routeToWorld,
@@ -43,8 +45,19 @@ beforeAll(() => initPhysics());
 
 const CREEK = { stage: 1, t: DETOURS.creek.t, near: -2.5, far: 3.0 };
 const CULVERT = { stage: 2, t: DETOURS.culvert.t, near: 36.6, far: 41.9 };
-const CRACK = { stage: 5, t: DETOURS.crevasse.t, near: 168.8, far: 172.2 };
-const FAR_BANK = { creek: 2.6, culvert: 40.75, crevasse: 171.8 };
+/**
+ * The crevasse's rims on the boulders' line, and where the far bank starts on each detour's line,
+ * from the level's data (#54 widened the culvert by 1 m and the crevasse by 2 m: the beavers stand
+ * 0.5 m back from the crevasse's edges as #87 had them, and "over" is 0.15 m and 0.08 m past the far
+ * edges, as #87 had it).
+ */
+const CRACK_C = CREVASSE.u + 0.8 * Math.sin(0.07 * DETOURS.crevasse.t);
+const CRACK = { stage: 5, t: DETOURS.crevasse.t, near: CRACK_C - CREVASSE.hw - 0.5, far: CRACK_C + CREVASSE.hw + 0.5 };
+const FAR_BANK = {
+    creek: 2.6,
+    culvert: ditchU(DETOURS.culvert.t) + DITCH.hw + 0.15,
+    crevasse: CRACK_C + CREVASSE.hw + 0.08
+};
 
 /** A Valley run at stage `stage` (0-based), hazards off, with `players` beavers in first person. */
 function run(stage: number, players = 1): LabSim {
@@ -339,7 +352,8 @@ describe('the foot detours: on foot', () => {
         it(`the ute can't take the ${which} detour: driven at it, it never reaches the far bank`, () => {
             const s = run(0);
             const d = { creek: CREEK, culvert: CULVERT, crevasse: CRACK }[which];
-            const from = d.near - 3;
+            // (the crevasse's from where #87 started it: its near rim is 1 m further back since #54)
+            const from = (which === 'crevasse' ? CRACK.near + 1 : d.near) - 3;
             const a = routeToWorld(from, d.t);
             const b = routeToWorld(from + 1, d.t);
             const yaw0 = Math.atan2(b.x - a.x, b.z - a.z);
@@ -612,10 +626,14 @@ describe('building over the detours is building', () => {
         bridge(s, CREVASSE.u, ['beam-9', 'beam-10']);
         const [a, b] = pair(s);
         const t = roadT(CREVASSE.u);
+        // (from its near edge: #87's spots were 1.6 m and 2.6 m short of its middle and 0.2 m past it;
+        // since #54 the crevasse is 4.4 m wide: A on the rim 0.4 m back, B on the near cantilever 1.2 m
+        // out, 1.6 m apart as before)
+        const edge = CREVASSE.u + 0.8 * Math.sin(0.07 * t) - CREVASSE.hw;
         const beam = s.entities.find((e) => e.name === 'beam-9')!.pose.p;
-        putBucket(s, CREVASSE.u - 2.6, t);
-        stand(a, CREVASSE.u - 1.6, t);
-        standOn(b, CREVASSE.u + 0.2, t, beam.y + 0.1, false);
+        putBucket(s, edge - 1.4, t);
+        stand(a, edge - 0.4, t);
+        standOn(b, edge + 1.2, t, beam.y + 0.1, false);
         expect(a.grabBucket()).toBe(true);
         faceAcross(a, t, -0.3);
         // (the bucket comes up into A's hands first)
@@ -624,6 +642,11 @@ describe('building over the detours is building', () => {
         a.step({ grab: true });
         a.step({}, 10);
         expect(holds(s, 1)).toBe(true);
+        // along the bridge to the far rim first (4.4 m of it since #54: straight for the flag from the
+        // near cantilever, the line leaves the 0.2 m beams), then to the flag
+        const over = routeToWorld(edge + 2 * CREVASSE.hw + 0.6, t);
+        b.lookAt(over.x, s.players[1].y + EYE_HEIGHT, over.z, 20);
+        expect(b.walkTo(over.x, over.z, 0.3, 2400, 0.6), 'along the bridge').toBe(true);
         const flag = routeToWorld(CHECKPOINTS[CRACK.stage].u, CHECKPOINTS[CRACK.stage].t);
         b.lookAt(flag.x, s.players[1].y + EYE_HEIGHT, flag.z, 20);
         expect(b.walkTo(flag.x, flag.z, 0.5, 2400, 0.6)).toBe(true);
@@ -785,8 +808,10 @@ describe('a bucket left on a detour piece goes back, said right for each stage',
 
     it('a bucket that bounces off a boulder in mid-air and carries on is not sent back', () => {
         const s = run(CRACK.stage);
-        // flying up the detour's line just above the boulders, low enough to clip the first one
-        const [b0] = DETOURS.crevasse.boulders;
+        // flying up the detour's line just above the boulders, low enough to clip one: the fourth, about
+        // as far from the far edge (2.0 m) as #87's first was (2.2 m). Since #54 the crevasse is 4.4 m
+        // wide, and from the first the same flight comes down on the boulders and is sent back.
+        const b0 = DETOURS.crevasse.boulders[3];
         const w = routeToWorld(b0 - 0.2, CRACK.t);
         s.physics.place(s.bucket.id, pose(w.x, DETOURS.crevasse.top + 0.25, w.z));
         const body = s.physics.bodies.get(s.bucket.id)!.body;

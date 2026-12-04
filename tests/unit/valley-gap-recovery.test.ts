@@ -19,6 +19,7 @@ import { LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { pose, quatFromYawPitchRoll } from '../../src/voxels/math.ts';
 
+import { culvertDeck } from './crossing-helpers.ts';
 import { Player } from './play.ts';
 import { bridge, gapsAt, hAt } from './valley-play.ts';
 
@@ -273,24 +274,14 @@ describe('what is not down in a gap stays where it is (#152 controls)', () => {
         }
     }, 60_000);
 
-    it('the culvert: a bucket on a ute-carrying bridge (a four-beam deck, the ute parked on it) is never recovered', () => {
+    it('the culvert: a bucket on a ute-carrying bridge (D1’s deck, the ute parked on it) is never recovered', () => {
         const s = run(2);
         const t = roadT(DITCH.u);
         const [a, b] = gapsAt(DITCH.u)[0];
         const rim = Math.max(hAt(a - 0.3, t), hAt(b + 0.3, t));
-        // a deck for the ute: four beams side by side, 0.3 m apart, across the gap
-        ['beam-3', 'beam-4', 'beam-5', 'beam-6'].forEach((name, k) => {
-            const w = routeToWorld((a + b) / 2, t + (k - 1.5) * 0.3);
-            const e = s.entities.find((x) => x.name === name)!;
-            s.physics.place(e.id, {
-                p: { x: w.x, y: rim + 0.2, z: w.z },
-                q: quatFromYawPitchRoll(ROUTE_YAW + Math.PI / 2, Math.PI / 2, 0)
-            });
-        });
-        for (let i = 0; i < 120; i++) s.step(neutralCommand(s.tick));
-        const deck = Math.max(
-            ...['beam-3', 'beam-4', 'beam-5', 'beam-6'].map((n) => s.entities.find((x) => x.name === n)!.pose.p.y)
-        );
+        // a deck for the ute (#54 D1: a beam on the wheel lines no longer reaches): two beams on the
+        // headwall seats and 15 of the log dump's planks across them, loose, laid by setup
+        const deck = culvertDeck(s);
         // the ute parked on the deck over the gap, the bucket set in its tray (being carried across)
         const uw = routeToWorld((a + b) / 2, t);
         s.physics.place(s.ute.id, pose(uw.x, deck + 0.8, uw.z, quatFromYawPitchRoll(ROUTE_YAW, 0, 0)));

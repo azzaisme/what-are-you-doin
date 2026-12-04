@@ -57,6 +57,14 @@ export const SAWN_PLANKS = 15;
 export const SAWN_BEAMS = 4;
 /** The first sawn plank's `extra-plank-N` number. */
 export const SAWN_PLANK0 = EXTRA_PLANKS;
+/**
+ * Planks waiting at the log dump for the culvert's deck (Epic 5, #54). Two decks got the loaded ute
+ * over it in all of culvert.test's five runs: 13 planks nailed (34 nails) and 15 laid loose on the
+ * nailed beams. 17 is the loose deck and 2 spare, so either can be built.
+ */
+export const CULVERT_PLANKS = 17;
+/** The first culvert plank's `extra-plank-N` number (after the sawn planks). */
+export const CULVERT_PLANK0 = SAWN_PLANK0 + SAWN_PLANKS;
 
 export interface SimEntity {
     /** Stable identity, also the voxel object id. */
@@ -218,6 +226,11 @@ export function createLabEntities(): LabEntities {
     fpBody.visible = false;
     // the log dolly (Epic 5, #52), last: every earlier entity keeps its snapshot slot
     const dolly = add(970, 'dolly', dollyAsset(), 1);
+    // the culvert's deck planks (Epic 5, #54), after the dolly: every earlier entity keeps its slot
+    for (let n = 0; n < CULVERT_PLANKS; n++) {
+        const name = `extra-plank-${CULVERT_PLANK0 + n}`;
+        extras.push(add(600 + n, name, plankAsset(name), 1));
+    }
     return {
         dolly,
         entities,
