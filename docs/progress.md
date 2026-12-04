@@ -23,7 +23,10 @@ Valley: walking, sprinting, jumping, grabbing and throwing by their commands eve
   so do a planted heap leak and a collider that's never removed.
 
 **The same in the browser** (`tests/e2e/release-checks.spec.ts`): ten minutes in the yard, two
-players in split screen. Voxel objects, bodies and entities stay the same. BROWSER_SOAK_LINE
+players in split screen. Voxel objects, bodies and entities stay the same
+(35, 23 and 142 at e37cf71). Render units went 70 to 62 with none waiting out their
+2 s (at most 142 on the way), and the heap went 101.5 to 98.9 MB (the median of minutes 3-4
+against 8-9).
 
 - This soak found the render-unit leak fixed in #161 (units kept wherever anything had ever moved).
 - It catches a leak above about 100 KB a second (a planted 240 KB/s one fails it); the unit soak
@@ -33,7 +36,8 @@ players in split screen. Voxel objects, bodies and entities stay the same. BROWS
 streams in at all six stage starts, and in split screen in two, three and four views with the
 players moving. With meshes 3 cm off the grid in split screen, 346,560 vertices fail.
 
-NPM_TIMING_LINE
+`npm test` is 1482 tests in 162 files and takes 25 m 24 s here, against 24 m 45 s before
+this change: the unit soak adds under a minute.
 
 ## Nails on the wire one by one: settled nails cost nothing, and a level may have 160 (2026-12-03, Epic 10, NET_PROTOCOL 4)
 
