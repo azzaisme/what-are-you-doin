@@ -1166,11 +1166,10 @@ function valleyPieces(): StaticPiece[] {
     P.push(...signpost(192, -2.6, 6));
     P.push(...landmarkPieces());
     P.push(...detourPieces());
+    P.push(...ravinePieces());
     P.push(...icePieces());
     // ---- water tanks (Epic 7): where the spare buckets of the works and the summit road wait
     for (const b of valleyButts()) P.push(...b.pieces);
-    // (last: every static piece before it keeps its place in the world's order, #176)
-    P.push(...ravinePieces());
     return P;
 }
 

@@ -488,8 +488,6 @@ export class LabSim {
             // the level places its props by entity name; entities it does not place stay hidden
             for (const placement of this.level.props) {
                 const e = this.entities.find((x) => x.name === placement.name);
-                // (a pooled piece the level places is made by the forestry, in its pool's order)
-                if (e && this.forestry.owns(e.id)) continue;
                 if (e && e === this.dolly) addDolly(pw, e.id, placement.pose);
                 const body = propBody(placement.name);
                 if (e && body) pw.addDynamic(e.id, body.shape, placement.pose, body.opts);

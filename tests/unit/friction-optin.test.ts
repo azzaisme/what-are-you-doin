@@ -82,7 +82,7 @@ const EXPECTED: Record<string, { histogram: Record<string, number>; hash: string
         // skid, the hoist's seven pieces and the operator's two steps. #176, the ravine: 39 trees
         // off it (4 colliders at 0.6 and 1 at 0.8 each: 0.6 -156, 0.8 -39), 4 rocks (0.9 -4), its 4
         // rock pillars and 2 ramps in and the pipe run's 3 legs out (0.8 +3), its 3 planks (0.7 +3))
-        hash: '327a916e'
+        hash: '302b49ae'
     },
     yard: {
         histogram: {
