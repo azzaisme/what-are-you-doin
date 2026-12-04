@@ -55,13 +55,15 @@ function handle(msg: ToWorker): void {
             post({ type: 'frame', units, stats, tiles }, transferables(units));
         } else if (msg.type === 'query') {
             const result =
-                msg.what === 'hash'
-                    ? service.world.dynamicHash()
-                    : msg.what === 'lattice'
-                      ? Object.fromEntries(service.world.latticeHiddenByObject())
-                      : msg.what === 'stand'
-                        ? service.standState()
-                        : service.verifyGrid();
+                msg.what === 'owners'
+                    ? service.regionOwners()
+                    : msg.what === 'hash'
+                      ? service.world.dynamicHash()
+                      : msg.what === 'lattice'
+                        ? Object.fromEntries(service.world.latticeHiddenByObject())
+                        : msg.what === 'stand'
+                          ? service.standState()
+                          : service.verifyGrid();
             post({ type: 'query', id: msg.id, result });
         }
     } catch (err) {

@@ -488,6 +488,12 @@ export class StressMeter {
         if (capped) x = this.solve(rows, r, index, com, conns, frictions, frictionFixed);
         this.steps++;
         conns.forEach((c, k) => {
+            // its pieces fell asleep during this step: Rapier zeroed their velocities, and that change
+            // reads as a load (3.5 mm/s on a 36.5 kg beam: 7.7 N, over the 2 % margin). Asleep, they
+            // keep what they last carried, as they do in every step they sleep through; what next
+            // loads them wakes them first (#54 D2: a free cantilever, alone or two meeting at their
+            // tips over the crevasse, was woken by it each time it fell asleep, for ever)
+            if ([c.a, c.b].every((id) => id === GROUND || this.pw.bodies.get(id)?.body.isSleeping())) return;
             const l = this.split(c, x, 6 * k);
             this.loads.set(c.id, l);
             this.average(c.id, l);
