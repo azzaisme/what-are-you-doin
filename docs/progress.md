@@ -26,7 +26,12 @@ play the same moment.
 The flower is part of the summit's static voxels, so it doesn't change shape; the petals are its
 bloom.
 
-COST_LINE
+**What it costs** (software GL, the Valley's summit, measured in `tests/e2e/victory.spec.ts`
+once the near world has settled): the mean frame goes from 314.6 to 327.6 ms (+4 %) during the
+orbit and petals, and draw calls from 256 to 414. The orbit alone (particles off) is 256 to 309: it
+looks at the summit from round about, so other ground comes into view. The petals add the rest
+(about 105): voxel particles are drawn in the dynamic chunks they fall through, not in one unit.
+With reduced motion nothing is added (256 draw calls, 321.5 then 325.5 ms).
 
 ## Release checks: nothing piles up over long sessions, and the grid holds in the Valley and split screen (2026-12-03, Epic 10, #105)
 
