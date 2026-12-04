@@ -10,6 +10,7 @@
 - Steamworks comes second: the overlay is fragile from Electron, while Steam lobbies and relays would fix ADR 0012's NAT gap.
 
 **Measured:** only the web build's size, 15 MB (5.4 MB gzipped), which Electron grows to over 100 MB per platform. **Not measured:** any desktop or Steam Deck frame time; the ADR lists the Deck measurement to do first. **For the owner:** whether to go to Steam at all ($100 Steam Direct fee per app, recoupable).
+
 ## The Works after its audit: steps the bucket can't climb, and the hook at the skid's end (2026-12-04, Epic 9, #86)
 
 The independent audit of the works winch found one real hole, and I fixed it. It also found two
@@ -154,6 +155,7 @@ owner picked this as the area's only way up for the bucket, so the six crates ar
   count against its 5. It isn't the skid: the base without this change fails the same walk 3 times
   in 4 on this machine (+6, +6, +3, +7), and the skid holds no dynamic units at either end of the
   walk. Left to #165, which reworks that test.
+
 ## Regions holding only particles are not meshed (2026-12-04, Epic 10, #161)
 
 **What changed.** `VoxelWorld` keeps, per chunk, how many of its dyn cells the particles win (`Chunk.splitCount`, updated where `resolve()` adds a cell to `splitCells` or takes one out). `VoxelService.meshDirty` skips meshing a dirty 1.6 m region whose chunks hold no other dyn cell (`regionHasUnsplit`): the particle unit draws those cells, so the region's mesh would be empty. A region the renderer never had is skipped; one it has gets an empty unit without meshing, and is hidden and freed as before.
@@ -172,6 +174,7 @@ Triangles and dynamic units are the same in each pair. The frame times are from 
 - **Pixels:** byte for byte, shadows off and on, in all 9 frames of `scripts/verify-pixels-161.json`: the #109 scenes and a windy Valley frame in first person among the leaves (1,581 particle pixels against a build without particles).
 - **The counts stay right:** `VoxelWorld.checkSplit()` recomputes the split cells and every chunk's count from scratch. `tests/unit/particle-unit.test.ts` checks them after every frame through a stand tree felled, regrown and leaning under leaves, the bucket swinging through them and then removed, a long gap between voxel frames (Voxels: Off and on again), and the Valley's tiles let go and built again under 800 leaves. A level reset makes a new worker service (`voxel-worker.ts`, `init`), so its counts start at zero.
 - **Not done, measured:** the particle unit re-meshes every particle region each time. Re-meshing only the regions whose particles changed would mesh 8.1 of 30.9 regions a frame at the start (1.35 of 5.47 ms) and 59.9 of 60 in the snow squall (9.16 of 9.17 ms): a saving where leaves lie still, none in wind.
+
 ## Epic 5: the gorge's loose-timber shortcuts closed (2026-12-04, #54)
 
 Measuring whether one beaver could build the gorge turned up a crossing with no nails, which #167's
@@ -253,6 +256,7 @@ nailed, 4/5 at 0.3 m and 3/5 at 0.6 m.
     - the hand-over across a span checks the near span (the far one is its mirror; no beaver holds the
       bucket standing on the 0.3 m pier);
     - the set-down test places its beavers on the pier and the far rim by setup (no jump gets there).
+
 ## A big celebration at the goal: the orbit, the petals, the beavers' cheer and a stats card (2026-12-04, Epic 10, #105b, NET_PROTOCOL 5)
 
 When the flower drinks (or any level's goal is reached), the run is celebrated. Everything is timed
