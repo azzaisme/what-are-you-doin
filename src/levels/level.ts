@@ -49,11 +49,6 @@ export interface StaticPiece {
     detour?: string;
     /** Ice on the road (Epic 9, #86), drawn only (no collider): see LevelDef.iceAt. */
     ice?: boolean;
-    /**
-     * False for a static that takes no nails (the gorge's pier, #54: a beam can't be anchored to it,
-     * so the crossing is the rims' nailed cantilevers). Anything else static is an anchor.
-     */
-    anchor?: false;
 }
 
 export interface LevelLayout {
