@@ -1851,7 +1851,14 @@ function updateWinchRope(time: number): void {
             );
         }
         const drum = { x: w.x, y: w.y + drumHeightOf(w), z: w.z };
-        winchRopes[k].update(drum, end, sim.ring, time, (n) => (n < sim.avatars.length ? sim.avatars[n].slot : -1));
+        winchRopes[k].update(
+            drum,
+            end,
+            sim.ring,
+            time,
+            (n) => (n < sim.avatars.length ? sim.avatars[n].slot : -1),
+            w.hookRest ?? null
+        );
     });
 }
 

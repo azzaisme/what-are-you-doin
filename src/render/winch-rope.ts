@@ -39,14 +39,15 @@ export class WinchRope {
 
     /**
      * `drum`: where the rope leaves the winch (null: no winch here). `avatarIndex(slot)`: the
-     * entity index of that player's avatar.
+     * entity index of that player's avatar. `rest`: where its hook lies lowered at the start (#86).
      */
     update(
         drum: Vec3 | null,
         end: WinchRopeEnd | null,
         ring: SnapshotRing,
         time: number,
-        avatarIndex: (slot: number) => number
+        avatarIndex: (slot: number) => number,
+        rest: Vec3 | null = null
     ): void {
         this.drawn = false;
         if (drum && end) {
@@ -57,6 +58,13 @@ export class WinchRope {
                     _v.x = _pose.p.x;
                     _v.y = _pose.p.y + HAND;
                     _v.z = _pose.p.z;
+                    ok = true;
+                }
+            } else if ('rest' in end) {
+                if (rest) {
+                    _v.x = rest.x;
+                    _v.y = rest.y;
+                    _v.z = rest.z;
                     ok = true;
                 }
             } else if (ring.sample(end.index, time, _pose, _anim)) {

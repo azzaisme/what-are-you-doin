@@ -154,8 +154,8 @@ const WORKS_DRUM_OUT = -0.4;
 /** The hoist frame: its posts this far behind the drum, and either side of the skid's line (m). */
 const WORKS_HOIST_BACK = 0.9;
 const WORKS_HOIST_HALF = 1.0;
-/** The hoist operator's steps (#86): across the road from the skid, three hops up the wall's face. */
-const WORKS_STEPS_T = -6;
+/** The hoist operator's steps (#86): beside the hoist's lane, past the lowered hook, three hops up the wall's face. */
+export const WORKS_STEPS_T = 7.6;
 const WORKS_STEP_DEPTH = 0.36;
 /** Their treads slope out from the wall (rad): more than a bucket's friction holds, less than a beaver's climb. */
 const WORKS_STEP_SLOPE = (35 * Math.PI) / 180;
@@ -166,6 +166,12 @@ export const WORKS_STEPS = [0, 1, 2].map((k) => ({
 }));
 /** The works winch's drum height (m): a hoist frame over the lip, so the rope lifts the skid's end. */
 const WORKS_DRUM_HEIGHT = 2.0;
+/** Where the works hoist's hook lies lowered at the start (#86): in the lower yard, by the skid's end. */
+export const WORKS_HOOK_REST = { u: WALL.u - 3.6, t: 5.2 };
+/** The works hoist cranks faster than the yard's hand winch (m/s; WINCH.windSpeed is 0.25). */
+const WORKS_WIND_SPEED = 1.0;
+/** The works hoist's stop (m of rope): wound in to it, the skid's end stands just over the wall's lip. */
+const WORKS_ROPE_STOP = 1.8;
 /** The crevasse across the mountain road. */
 export const CREVASSE = { u: 170, hw: 1.2, bed: -0.35 };
 const crevasseU = (t: number) => CREVASSE.u + 0.8 * Math.sin(0.07 * t);
@@ -1352,7 +1358,18 @@ const VALLEY_WINCH: WinchSpot = (() => {
  */
 export const WORKS_WINCH: WinchSpot = (() => {
     const w = routeToWorld(WALL.u - WORKS_DRUM_OUT, WORKS_SKID.t);
-    return { x: w.x, z: w.z, y: WALL.high, yaw: ROUTE_YAW, drumHeight: WORKS_DRUM_HEIGHT };
+    const r = routeToWorld(WORKS_HOOK_REST.u, WORKS_HOOK_REST.t);
+    return {
+        x: w.x,
+        z: w.z,
+        y: WALL.high,
+        yaw: ROUTE_YAW,
+        drumHeight: WORKS_DRUM_HEIGHT,
+        // (the owner's pace ruling: the hook starts lowered into the lower yard, and it cranks faster)
+        hookRest: { x: r.x, y: WALL.low + 0.05, z: r.z },
+        windSpeed: WORKS_WIND_SPEED,
+        minLength: WORKS_ROPE_STOP
+    };
 })();
 
 /** The Timber Yard's logging stand and sawmill, where the yard is (area 1). */

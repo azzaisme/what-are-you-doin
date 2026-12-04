@@ -7,8 +7,10 @@ import {
     ROUTE_YAW,
     VALLEY_STAGES,
     WALL,
+    WORKS_HOOK_REST,
     WORKS_SKID,
     WORKS_STEPS,
+    WORKS_STEPS_T,
     WORKS_WINCH,
     routeT,
     routeToWorld,
@@ -26,34 +28,35 @@ import { WINCH_PULL, drumHeightOf } from '../../src/sim/winch.ts';
 import type { Winch } from '../../src/sim/winch.ts';
 import { pose, quatRotate, vec3 } from '../../src/voxels/math.ts';
 
-import { Player } from './play.ts';
-
 beforeAll(() => initPhysics());
 
 /**
  * The works winch (Epic 9, #86): a hoist frame over the retaining wall's lip, its rope down to a
  * heavy loading skid in the lower yard. Hooked and cranked, the skid's end rides up the wall's face
- * and the skid leans there as a ramp: beavers carry the bucket up it. The crate stair still works.
- * Players act by input (the Player helper); set-up places things (the crate stair, the bucket).
+ * and the skid leans there as a ramp: beavers carry the bucket up it. Its hook starts lowered into
+ * the lower yard; the operator climbs iron steps the bucket can't go up.
+ * Players act by input (scripts of per-tick commands, below: two can act in the same ticks); set-up
+ * places things (the bucket, a player).
  */
 
 /** The lane the skid lies in and the ramp stands in (across the road). */
 const LANE = WORKS_SKID.t;
-/** Off the hoist frame's side: where a beaver walks off the upper yard's edge (t). */
-const SIDE = LANE + 2.6;
-/** Over the lip: the skid's end past the wall's face and this far above the upper yard (m). */
-const OVER_LIP = 0.2;
-const overLip = (s: LabSim) => {
-    const e = skidEnd(s);
-    return routeU(e.x, e.z) > WALL.u && e.y > WALL.high + OVER_LIP;
-};
+/** The view's pitch carrying the bucket up the ramp: a little up the slope (rad). */
+const RAMP_PITCH = 0.4;
+/** ...and the pace up it, and carrying it on the level (0-1 of a walk): steady, so it keeps its water. */
+const RAMP_SPEED = 0.7;
+const CARRY_SPEED = 0.7;
 /**
  * The fairness bar: the Works by its old crate stair, alone, by input from the stage start (2,386 ticks,
  * measured before the crates went, #86). The winch routes are measured against it.
  */
 const CRATES_BAR = 2386;
-/** Time ceilings (ticks; measured: the winch route alone 7,445, as a pair 6,525; about 25% over). */
-const CEIL = { solo: 9300, duo: 8200 };
+/**
+ * Time ceilings (ticks; measured: the winch route alone 3,767, as a pair 3,244, with its hook lowered
+ * and its faster crank, the owner's pace ruling; before it 7,445 and 6,525; the crank to its stop 290;
+ * about 25% over).
+ */
+const CEIL = { solo: 4700, duo: 4050, crank: 360 };
 
 const drum = () => ({ x: WORKS_WINCH.x, y: WORKS_WINCH.y + drumHeightOf(WORKS_WINCH), z: WORKS_WINCH.z });
 
@@ -82,174 +85,302 @@ function setUp(s: LabSim): void {
     for (let i = 0; i < 60; i++) s.step(neutralCommand(s.tick));
 }
 
-function standAt(pl: Player, u: number, t: number): void {
-    const w = routeToWorld(u, t);
-    pl.s.placePlayer(w.x, w.z, ROUTE_YAW, pl.slot);
-    pl.yaw = ROUTE_YAW;
-    pl.pitch = 0;
-    pl.step({}, 30);
+// ---- players by input: scripts of per-tick commands, so two beavers can act in the same ticks
+
+/** A script: the commands one player gives, tick by tick; it may return a result. */
+type Script<T = void> = Generator<PlayerCommand, T, void>;
+/** Steps the world one tick with each player's command (default: the sim itself, slots 0 and 1). */
+type Stepper = (cs: PlayerCommand[]) => void;
+
+/** One player's view and input (a script's state: where it looks). */
+class Actor {
+    yaw: number;
+    pitch = 0;
+    private n = 1;
+    constructor(
+        readonly s: LabSim,
+        readonly slot = 0
+    ) {
+        this.yaw = s.players[slot].yaw;
+    }
+    get p() {
+        return this.s.players[this.slot];
+    }
+    /** This tick's command: the actor's view, and what it does. */
+    cmd(c: Partial<PlayerCommand> = {}): PlayerCommand {
+        return { ...neutralCommand(this.n++, this.yaw, this.pitch), ...c };
+    }
+    *step(c: Partial<PlayerCommand> = {}, k = 1): Script {
+        for (let i = 0; i < k; i++) yield this.cmd(c);
+    }
+    /** Turns to look at a point over `ticks` (smoothly, as a mouse would). */
+    *lookAt(x: number, y: number, z: number, ticks = 20): Script {
+        const p = this.p;
+        const yaw = Math.atan2(-(x - p.x), -(z - p.z));
+        const pitch = Math.atan2(y - (p.y + EYE_HEIGHT), Math.hypot(x - p.x, z - p.z));
+        let d = yaw - this.yaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        const y0 = this.yaw;
+        const p0 = this.pitch;
+        for (let i = 1; i <= ticks; i++) {
+            this.yaw = y0 + (d * i) / ticks;
+            this.pitch = p0 + ((pitch - p0) * i) / ticks;
+            yield this.cmd();
+        }
+    }
+    /** Walks to (x, z) at `speed` (0-1 of a walk), turning as it goes; whether it got within `near`. */
+    *walkTo(x: number, z: number, near = 0.3, maxTicks = 3000, speed = 1): Script<boolean> {
+        for (let i = 0; i < maxTicks; i++) {
+            const p = this.p;
+            const dx = x - p.x;
+            const dz = z - p.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < near) break;
+            let d = Math.atan2(-dx, -dz) - this.yaw;
+            d = Math.atan2(Math.sin(d), Math.cos(d));
+            // turn at most ~3 rad/s, and walk only once roughly facing the way
+            this.yaw += Math.max(-0.05, Math.min(0.05, d));
+            yield this.cmd({ moveZ: Math.abs(d) < 0.6 ? Math.min(speed, dist) : 0 });
+        }
+        yield* this.step({}, 30);
+        return Math.hypot(x - this.p.x, z - this.p.z) < near + 0.1;
+    }
+    /** Looks at the bucket and grabs it; whether it is now held. */
+    *grabBucket(): Script<boolean> {
+        const b = this.s.bucket.pose.p;
+        yield* this.lookAt(b.x, b.y + 0.2, b.z);
+        yield* this.step({ grab: true });
+        yield* this.step({}, 5);
+        return this.s.physics.heldIdOf(this.slot) === this.s.bucket.id;
+    }
 }
 
-/** The operator's steps' lane (across the road), and their foot. */
-const STEPS_T = -6;
+/** Runs scripts side by side, a tick at a time (a finished script's player stands still), until all end. */
+function play(actors: Actor[], scripts: (Script<unknown> | null)[], stepper?: Stepper, max = 30_000): void {
+    const s = actors[0].s;
+    const step: Stepper = stepper ?? ((cs) => s.step(cs[0], cs[1]));
+    const live = [...scripts];
+    for (let t = 0; t < max && live.some((g) => g !== null); t++) {
+        const cs = actors.map((a, i) => {
+            const g = live[i];
+            if (!g) return a.cmd();
+            const r = g.next();
+            if (r.done) {
+                live[i] = null;
+                return a.cmd();
+            }
+            return r.value;
+        });
+        step(cs);
+    }
+    expect(
+        live.every((g) => g === null),
+        'every script ended'
+    ).toBe(true);
+}
 
-/**
- * By input: up the hoist operator's iron steps, a hop onto each tread, and over the coping onto the
- * upper yard. `hops` jumps are pressed (none get the bucket up: no beaver hops with it). Whether it got up.
- */
-function climbSteps(pl: Player): boolean {
+/** Runs one player's script (any others standing still) and returns its result. */
+function act<T>(a: Actor, g: Script<T>, others: Actor[] = [], stepper?: Stepper): T {
+    const s = a.s;
+    const all = [a, ...others].sort((x, y) => x.slot - y.slot);
+    const step: Stepper = stepper ?? ((cs) => s.step(cs[0], cs[1]));
+    for (let t = 0; t < 30_000; t++) {
+        const r = g.next();
+        if (r.done) return r.value;
+        step(all.map((x) => (x === a ? r.value : x.cmd())));
+    }
+    throw new Error('script ran on');
+}
+
+/** Set-up: puts a player at a route-frame spot, facing up the road; it stands there half a second. */
+function* standAt(a: Actor, u: number, t: number): Script {
+    const w = routeToWorld(u, t);
+    a.s.placePlayer(w.x, w.z, ROUTE_YAW, a.slot);
+    a.yaw = ROUTE_YAW;
+    a.pitch = 0;
+    yield* a.step({}, 30);
+}
+
+/** The operator's steps' lane (across the road). */
+const STEPS_T = WORKS_STEPS_T;
+
+/** By input: up the hoist operator's iron steps, a hop onto each tread, and onto the upper yard. Whether it got up. */
+function* climbSteps(a: Actor): Script<boolean> {
     const foot = routeToWorld(WORKS_STEPS[0].u - 1.2, STEPS_T);
-    expect(pl.walkTo(foot.x, foot.z, 0.3, 2400, 0.6), 'to the foot of the steps').toBe(true);
+    expect(yield* a.walkTo(foot.x, foot.z, 0.3, 2400, 0.6), 'to the foot of the steps').toBe(true);
     for (const [u, y] of [...WORKS_STEPS.map((k) => [k.u, k.y] as const), [WALL.u + 0.5, WALL.high] as const]) {
         const w = routeToWorld(u, STEPS_T);
         for (
             let i = 0;
-            i < 240 && !(pl.p.y > y - 0.1 && pl.p.grounded && Math.abs(routeU(pl.p.x, pl.p.z) - u) < 0.3);
+            i < 240 && !(a.p.y > y - 0.1 && a.p.grounded && Math.abs(routeU(a.p.x, a.p.z) - u) < 0.3);
             i++
         ) {
-            const dx = w.x - pl.p.x;
-            const dz = w.z - pl.p.z;
-            pl.yaw = Math.atan2(-dx, -dz);
-            pl.step({
+            const dx = w.x - a.p.x;
+            const dz = w.z - a.p.z;
+            a.yaw = Math.atan2(-dx, -dz);
+            yield a.cmd({
                 moveZ: Math.min(0.6, Math.hypot(dx, dz) * 2),
-                jump: pl.p.grounded && pl.p.y < y - 0.2 && i % 10 === 0
+                jump: a.p.grounded && a.p.y < y - 0.2 && i % 10 === 0
             });
         }
-        pl.step({}, 20);
+        yield* a.step({}, 20);
     }
-    return pl.p.y > WALL.high - 0.05;
+    return a.p.y > WALL.high - 0.05;
 }
 
 /** By input: up the steps; it must get there. */
-function climbStair(pl: Player): void {
-    expect(climbSteps(pl), 'up the steps onto the wall').toBe(true);
+function* climbStair(a: Actor): Script {
+    expect(yield* climbSteps(a), 'up the steps onto the wall').toBe(true);
 }
 
-/** By input: from the upper yard, at the hoist, look at its drum and grab (take the hook, or crank, or stop). */
-function atHoist(pl: Player): void {
-    const st = routeToWorld(WALL.u + 1.3, LANE);
-    expect(pl.walkTo(st.x, st.z, 0.25, 1200), 'to the hoist').toBe(true);
+/** By input: at the hoist (in front of its frame's posts, under its drum), look at the drum and grab. */
+function* atHoist(a: Actor): Script {
+    const st = routeToWorld(WALL.u + 0.85, LANE);
+    expect(yield* a.walkTo(st.x, st.z, 0.25, 1200), 'to the hoist').toBe(true);
     const d = drum();
-    pl.lookAt(d.x, d.y, d.z, 20);
-    pl.step({ grab: true });
-    pl.step();
+    yield* a.lookAt(d.x, d.y, d.z, 20);
+    yield* a.step({ grab: true });
+    yield* a.step();
 }
 
-/** By input: off the upper yard's edge beside the hoist frame, down to the lower yard. */
-function goDown(pl: Player): void {
-    for (const [u, t] of [
-        [WALL.u + 2.0, LANE],
-        [WALL.u + 2.0, SIDE],
-        [WALL.u - 1.4, SIDE]
-    ] as const) {
-        const w = routeToWorld(u, t);
-        expect(pl.walkTo(w.x, w.z, 0.3, 1200), `down to u ${u}`).toBe(true);
+/** By input: from the hoist, down the hoisted ramp in its lane (a hop up onto its top end) to the lower yard. */
+function* downRamp(a: Actor): Script {
+    for (let n = 0; n < 900 && !(a.p.y < WALL.low + 0.1 && routeU(a.p.x, a.p.z) < WALL.u - 4.5); n++) {
+        const t = routeToWorld(Math.min(routeU(a.p.x, a.p.z) - 2, WALL.u - 5), LANE);
+        a.yaw = Math.atan2(-(t.x - a.p.x), -(t.z - a.p.z));
+        yield a.cmd({ moveZ: 1, jump: a.p.grounded && a.p.y > WALL.high - 0.1 && n % 20 === 0 });
     }
-    expect(pl.p.y, 'in the lower yard').toBeLessThan(WALL.low + 0.1);
+    expect(a.p.y, 'down the ramp').toBeLessThan(WALL.low + 0.1);
+}
+
+/** By input: in the lower yard, to the works hook where it lies lowered at the wall's foot, and take it. */
+function* takeHook(a: Actor): Script {
+    const r = WORKS_WINCH.hookRest!;
+    const by = routeToWorld(WORKS_HOOK_REST.u - 1.0, WORKS_HOOK_REST.t);
+    expect(yield* a.walkTo(by.x, by.z, 0.25, 2400), 'to the lowered hook').toBe(true);
+    yield* a.lookAt(r.x, r.y, r.z, 20);
+    yield* a.step({ grab: true });
+    yield* a.step();
+    expect(worksWinch(a.s).carrying, 'took the lowered hook').toBe(a.slot);
 }
 
 /** By input: carrying the hook, to the skid's wall-side end; look at it and grab (the hook goes in). */
-function hookSkid(pl: Player): void {
-    const e = skidEnd(pl.s);
+function* hookSkid(a: Actor): Script {
+    const e = skidEnd(a.s);
     const by = routeToWorld(routeU(e.x, e.z) + 0.9, LANE);
-    expect(pl.walkTo(by.x, by.z, 0.25, 1200), 'by the skid').toBe(true);
-    const k = skidOf(pl.s);
+    expect(yield* a.walkTo(by.x, by.z, 0.25, 1200), 'by the skid').toBe(true);
+    const k = skidOf(a.s);
     const o = quatRotate(k.pose.q, SKID_HALF.x - 0.2, SKID_HALF.y, 0, vec3());
-    pl.lookAt(k.pose.p.x + o.x, k.pose.p.y + o.y, k.pose.p.z + o.z, 20);
-    pl.step({ grab: true });
-    pl.step();
+    yield* a.lookAt(k.pose.p.x + o.x, k.pose.p.y + o.y, k.pose.p.z + o.z, 20);
+    yield* a.step({ grab: true });
+    yield* a.step();
 }
 
-/**
- * By input: at the hoist, crank until the skid's end is over the lip, then lift the pawl (Q): the rope
- * runs free and the skid comes to rest leaning on the wall's coping, a ramp. Ticks cranked.
- */
-function crankUp(pl: Player): number {
-    startCrank(pl);
-    return finishCrank(pl);
+/** By input: off the skid's way, out in the lower yard (standing on it as it is hauled, its weight pins it under the lip). */
+function* outOfTheWay(a: Actor): Script {
+    const off = routeToWorld(WALL.u - 5, LANE + 2.4);
+    expect(yield* a.walkTo(off.x, off.z, 0.3, 900), 'out of the skid’s way').toBe(true);
 }
 
 /** By input: at the hoist, grab its crank (it winds on by itself while the beaver stays there). */
-function startCrank(pl: Player): void {
-    atHoist(pl);
-    expect(worksWinch(pl.s).cranking, 'cranking').toBe(pl.slot);
+function* startCrank(a: Actor): Script {
+    yield* atHoist(a);
+    expect(worksWinch(a.s).cranking, 'cranking').toBe(a.slot);
 }
 
-/** By input: cranking on until the skid's end is over the lip, then the pawl lifted (Q). Ticks it took. */
-function finishCrank(pl: Player): number {
-    const w = worksWinch(pl.s);
+/**
+ * By input: cranking on until the hoist stops (its rope wound in to its stop: the skid's end just over
+ * the lip), then let go of the crank (grab) and let it settle, and lift the pawl (Q): the rope runs free and the skid comes to rest leaning on the wall's coping, a
+ * ramp. Ticks cranked.
+ */
+function* finishCrank(a: Actor): Script<number> {
+    const w = worksWinch(a.s);
     let n = 0;
-    for (; n < 60 * 90 && !overLip(pl.s); n++) pl.step();
+    for (; n < 60 * 90 && !w.atStop; n++) yield a.cmd();
     const d = drum();
-    pl.lookAt(d.x, d.y, d.z, 2);
-    pl.step({ action: ACTION_DROP });
-    pl.step({}, 60);
+    yield* a.lookAt(d.x, d.y, d.z, 2);
+    yield* a.step({ grab: true });
+    yield* a.step({}, 20);
+    yield* a.step({ action: ACTION_DROP });
+    yield* a.step({}, 30);
     expect(w.hooked, 'the pawl lifted: the hook back on the drum').toBe(-1);
     return n;
 }
 
-/** By input: with the bucket, to the ramp's foot and up it along its own line, onto the upper yard. */
-function upRamp(pl: Player): void {
+/** By input: crank it up and let it go (startCrank, finishCrank). Ticks cranked. */
+function* crankUp(a: Actor): Script<number> {
+    yield* startCrank(a);
+    return yield* finishCrank(a);
+}
+
+/** By input: with the bucket, to the ramp's foot and up it, onto the upper yard and on past the hoist. */
+function* upRamp(a: Actor): Script {
     // the ramp as it lies: its foot, and its line (level part) up towards the wall
-    const k = skidOf(pl.s);
+    const k = skidOf(a.s);
     const ax = quatRotate(k.pose.q, 1, 0, 0, vec3());
     const h = Math.hypot(ax.x, ax.z);
     const dir = { x: ax.x / h, z: ax.z / h };
     const lowEnd = { x: k.pose.p.x - ax.x * SKID_HALF.x, z: k.pose.p.z - ax.z * SKID_HALF.x };
     const foot = { x: lowEnd.x - dir.x * 1.0, z: lowEnd.z - dir.z * 1.0 };
-    expect(pl.walkTo(foot.x, foot.z, 0.25, 1500), 'to the ramp’s foot').toBe(true);
-    // (on past the hoist frame's posts, the way it faces, before turning anywhere)
-    for (let n = 0; n < 900 && !(routeU(pl.p.x, pl.p.z) > WALL.u + 2.4 && pl.p.y > WALL.high - 0.1); n++) {
+    expect(yield* a.walkTo(foot.x, foot.z, 0.25, 1500, CARRY_SPEED), 'to the ramp’s foot').toBe(true);
+    // (looking a little up the slope, so the bucket swings clear of the ramp ahead)
+    a.pitch = RAMP_PITCH;
+    for (let n = 0; n < 900 && !(routeU(a.p.x, a.p.z) > WALL.u + 2.4 && a.p.y > WALL.high - 0.1); n++) {
         // steer at the ramp's top end, then on up the road from there
-        const top = skidEnd(pl.s);
-        const tu = routeU(top.x, top.z);
-        const u = routeU(pl.p.x, pl.p.z);
-        const a = u < tu - 0.3 ? top : routeToWorld(u + 2, routeT(top.x, top.z));
-        pl.yaw = Math.atan2(-(a.x - pl.p.x), -(a.z - pl.p.z));
-        pl.step({ moveZ: 0.5 });
+        const top = skidEnd(a.s);
+        const u = routeU(a.p.x, a.p.z);
+        const t = u < routeU(top.x, top.z) - 0.3 ? top : routeToWorld(u + 2, routeT(top.x, top.z));
+        a.yaw = Math.atan2(-(t.x - a.p.x), -(t.z - a.p.z));
+        yield a.cmd({ moveZ: RAMP_SPEED });
     }
-    expect(pl.p.y, 'up the ramp').toBeGreaterThan(WALL.high - 0.1);
+    a.pitch = 0;
+    expect(a.p.y, 'up the ramp').toBeGreaterThan(WALL.high - 0.1);
 }
 
-/** By input: picks up the bucket (standing a metre short of it, looking at it), then looks ahead. */
-function pickUp(pl: Player): void {
-    const b = pl.s.bucket.pose.p;
-    const by = routeToWorld(routeU(b.x, b.z) - 1.0, routeT(b.x, b.z));
-    expect(pl.walkTo(by.x, by.z, 0.25, 1500), 'by the bucket').toBe(true);
-    expect(pl.grabBucket(), 'picked up').toBe(true);
-    pl.pitch = 0;
-    pl.step({}, 20);
+/** By input: picks up the bucket (a metre short of it, on the side the beaver comes from), then looks ahead. */
+function* pickUp(a: Actor): Script {
+    const b = a.s.bucket.pose.p;
+    const d = Math.hypot(b.x - a.p.x, b.z - a.p.z);
+    const by = { x: b.x - ((b.x - a.p.x) / d) * 1.0, z: b.z - ((b.z - a.p.z) / d) * 1.0 };
+    expect(yield* a.walkTo(by.x, by.z, 0.25, 1500), 'by the bucket').toBe(true);
+    expect(yield* a.grabBucket(), 'picked up').toBe(true);
+    a.pitch = 0;
+    yield* a.step({}, 20);
 }
 
-/** Where a beaver sets the bucket down to wait while it works the winch: clear of the stair and the skid. */
-const WAIT = { u: WALL.u - 7, t: -1.5 };
+/** Where a beaver sets the bucket down to wait while it works the winch: clear of the steps and the skid. */
+const WAIT = { u: WALL.u - 5, t: -0.5 };
 
-/** By input: carries the held bucket to WAIT and sets it down there. */
-function setAside(pl: Player, sidestep = true): void {
+/** By input: carries the held bucket to WAIT and sets it down there (then, if `sidestep`, steps aside). */
+function* setAside(a: Actor, sidestep = true): Script {
     const w = routeToWorld(WAIT.u, WAIT.t);
-    expect(pl.walkTo(w.x, w.z, 0.4, 2400, 0.5), 'to set it aside').toBe(true);
-    pl.step({ grab: true });
-    for (let i = 0; i < 150 && pl.s.physics.heldIdOf(pl.slot) >= 0; i++) pl.step();
-    pl.step({}, 30);
-    expect(pl.s.physics.heldIdOf(pl.slot), 'set down').toBe(-1);
+    expect(yield* a.walkTo(w.x, w.z, 0.4, 2400, CARRY_SPEED), 'to set it aside').toBe(true);
+    yield* a.step({ grab: true });
+    for (let i = 0; i < 150 && a.s.physics.heldIdOf(a.slot) >= 0; i++) yield a.cmd();
+    yield* a.step({}, 30);
+    expect(a.s.physics.heldIdOf(a.slot), 'set down').toBe(-1);
     if (!sidestep) return;
-    // (and steps back and aside from it, out of its way)
-    const off = routeToWorld(WAIT.u - 1, WAIT.t - 1.6);
-    expect(pl.walkTo(off.x, off.z, 0.3, 600), 'stepped aside').toBe(true);
+    const off = routeToWorld(WAIT.u - 1, WAIT.t - 1.4);
+    expect(yield* a.walkTo(off.x, off.z, 0.3, 600), 'stepped aside').toBe(true);
 }
 
 /** The stage's start, by the bucket. */
 const START = { u: routeU(VALLEY_STAGES[4].bucket.x, VALLEY_STAGES[4].bucket.z) - 1.3, t: 1.8 };
 
 /** By input: to the stage's flag with the bucket, set it down, and wait for the flag. */
-function toFlag(pl: Player): void {
-    const s = pl.s;
+function* toFlag(a: Actor): Script {
     // (inside the flag's square, clear of its post)
     const f = routeToWorld(CHECKPOINTS[4].u - 1.4, CHECKPOINTS[4].t + 0.8);
-    pl.lookAt(f.x, pl.p.y + EYE_HEIGHT, f.z, 20);
-    expect(pl.walkTo(f.x, f.z, 0.5, 2400, 0.5), 'to the flag').toBe(true);
-    pl.step({ grab: true });
-    for (let i = 0; i < 300 && s.progress.step === 4; i++) pl.step();
+    yield* a.lookAt(f.x, a.p.y + EYE_HEIGHT, f.z, 20);
+    expect(yield* a.walkTo(f.x, f.z, 0.5, 2400, 0.5), 'to the flag').toBe(true);
+    yield* a.step({ grab: true });
+    for (let i = 0; i < 300 && a.s.progress.step === 4; i++) yield a.cmd();
+}
+
+/** Waits (standing) until `cond`. */
+function* until(a: Actor, cond: () => boolean, max = 6000): Script {
+    for (let i = 0; i < max && !cond(); i++) yield a.cmd();
+    expect(cond(), 'waited for it').toBe(true);
 }
 
 describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () => {
@@ -268,17 +399,17 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
 
     it('the skid is too heavy for one grip: grabbed by its end and pulled for 3 s, it barely moves', () => {
         const s = run();
-        const pl = new Player(s);
+        const a = new Actor(s);
         const k = skidOf(s);
         const e = skidEnd(s);
-        standAt(pl, routeU(e.x, e.z) + 1.0, LANE);
+        act(a, standAt(a, routeU(e.x, e.z) + 1.0, LANE));
         const o = quatRotate(k.pose.q, SKID_HALF.x - 0.2, SKID_HALF.y, 0, vec3());
-        pl.lookAt(k.pose.p.x + o.x, k.pose.p.y + o.y, k.pose.p.z + o.z, 20);
-        pl.step({ grab: true });
-        pl.step({}, 5);
+        act(a, a.lookAt(k.pose.p.x + o.x, k.pose.p.y + o.y, k.pose.p.z + o.z, 20));
+        act(a, a.step({ grab: true }));
+        act(a, a.step({}, 5));
         expect(s.physics.heldIdOf(0), 'grabbed').toBe(k.id);
         const p0 = { ...k.pose.p };
-        for (let i = 0; i < 180; i++) pl.step({ moveZ: -1 });
+        act(a, a.step({ moveZ: -1 }, 180));
         const moved = Math.hypot(k.pose.p.x - p0.x, k.pose.p.z - p0.z);
         console.log(
             `works skid: ${s.physics.bodies.get(k.id)!.body.mass().toFixed(0)} kg, moved ${moved.toFixed(3)} m by one grip in 3 s`
@@ -289,38 +420,55 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
     it('cranked by input, the skid’s end rides up the wall and over the lip; the ratchet holds it there; let go, it rests on the coping as a ramp', () => {
         const s = run();
         setUp(s);
-        const pl = new Player(s);
+        const a = new Actor(s);
         const w = worksWinch(s);
-        standAt(pl, WALL.u + 2.2, LANE);
-        atHoist(pl);
-        expect(w.carrying, 'took the hook').toBe(0);
-        goDown(pl);
-        hookSkid(pl);
+        act(a, standAt(a, WALL.u - 4, LANE + 1.5));
+        expect(w.atRest, 'the hook starts lowered').toBe(true);
+        act(a, takeHook(a));
+        act(a, hookSkid(a));
         expect(w.hooked, 'hooked into the skid').toBe(skidOf(s).id);
-        // (set-up: back up at the hoist; the climb is played in the routes below)
-        standAt(pl, WALL.u + 2.2, LANE);
+        // (set-up: up at the hoist; the climb is played in the routes below)
+        act(a, standAt(a, WALL.u + 2.2, LANE));
         let peak = 0;
         const t0 = s.tick;
-        atHoist(pl);
+        act(a, atHoist(a));
+        expect(w.cranking).toBe(0);
         // halfway up, stop cranking and walk off: the ratchet holds what is wound
-        for (let n = 0; n < 60 * 90 && skidEnd(s).y < WALL.low + 0.8; n++) {
-            pl.step();
-            peak = Math.max(peak, w.tension);
-        }
+        act(
+            a,
+            (function* () {
+                for (let n = 0; n < 60 * 90 && skidEnd(s).y < WALL.low + 0.8; n++) {
+                    yield a.cmd();
+                    peak = Math.max(peak, w.tension);
+                }
+            })()
+        );
         const d = drum();
-        pl.lookAt(d.x, d.y, d.z, 2);
-        pl.step({ grab: true });
-        pl.step();
+        act(a, a.lookAt(d.x, d.y, d.z, 2));
+        act(a, a.step({ grab: true }));
+        act(a, a.step());
         expect(w.cranking, 'stopped').toBe(-1);
         const len = w.length;
         const mid = { ...skidEnd(s) };
-        standAt(pl, WALL.u + 6, 0);
-        pl.step({}, 300);
+        act(a, standAt(a, WALL.u + 6, 0));
+        act(a, a.step({}, 300));
         expect(w.length, 'the ratchet holds the rope').toBe(len);
         expect(skidEnd(s).y, 'still hanging where it was').toBeGreaterThan(mid.y - 0.1);
-        // on up, over the lip, and let go
-        standAt(pl, WALL.u + 2.2, LANE);
-        const crank = crankUp(pl);
+        // on up to the hoist's stop: cranked on there for 2 s, it winds in no further (the skid only
+        // settles under it)
+        act(a, standAt(a, WALL.u + 2.2, LANE));
+        act(a, startCrank(a));
+        const c0 = s.tick;
+        act(
+            a,
+            until(a, () => w.atStop)
+        );
+        const toStop = s.tick - c0;
+        act(a, a.step({}, 120));
+        expect(w.cranking, 'still at the crank').toBe(0);
+        expect(w.length, 'at its stop, no shorter').toBe(WORKS_WINCH.minLength);
+        // and let go
+        act(a, finishCrank(a));
         const took = s.tick - t0;
         const e = skidEnd(s);
         const k = skidOf(s);
@@ -328,7 +476,7 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         const angle = (Math.asin(along.y) * 180) / Math.PI;
         peak = Math.max(peak, w.tension);
         console.log(
-            `works haul: ${crank} ticks cranking to the lip (${took} with the pause); peak tension ${peak.toFixed(0)} N (the gearing's ${WINCH_PULL} N); at rest the end at u ${routeU(e.x, e.z).toFixed(2)}, ${(e.y - WALL.high).toFixed(2)} m over the upper yard; the ramp at ${angle.toFixed(1)}°`
+            `works haul: ${toStop} ticks cranking on to the stop (${took} from the first turn, with the pause); peak tension ${peak.toFixed(0)} N (the gearing's ${WINCH_PULL} N); at rest the end at u ${routeU(e.x, e.z).toFixed(2)}, ${(e.y - WALL.high).toFixed(2)} m over the upper yard; the ramp at ${angle.toFixed(1)}°`
         );
         expect(routeU(e.x, e.z), 'its end over the wall').toBeGreaterThan(WALL.u - 0.05);
         expect(e.y, 'resting on the coping').toBeGreaterThan(WALL.high + 0.1);
@@ -337,84 +485,170 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         expect(peak, 'under the gearing: it never stalled').toBeLessThan(WINCH_PULL);
         // it rests there on its own: 5 s on, it has not moved
         const at = { ...skidEnd(s) };
-        pl.step({}, 300);
+        act(a, a.step({}, 300));
         const e2 = skidEnd(s);
         expect(Math.hypot(e2.x - at.x, e2.y - at.y, e2.z - at.z), 'at rest on the wall').toBeLessThan(0.01);
     }, 180_000);
 
+    it('the hook starts lowered: at the drum there is none to take; below, a beaver takes it where it lies', () => {
+        const s = run();
+        setUp(s);
+        const a = new Actor(s);
+        const w = worksWinch(s);
+        expect(w.atRest).toBe(true);
+        // up at the hoist, by input: a grab at the drum hands out no hook
+        act(a, standAt(a, WALL.u + 2.2, LANE));
+        act(a, atHoist(a));
+        expect(w.carrying, 'no hook at the drum').toBe(-1);
+        expect(w.atRest).toBe(true);
+        // below, by input: taken where it lies
+        act(a, standAt(a, WALL.u - 4, LANE + 1.5));
+        act(a, takeHook(a));
+        expect(w.atRest).toBe(false);
+        // let go of (Q), it goes back up to the drum, as any winch's hook does
+        act(a, a.step({ action: ACTION_DROP }));
+        act(a, a.step());
+        expect(w.carrying).toBe(-1);
+        expect(w.atRest, 'back on the drum, not lowered again').toBe(false);
+    }, 120_000);
+
     it('the bucket: the works hook won’t go into it', () => {
         const s = run();
         setUp(s);
-        const pl = new Player(s);
+        const a = new Actor(s);
         const w = worksWinch(s);
-        standAt(pl, WALL.u + 2.2, LANE);
-        atHoist(pl);
-        goDown(pl);
+        act(a, standAt(a, WALL.u - 4, LANE + 1.5));
+        act(a, takeHook(a));
         const b = s.bucket.pose.p;
-        const by = routeToWorld(routeU(b.x, b.z) - 1.0, routeU(b.x, b.z) > 0 ? 1 : 0);
-        pl.walkTo(by.x, by.z, 0.25, 1500);
-        pl.lookAt(b.x, b.y + 0.2, b.z, 20);
-        pl.step({ grab: true });
-        pl.step();
+        const by = routeToWorld(routeU(b.x, b.z) - 1.0, routeT(b.x, b.z));
+        act(a, a.walkTo(by.x, by.z, 0.25, 2400));
+        act(a, a.lookAt(b.x, b.y + 0.2, b.z, 20));
+        act(a, a.step({ grab: true }));
+        act(a, a.step());
         expect(w.hooked).toBe(-1);
         expect(w.carrying, 'still carrying the hook').toBe(0);
     }, 120_000);
 
     it('solo, by input: the winch route from the stage start, counted at the flag with the bucket’s water; against the old crate time', () => {
-        // up the steps, take the hook, down, hook the skid, up the steps, crank, let go, down, pick up
-        // the bucket, up the ramp, to the flag
-        const b = run();
-        setUp(b);
-        const pb = new Player(b);
-        standAt(pb, START.u, START.t);
-        const tb = b.tick;
-        pickUp(pb);
-        setAside(pb);
-        climbStair(pb);
-        atHoist(pb);
-        expect(worksWinch(b).carrying).toBe(0);
-        goDown(pb);
-        hookSkid(pb);
-        expect(worksWinch(b).hooked).toBe(skidOf(b).id);
-        climbStair(pb);
-        const crank = crankUp(pb);
-        goDown(pb);
-        pickUp(pb);
-        upRamp(pb);
-        toFlag(pb);
-        const solo = { took: b.tick - tb, step: b.progress.step, litres: b.water.volume, crank };
-        console.log(
-            `works solo: the winch route ${solo.took} ticks, ${solo.crank} of them cranking (${solo.litres.toFixed(2)} L at the flag); the old crate stair took ${CRATES_BAR}`
+        const s = run();
+        setUp(s);
+        const a = new Actor(s);
+        act(a, standAt(a, START.u, START.t));
+        const t0 = s.tick;
+        const ph: string[] = [];
+        let tp = s.tick;
+        let crank = 0;
+        act(
+            a,
+            (function* () {
+                const mark = (n: string) => {
+                    ph.push(`${n} ${s.tick - tp}`);
+                    tp = s.tick;
+                };
+                // the bucket set aside by the works, the lowered hook taken and hooked into the skid,
+                // up the steps, crank it up and let it go, down the ramp, the bucket up it, to the flag
+                yield* pickUp(a);
+                yield* setAside(a);
+                mark('carry and set aside');
+                yield* takeHook(a);
+                yield* hookSkid(a);
+                mark('hook');
+                yield* climbStair(a);
+                mark('steps');
+                crank = yield* crankUp(a);
+                mark('crank');
+                yield* downRamp(a);
+                yield* pickUp(a);
+                mark('down and pick up');
+                yield* upRamp(a);
+                mark('up the ramp');
+                yield* toFlag(a);
+                mark('to the flag');
+            })()
         );
-        expect(solo.step, 'the flag counted it').toBe(5);
-        expect(solo.litres).toBeGreaterThanOrEqual(FLAG_LITRES);
-        expect(b.progress.falls).toBe(0);
-        expect(solo.took).toBeLessThan(CEIL.solo);
+        const took = s.tick - t0;
+        console.log(
+            `works solo: the winch route ${took} ticks (${ph.join(', ')}), ${crank} of them cranking, ${s.water.volume.toFixed(2)} L at the flag; the old crate stair took ${CRATES_BAR}`
+        );
+        expect(s.progress.step, 'the flag counted it').toBe(5);
+        expect(s.water.volume).toBeGreaterThanOrEqual(FLAG_LITRES);
+        expect(s.progress.falls).toBe(0);
+        expect(took).toBeLessThan(CEIL.solo);
+        // (the hoist's faster crank: measured 290 ticks to its stop)
+        expect(crank).toBeLessThan(CEIL.crank);
+    }, 300_000);
+
+    it('a pair, by input, at the same time: one carries the bucket and hooks the skid below, the other climbs and cranks; up the ramp to the flag', () => {
+        const s = run();
+        setUp(s);
+        s.setSlotActive(1, true);
+        const below = new Actor(s, 0);
+        const above = new Actor(s, 1);
+        play([below, above], [standAt(below, START.u, START.t), standAt(above, START.u, START.t - 1.6)]);
+        const t0 = s.tick;
+        let crank = 0;
+        const w = worksWinch(s);
+        play(
+            [below, above],
+            [
+                (function* () {
+                    // below: the bucket to the works, the lowered hook into the skid, out of its way;
+                    // once it rests as a ramp, the bucket up it to the flag
+                    yield* pickUp(below);
+                    yield* setAside(below);
+                    yield* takeHook(below);
+                    yield* hookSkid(below);
+                    yield* outOfTheWay(below);
+                    yield* until(below, () => w.hooked < 0 && !w.atRest && w.carrying < 0);
+                    yield* below.step({}, 30);
+                    yield* pickUp(below);
+                    yield* upRamp(below);
+                    yield* toFlag(below);
+                })(),
+                (function* () {
+                    // above: to the steps and up them, to the hoist; once the skid is hooked, crank it
+                    // up, let it go, and step out of the ramp's way at the top
+                    yield* climbStair(above);
+                    yield* until(above, () => w.hooked === skidOf(s).id);
+                    crank = yield* crankUp(above);
+                    const aside = routeToWorld(WALL.u + 3, -2);
+                    expect(yield* above.walkTo(aside.x, aside.z, 0.3, 900), 'out of the way').toBe(true);
+                })()
+            ]
+        );
+        const took = s.tick - t0;
+        console.log(
+            `works duo: ${took} ticks, ${crank} of them cranking (${s.water.volume.toFixed(2)} L at the flag); the old crate stair took ${CRATES_BAR}`
+        );
+        expect(s.progress.step).toBe(5);
+        expect(s.water.volume).toBeGreaterThanOrEqual(FLAG_LITRES);
+        expect(s.progress.falls).toBe(0);
+        expect(took).toBeLessThan(CEIL.duo);
     }, 300_000);
 
     it('the operator’s steps: an empty-handed beaver hops up them; carrying the bucket it can’t (no hop), and a bucket set on a tread slides off', () => {
         const s = run();
         setUp(s);
-        const pl = new Player(s);
+        const a = new Actor(s);
         // empty-handed, by input: up
-        standAt(pl, WORKS_STEPS[0].u - 2, STEPS_T);
-        expect(climbSteps(pl), 'empty-handed: up the steps').toBe(true);
+        act(a, standAt(a, WORKS_STEPS[0].u - 2, STEPS_T));
+        expect(act(a, climbSteps(a)), 'empty-handed: up the steps').toBe(true);
         // with the bucket, by input: the same presses get it nowhere (and the hint says why)
         const c = run();
         setUp(c);
-        const pc = new Player(c);
+        const ac = new Actor(c);
         const bw = routeToWorld(WORKS_STEPS[0].u - 2.2, STEPS_T);
         c.physics.place(c.bucket.id, pose(bw.x, WALL.low + 0.02, bw.z));
-        standAt(pc, WORKS_STEPS[0].u - 3.3, STEPS_T);
-        expect(pc.grabBucket()).toBe(true);
-        pc.pitch = 0;
-        pc.step({}, 20);
-        expect(climbSteps(pc), 'with the bucket: not up').toBe(false);
-        expect(pc.p.y, 'still in the lower yard').toBeLessThan(WALL.low + 0.2);
+        act(ac, standAt(ac, WORKS_STEPS[0].u - 3.3, STEPS_T));
+        expect(act(ac, ac.grabBucket())).toBe(true);
+        ac.pitch = 0;
+        act(ac, ac.step({}, 20));
+        expect(act(ac, climbSteps(ac)), 'with the bucket: not up').toBe(false);
+        expect(ac.p.y, 'still in the lower yard').toBeLessThan(WALL.low + 0.2);
         expect(c.physics.heldIdOf(0), 'still holding it').toBe(c.bucket.id);
         expect(c.events.some((e) => e.text === HEAVY_JUMP_TEXT)).toBe(true);
-        // a bucket set on any tread (set-up: let go just over its middle) slides off to the yard floor ...
-        // (a fresh run: no one holding it, no one under the steps)
+        // a bucket let go over any tread (set-up: just over its middle; a fresh run: no one holding it,
+        // no one under the steps) tips off it ...
         const d = run();
         for (const k of WORKS_STEPS) {
             const w = routeToWorld(k.u, STEPS_T);
@@ -425,89 +659,42 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
             console.log(
                 `works steps: a bucket let go over the tread at ${(k.y - WALL.low).toFixed(2)} m ends ${(b.y - WALL.low).toFixed(2)} m over the yard floor, ${((Math.acos(Math.max(-1, Math.min(1, up.y))) * 180) / Math.PI).toFixed(0)}° from upright, ${d.water.volume.toFixed(2)} L in it`
             );
-            // (it can't stand on a tread: it tips off it, and its water goes)
             expect(up.y, 'tipped over, not standing on the tread').toBeLessThan(0.7);
             expect(b.y, 'below the tread').toBeLessThan(k.y - 0.05);
         }
         // ... so from the top of the wall, by input, there is nothing within reach to lift
-        const pd = new Player(d);
-        standAt(pd, WALL.u + 0.6, STEPS_T);
-        expect(pd.grabBucket(), 'out of reach from the top').toBe(false);
+        const ad = new Actor(d);
+        act(ad, standAt(ad, WALL.u + 0.6, STEPS_T));
+        expect(act(ad, ad.grabBucket()), 'out of reach from the top').toBe(false);
     }, 180_000);
-
-    it('a pair, by input: one hooks the skid and fetches the bucket below while the other cranks above; up the ramp to the flag', () => {
-        const s = run();
-        setUp(s);
-        // (each helper steps the world with the other standing still, looking where it looked)
-        s.setSlotActive(1, true);
-        const pls: Player[] = [];
-        const send = (slot: number) => (c: PlayerCommand) => {
-            const cs = pls.map((p) => neutralCommand(0, p.yaw, p.pitch));
-            cs[slot] = c;
-            s.step(cs[0], cs[1]);
-        };
-        for (let i = 0; i < 2; i++) pls.push(new Player(s, i, send(i)));
-        const [below, above] = pls;
-        standAt(below, START.u, START.t);
-        standAt(above, START.u, START.t - 1.6);
-        const t0 = s.tick;
-        // above climbs the stair, takes the hook, walks it down and hooks the skid, climbs back and
-        // starts cranking (the helpers step in turn: below stands still meanwhile)
-        climbStair(above);
-        atHoist(above);
-        expect(worksWinch(s).carrying).toBe(1);
-        goDown(above);
-        hookSkid(above);
-        expect(worksWinch(s).hooked).toBe(skidOf(s).id);
-        climbStair(above);
-        startCrank(above);
-        const c0 = s.tick;
-        // while the crank winds on, below brings the bucket up to wait by the ramp's foot
-        pickUp(below);
-        setAside(below, false);
-        expect(overLip(s), 'still cranking when below is ready').toBe(false);
-        expect(worksWinch(s).cranking).toBe(1);
-        finishCrank(above);
-        const crank = s.tick - c0;
-        // (and steps aside, out of the ramp's way at the top)
-        const aside = routeToWorld(WALL.u + 3, -2);
-        expect(above.walkTo(aside.x, aside.z, 0.3, 900), 'out of the way').toBe(true);
-        // below takes the bucket up the ramp
-        pickUp(below);
-        upRamp(below);
-        toFlag(below);
-        const took = s.tick - t0;
-        console.log(
-            `works duo: ${took} ticks, ${crank} of them cranking (${s.water.volume.toFixed(2)} L at the flag); the old crate stair took ${CRATES_BAR}`
-        );
-        expect(s.progress.step).toBe(5);
-        expect(s.water.volume).toBeGreaterThanOrEqual(FLAG_LITRES);
-        expect(took).toBeLessThan(CEIL.duo);
-    }, 300_000);
 
     it('deterministic: the same haul twice gives the same skid, tick by tick', () => {
         const trace = () => {
             const s = run();
             setUp(s);
-            const pl = new Player(s);
-            standAt(pl, WALL.u + 2.2, LANE);
-            atHoist(pl);
-            goDown(pl);
-            hookSkid(pl);
-            standAt(pl, WALL.u + 2.2, LANE);
-            atHoist(pl);
+            const a = new Actor(s);
+            act(a, standAt(a, WALL.u - 4, LANE + 1.5));
+            act(a, takeHook(a));
+            act(a, hookSkid(a));
+            act(a, standAt(a, WALL.u + 2.2, LANE));
+            act(a, atHoist(a));
             const out: number[] = [];
-            for (let n = 0; n < 600; n++) {
-                pl.step();
-                const k = skidOf(s).pose;
-                out.push(k.p.x, k.p.y, k.p.z, k.q.x, k.q.y, k.q.z, k.q.w);
-            }
+            act(
+                a,
+                (function* () {
+                    for (let n = 0; n < 600; n++) {
+                        yield a.cmd();
+                        const k = skidOf(s).pose;
+                        out.push(k.p.x, k.p.y, k.p.z, k.q.x, k.q.y, k.q.z, k.q.w);
+                    }
+                })()
+            );
             return out;
         };
         expect(trace()).toEqual(trace());
     }, 180_000);
 
-    /** A host and one guest (slot 1) in the Valley's Works; a Player for each, stepping the host in turn. */
+    /** A host and one guest (slot 1) in the Valley's Works: an Actor for each, and a stepper through the session. */
     async function online(code: string) {
         const hub = new MemoryHub();
         const host = run();
@@ -517,53 +704,59 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         let clock = 0;
         const gsim = new LabSim({ level: valleyLevel, hazards: false });
         const gs = await GuestSession.join(hub.transport('guest'), gsim, ad, { now: () => clock });
-        let hostCmd = neutralCommand(0);
-        let guestCmd = neutralCommand(0);
-        const tick = () => {
-            gs.sendInput(guestCmd);
-            host.step(hostCmd, hs.commandFor(1), [hs.commandFor(2), hs.commandFor(3)]);
+        const stepper: Stepper = (cs) => {
+            gs.sendInput(cs[1]);
+            host.step(cs[0], hs.commandFor(1), [hs.commandFor(2), hs.commandFor(3)]);
             hs.afterStep((slot) => host.interactionIds(slot));
             clock += 1000 / 60;
         };
-        const h: Player = new Player(host, 0, (c) => {
-            hostCmd = c;
-            guestCmd = neutralCommand(0, g.yaw, g.pitch);
-            tick();
-        });
-        const g: Player = new Player(host, 1, (c) => {
-            guestCmd = c;
-            hostCmd = neutralCommand(0, h.yaw, h.pitch);
-            tick();
-        });
-        g.step({}, 10);
+        const h = new Actor(host, 0);
+        const g = new Actor(host, 1);
+        play([h, g], [h.step({}, 10), g.step({}, 10)], stepper);
         expect(host.isSlotActive(1)).toBe(true);
         const skidIndex = host.entities.findIndex((e) => e.name === 'skid');
-        return { host, hs, gs, h, g, skidIndex };
+        return { host, hs, gs, h, g, stepper, skidIndex };
     }
 
     for (const role of ['cranks', 'hooks'] as const)
         it(`online: a guest ${role}, the host does the rest; the guest sees the works rope (and only it) as the host has it`, async () => {
-            const { host, hs, gs, h, g, skidIndex } = await online(role === 'cranks' ? 'wkcr' : 'wkhk');
+            const { host, hs, gs, h, g, stepper, skidIndex } = await online(role === 'cranks' ? 'wkcr' : 'wkhk');
             const hooker = role === 'hooks' ? g : h;
             const cranker = role === 'cranks' ? g : h;
-            // (both start up on the wall: the steps are played above)
-            standAt(hooker, WALL.u + 2.2, LANE);
-            standAt(cranker, WALL.u + 2.6, LANE - 2);
-            atHoist(hooker);
-            expect(worksWinch(host).carrying).toBe(hooker.slot);
-            goDown(hooker);
-            hookSkid(hooker);
+            const both = [h, g];
+            const one = (a: Actor, script: Script<unknown>) =>
+                play(
+                    both,
+                    both.map((x) => (x === a ? script : null)),
+                    stepper
+                );
+            // (the hooker below, the cranker up on the wall: the steps are played above)
+            play(
+                both,
+                both.map((x) =>
+                    x === hooker ? standAt(x, WALL.u - 4, LANE + 1.5) : standAt(x, WALL.u + 2.6, LANE - 2)
+                ),
+                stepper
+            );
+            one(hooker, hooker.step({}, 20));
+            // the guest sees the works hook lying lowered, the yard's on its drum
+            expect(gs.winchRopes).toEqual([null, { rest: true }]);
+            one(hooker, takeHook(hooker));
+            one(hooker, hookSkid(hooker));
             expect(worksWinch(host).hooked).toBe(skidOf(host).id);
-            // (the hooker steps out of the skid's way: standing on it as it is hauled, its weight
-            // pins the skid's end under the coping's lip)
-            const off = routeToWorld(WALL.u - 5, LANE - 3);
-            expect(hooker.walkTo(off.x, off.z, 0.3, 900), 'out of the skid’s way').toBe(true);
+            one(hooker, outOfTheWay(hooker));
             // the guest's view: the yard winch's rope on its drum, the works rope hooked into the skid
             expect(gs.winchRopes).toHaveLength(2);
             expect(gs.winchRopes[0]).toBeNull();
             expect(gs.winchRopes[1]).toMatchObject({ index: skidIndex });
-            const crank = crankUp(cranker);
-            cranker.step({}, 20);
+            let crank = 0;
+            one(
+                cranker,
+                (function* () {
+                    crank = yield* crankUp(cranker);
+                    yield* cranker.step({}, 20);
+                })()
+            );
             const e = skidEnd(host);
             console.log(
                 `works online (a guest ${role}): ${crank} ticks cranking; the end at rest ${(e.y - WALL.high).toFixed(2)} m over the upper yard`
