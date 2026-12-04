@@ -45,7 +45,7 @@ import { WATER } from '../../src/sim/water.ts';
 import { pose } from '../../src/voxels/math.ts';
 
 import { Player } from './play.ts';
-import { CULVERT, bridge, gapsAt, layBeam, ut, walkUpRoad } from './valley-play.ts';
+import { CREVASSE_AT, CULVERT, bridge, crevasseByInput, gapsAt, layBeam, ut, walkUpRoad } from './valley-play.ts';
 import type { LaidBeam } from './valley-play.ts';
 
 beforeAll(() => initPhysics());
@@ -515,10 +515,28 @@ describe('release playthroughs, solo, by input', () => {
         setDown();
         done(4);
 
-        // 5 Mountain Approach: two beams over the crevasse
-        const crevasseLane = build(CREVASSE.u, ['beam-9', 'beam-10']);
+        // 5 Mountain Approach: the crevasse alone from the near side, as Epic 5 means it (D2): beam-9
+        // held out and nailed as a cantilever, beam-10 let down from its tip onto the far rim, and
+        // nailed into the tip (crevasseByInput)
+        const cv = crevasseByInput(p, 3, trace);
+        built.push(...cv.lines);
+        expect(cv.nearNails, `the near cantilever's nails (${cv.refusals.join(', ')})`).toBe(3);
+        expect(cv.farNails, `the far beam's nails into its tip (${cv.refusals.join(', ')})`).toBe(3);
+        const tip = ut(byName('beam-9').pose.p).u + BEAM_HALF.x;
+        const fb = ut(byName('beam-10').pose.p).u;
+        expect(fb - BEAM_HALF.x, `${cv.lines[1]}: on the near beam's tip`).toBeLessThan(tip - 0.15);
+        expect(fb + BEAM_HALF.x, `${cv.lines[1]}: on the far rim`).toBeGreaterThan(CREVASSE_AT.far + 0.15);
         pickUp();
-        walkRoad(CHECKPOINTS[5].u, CREVASSE.u, crevasseLane);
+        // TODO(#105a PR2): at a walk, a beaver with the bucket can't yet step up onto the cantilever's
+        // back end (nailed 0.19-0.22 m up, pivoting on the edge's lip): the autostep wants moveZ >= 0.7
+        // for 0.19 m and a full walk for 0.22 m. Epic 5's controller step-up (0.26 m with the bucket, at
+        // any walking speed) fixes it; this crossing is re-measured across both droops once it lands.
+        walkRoad(CREVASSE_AT.near - 3, CREVASSE.u, cv.t);
+        // lined up on the beams' line (0.2 m wide) before stepping on
+        go(at(CREVASSE_AT.near - 2.2, cv.t), 'lined up on the crevasse bridge', 0.06, 0.4);
+        const over = at(CREVASSE_AT.far + 2, cv.t);
+        p.lookAt(over.x, s.player.y + EYE_HEIGHT, over.z, 30);
+        walkRoad(CHECKPOINTS[5].u, CREVASSE.u, cv.t);
         setDown();
         done(5);
 

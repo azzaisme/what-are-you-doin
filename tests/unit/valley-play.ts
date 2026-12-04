@@ -21,12 +21,14 @@ import {
     valleyHeight,
     valleyLevel
 } from '../../src/levels/valley.ts';
-import { neutralCommand } from '../../src/sim/commands.ts';
+import { ACTION_NAIL, neutralCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
+import { EYE_HEIGHT } from '../../src/sim/lab-sim.ts';
 import type { LabSim } from '../../src/sim/lab-sim.ts';
 import { WEATHER } from '../../src/sim/weather.ts';
 import { pose, quatFromYawPitchRoll } from '../../src/voxels/math.ts';
 
+import { aim } from './bridge-helpers.ts';
 import { ALONG_U, cantilever } from './crossing-helpers.ts';
 import type { Player } from './play.ts';
 
@@ -213,6 +215,16 @@ export interface LaidBeam {
     line: string;
 }
 
+/** How `layBeam` ends. */
+export interface LayOptions {
+    /** Where the beam's middle goes (u); the gap's middle unless given. */
+    mid?: number;
+    /** The view's pitch it is lowered at (-0.7 unless given; steeper rests a beam held out over a gap on the rim). */
+    lower?: number;
+    /** Keep hold of it at the end (to nail it), rather than let it down. */
+    keep?: boolean;
+}
+
 /**
  * Lays one beam across a gap of a crossing by input: walks to the beam's end nearer the road,
  * takes it by that end, turns up the road (+u) with it pointing ahead, walks the lane `t` until its
@@ -225,17 +237,19 @@ export function layBeam(
     gap: [number, number],
     t: number,
     trace?: (line: string) => void,
-    approach = gap[0] - 3.5
+    approach = gap[0] - 3.5,
+    opts: LayOptions = {}
 ): LaidBeam {
     const s = pl.s;
     const e = s.entities.find((x) => x.name === name)!;
     const held = () => s.physics.heldIdOf(pl.slot) === e.id;
+    const lower = opts.lower ?? -0.7;
     // in the rain, wet timber slips out of one pair of hands (#88): alone, wait it out
     const raining = () => !!s.hazards.weather?.busy && s.hazards.weather.kind === WEATHER.rain;
     const waitOutRain = () => {
         for (let i = 0; i < 60 * 240 && raining(); i++) pl.step();
     };
-    const mid = (gap[0] + gap[1]) / 2;
+    const mid = opts.mid ?? (gap[0] + gap[1]) / 2;
     const at = () => ut(e.pose.p);
     /** Turns until the beam points straight up the road. */
     const square = () => {
@@ -353,7 +367,7 @@ export function layBeam(
     square();
     // lower it towards the rims (lowering the view brings the held end in), then put its middle
     // over the gap's middle and on the lane: the wheel to slide it out or in, sidesteps across
-    ease(pl, pl.yaw, -0.7, 40);
+    ease(pl, pl.yaw, lower, 40);
     pl.step({}, 20);
     square();
     trace?.(
@@ -374,10 +388,169 @@ export function layBeam(
     }
     pl.step({}, 20);
     const aligned = `${(at().u - mid).toFixed(2)} along, ${(at().t - t).toFixed(2)} across and skew ${axisUT(s, e.id).t.toFixed(2)} before letting go`;
+    if (opts.keep) {
+        const f = at();
+        const line = `${name}: held at u ${f.u.toFixed(2)}, t ${f.t.toFixed(2)} (${aligned}), y ${e.pose.p.y.toFixed(2)}, ${tries + 1} tries`;
+        return { name, u: f.u, t: f.t, y: e.pose.p.y, skew: Math.abs(axisUT(s, e.id).t), line };
+    }
     pl.step({ grab: true });
     pl.step({}, 120);
     const f = at();
     const a = axisUT(s, e.id);
     const line = `${name}: u ${f.u.toFixed(2)} (gap ${gap[0].toFixed(2)}-${gap[1].toFixed(2)}), t ${f.t.toFixed(2)} (lane ${t.toFixed(2)}, ${aligned}), y ${e.pose.p.y.toFixed(2)}, axis t ${a.t.toFixed(2)}, ${tries + 1} tries`;
     return { name, u: f.u, t: f.t, y: e.pose.p.y, skew: Math.abs(a.t), line };
+}
+
+/**
+ * By input: hammer blows at points on a piece's top (route frame u, t; the height read from the
+ * piece as it lies), the view eased onto each in turn, until `want` nails have gone in. Returns how
+ * many went in, and each blow's refusal.
+ */
+export function nailAt(
+    pl: Player,
+    id: number,
+    points: readonly (readonly [number, number])[],
+    want: number
+): { nails: number; refusals: string[] } {
+    const s = pl.s;
+    const body = s.physics.bodies.get(id)!.body;
+    const start = s.joints.graph.nailCount;
+    const refusals: string[] = [];
+    for (const [u, t] of points) {
+        if (s.joints.graph.nailCount - start >= want) break;
+        const w = routeToWorld(u, t);
+        const q = s.players[pl.slot];
+        // (a beam lies near level: its top over (u, t) is its centre's height plus its half depth)
+        const l = aim(
+            { x: q.x, y: q.y + EYE_HEIGHT, z: q.z },
+            { x: w.x, y: body.translation().y + BEAM_HALF.z, z: w.z }
+        );
+        ease(pl, l.yaw, l.pitch, 12);
+        pl.step({}, 6);
+        const p = s.players[pl.slot];
+        const pv = s.joints.preview({ x: p.x, y: p.y + EYE_HEIGHT, z: p.z }, pl.yaw, pl.pitch, pl.slot);
+        const me = ut(p);
+        refusals.push(
+            `${pv.refusal} (at ${u.toFixed(2)}, ${t.toFixed(2)} from ${me.u.toFixed(2)}, ${me.t.toFixed(2)} pitch ${pl.pitch.toFixed(2)}, into ${pv.a} -> ${pv.b})`
+        );
+        pl.step({ action: ACTION_NAIL });
+    }
+    return { nails: s.joints.graph.nailCount - start, refusals };
+}
+
+/** The crevasse's edges (u) and road line (t) where its bridge goes. */
+export const CREVASSE_AT = (() => {
+    const t = roadT(CREVASSE.u);
+    const c = CREVASSE.u + 0.8 * Math.sin(0.07 * t);
+    return { t, near: c - CREVASSE.hw, far: c + CREVASSE.hw };
+})();
+
+/**
+ * The crevasse by input, alone from the near side, as Epic 5 means it to be built (#54 D2):
+ * 1. `near` (a beam) held out by its back end until its tip reaches the middle, lowered until its
+ *    back end rests on the rim, and nailed there while held (the blow nails it and lets go of it),
+ *    then two nails more behind the first;
+ * 2. `far` carried out along it and let down from its tip onto the far rim, loose;
+ * 3. if `farNails`, that many nails through the far beam's near end into the near beam's tip
+ *    (the gorge's lever: beam to beam).
+ * Then back off it to the rim. Returns the line the beams lie on, and what was built.
+ */
+export function crevasseByInput(
+    pl: Player,
+    farNails: number,
+    trace?: (line: string) => void,
+    near = 'beam-9',
+    far = 'beam-10'
+): { t: number; lines: string[]; nearNails: number; farNails: number; refusals: string[] } {
+    const s = pl.s;
+    const C = CREVASSE_AT;
+    const lines: string[] = [];
+    const id = (name: string) => s.entities.find((x) => x.name === name)!.id;
+    // 1 the near cantilever
+    const b9 = layBeam(pl, near, [C.near, C.far], C.t, trace, C.near - 3.5, {
+        mid: C.near + CREVASSE.hw - BEAM_HALF.x,
+        lower: -1.48,
+        keep: true
+    });
+    lines.push(b9.line);
+    trace?.(b9.line);
+    const before = s.joints.graph.nailCount;
+    // (the crosshair is on the beam where it is held, by its end: the first blow goes in there and
+    // lets go of it; the beam's back end rests on the rim, its middle 0.6 m out, and one nail holds it)
+    pl.step({ action: ACTION_NAIL });
+    const first = s.joints.graph.nailCount - before;
+    pl.step({}, 10);
+    const behind = C.near - 0.75;
+    const rest = nailAt(
+        pl,
+        id(near),
+        [
+            [behind - 0.09, b9.t + 0.05],
+            [behind - 0.09, b9.t - 0.05],
+            [behind - 0.18, b9.t + 0.05],
+            [behind - 0.18, b9.t - 0.05],
+            [behind + 0.09, b9.t + 0.05],
+            [behind + 0.09, b9.t - 0.05]
+        ],
+        3 - first
+    );
+    const nearNails = first + rest.nails;
+    {
+        const bb = s.physics.bodies.get(id(near))!.body;
+        const p = bb.translation();
+        const q = bb.rotation();
+        // (the beam's long axis' rise per metre along it, times its half length)
+        const rise = 2 * (q.x * q.y + q.w * q.z) * BEAM_HALF.x;
+        lines.push(
+            `${near}: nailed, its back end's top at ${(p.y - rise + BEAM_HALF.z).toFixed(3)}, its tip's at ${(p.y + rise + BEAM_HALF.z).toFixed(3)} (the rim behind ${hAt(C.near - 1.3, C.t).toFixed(3)})`
+        );
+        trace?.(lines[lines.length - 1]);
+    }
+    const refusals = [first ? 'none' : 'first blow refused', ...rest.refusals];
+    trace?.(`${near}: ${nearNails} nails (${refusals.join(' ')})`);
+    // back to the rim, to fetch the far beam
+    pl.step({}, 30);
+    const tip = ut(s.entities.find((x) => x.name === near)!.pose.p).u + BEAM_HALF.x;
+    // 2 the far beam, from the near beam's tip onto the far rim
+    const b10 = layBeam(pl, far, [tip, C.far], b9.t, trace, C.near - 4.5);
+    lines.push(b10.line);
+    trace?.(b10.line);
+    // 3 its near end nailed into the near beam's tip
+    let fn = 0;
+    if (farNails > 0) {
+        // stood on the near beam 0.35 m short of where the beams overlap, looking down onto it
+        const o = (tip + b10.u - BEAM_HALF.x) / 2;
+        ease(pl, yawUT(1, 0), -0.5, 20);
+        for (let i = 0; i < 240 && Math.abs(ut(pl.p).u - (o - 0.35)) > 0.04; i++)
+            pl.step({
+                moveZ: Math.max(-0.3, Math.min(0.3, (o - 0.35 - ut(pl.p).u) * 1.5)),
+                moveX: Math.max(-0.2, Math.min(0.2, (b9.t - ut(pl.p).t) * 1.5))
+            });
+        pl.step({}, 20);
+        const r = nailAt(
+            pl,
+            id(far),
+            // (on the far beam's own line: it may lie a few cm off the near one's)
+            [
+                [o, b10.t + 0.04],
+                [o, b10.t - 0.04],
+                [o - 0.09, b10.t + 0.04],
+                [o - 0.09, b10.t - 0.04],
+                [o + 0.09, b10.t + 0.04],
+                [o + 0.09, b10.t - 0.04]
+            ],
+            farNails
+        );
+        fn = r.nails;
+        refusals.push(...r.refusals);
+        trace?.(`${far}: ${fn} nails into ${near}'s tip (${r.refusals.join(' ')})`);
+    }
+    // back off it onto the rim, facing on
+    const yaw = yawUT(1, 0);
+    for (let i = 0; i < 60 * 20 && ut(pl.p).u > C.near - 1.5; i++) {
+        pl.yaw = yaw;
+        pl.step({ moveZ: -0.35, moveX: Math.max(-0.2, Math.min(0.2, (b9.t - ut(pl.p).t) * 1.5)) });
+    }
+    // (the line the near beam lies on now it is nailed: it settles a little from where it was held)
+    return { t: ut(s.entities.find((x) => x.name === near)!.pose.p).t, lines, nearNails, farNails: fn, refusals };
 }
