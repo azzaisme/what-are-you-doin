@@ -348,8 +348,16 @@ play the same moment.
 - **At three seconds, the card** (`src/ui/victory.ts`): the time, the water the flower had, falls,
   bucket rescues, nails driven and stages, then "Everyone helped": a line for each player who
   played, in player order, by P-number (the game has no player names yet). Never ranked. Keep
-  exploring, Play again (the host restarts; a guest waits for the host) or Choose level.
-- **Skipping:** any key, click or pad button after the first second goes straight to the card.
+  exploring, Play again (the host restarts; a guest waits for the host) or Choose level (which, like
+  Keep exploring, closes the card for that goal).
+- **Skipping:** any key, click or pad button after the first second goes straight to the card. The
+  press only skips: it doesn't also jump, grab or ragdoll in the game.
+- **While the card is open** it has the keyboard, mouse, pad and touch: the game gets no input (keys,
+  the touch stick and look held as it opened let go; a key held from the skip repeats into the card
+  and presses nothing), Tab and the focus stay inside it, and solo play goes on (it doesn't pause or open the
+  settings menu, though it releases the mouse). On a level without journey stages it has no Stages
+  row.
+- **Your own beaver** is drawn whole during the orbit, not as first-person arms.
 - **Reduced motion** (the camera feel setting off, which a device set to reduce motion starts
   with): no orbit and no petals; the card still comes.
 - **Online:** the host's state carries the goal tick and the run's summary (`vic`, a short list of
