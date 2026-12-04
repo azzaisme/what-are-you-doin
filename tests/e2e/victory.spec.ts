@@ -440,8 +440,6 @@ test('desktop play with the mouse captured: the card, not the settings menu, and
     await page.waitForTimeout(300);
     const held = await motion(page, 1000);
     expect(held.moved, 'W held from before the card: no walking while it is open').toBeLessThan(0.05);
-    await page.keyboard.press('Space');
-    expect((await motion(page, 800)).rise, 'Space on the card: no jump').toBeLessThan(0.05);
     await page.keyboard.up('KeyW');
     // Tab stays in the dialog
     for (let k = 0; k < 5; k++) {
@@ -453,9 +451,12 @@ test('desktop play with the mouse captured: the card, not the settings menu, and
     }
     await page.keyboard.press('Shift+Tab');
     expect(await page.evaluate(() => !!document.activeElement?.closest('.victory'))).toBe(true);
+    // Space presses the focused button (Keep exploring) and the game does not jump
+    await page.locator('.victory button[data-id="keep"]').focus();
+    await page.keyboard.press('Space');
+    expect((await motion(page, 800)).rise, 'Space on the card: no jump').toBeLessThan(0.05);
+    await expect(page.locator('.victory'), 'Space pressed Keep exploring').toHaveCount(0);
     // closed: nothing held over from the card
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.victory')).toHaveCount(0);
     expect((await motion(page, 1000)).moved, 'after the card: no key stuck down').toBeLessThan(0.05);
     expect(problems).toEqual([]);
 });
