@@ -154,6 +154,24 @@ owner picked this as the area's only way up for the bucket, so the six crates ar
   count against its 5. It isn't the skid: the base without this change fails the same walk 3 times
   in 4 on this machine (+6, +6, +3, +7), and the skid holds no dynamic units at either end of the
   walk. Left to #165, which reworks that test.
+## Regions holding only particles are not meshed (2026-12-04, Epic 10, #161)
+
+**What changed.** `VoxelWorld` keeps, per chunk, how many of its dyn cells the particles win (`Chunk.splitCount`, updated where `resolve()` adds a cell to `splitCells` or takes one out). `VoxelService.meshDirty` skips meshing a dirty 1.6 m region whose chunks hold no other dyn cell (`regionHasUnsplit`): the particle unit draws those cells, so the region's mesh would be empty. A region the renderer never had is skipped; one it has gets an empty unit without meshing, and is hidden and freed as before.
+
+**Measured.** The Valley at High, 640 × 360, SwiftShader, settled (about 90 s after the page is ready), two 30 s windows each (40 voxel frames), a7f13fc against this change, with uncommitted timers in the world lane's worker. Per voxel frame:
+
+|                          | Regions meshed | Region meshing (ms) | World worker frame (ms) |
+| ------------------------ | -------------: | ------------------: | ----------------------: |
+| Start, a7f13fc           |     13.2, 13.5 |          3.89, 3.83 |              24.6, 22.1 |
+| Start, this change       |       5.3, 5.3 |          2.76, 2.64 |              22.4, 21.3 |
+| Snow squall, a7f13fc     |     60.4, 60.5 |           10.3, 9.6 |              23.4, 21.7 |
+| Snow squall, this change |       2.0, 2.1 |            1.9, 1.7 |              16.4, 15.8 |
+
+Triangles and dynamic units are the same in each pair. The frame times are from software rendering in this container: the ratio is what they show.
+
+- **Pixels:** byte for byte, shadows off and on, in all 9 frames of `scripts/verify-pixels-161.json`: the #109 scenes and a windy Valley frame in first person among the leaves (1,581 particle pixels against a build without particles).
+- **The counts stay right:** `VoxelWorld.checkSplit()` recomputes the split cells and every chunk's count from scratch. `tests/unit/particle-unit.test.ts` checks them after every frame through a stand tree felled, regrown and leaning under leaves, the bucket swinging through them and then removed, a long gap between voxel frames (Voxels: Off and on again), and the Valley's tiles let go and built again under 800 leaves. A level reset makes a new worker service (`voxel-worker.ts`, `init`), so its counts start at zero.
+- **Not done, measured:** the particle unit re-meshes every particle region each time. Re-meshing only the regions whose particles changed would mesh 8.1 of 30.9 regions a frame at the start (1.35 of 5.47 ms) and 59.9 of 60 in the snow squall (9.16 of 9.17 ms): a saving where leaves lie still, none in wind.
 
 ## Particles in a render unit of their own, and out of the ground (2026-12-03, Epic 10, #161)
 
