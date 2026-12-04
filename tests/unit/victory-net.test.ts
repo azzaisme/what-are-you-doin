@@ -197,9 +197,9 @@ describe('the celebration online', { timeout: 120_000 }, () => {
 });
 
 describe(`protocol version ${NET_PROTOCOL} against ${NET_PROTOCOL - 1}`, { timeout: 120_000 }, () => {
-    it('this protocol is exactly version 6 (the winch’s ropes, then the victory block)', () => {
+    it('this protocol is exactly version 7 (the winch’s ropes, the victory block, then the players’ ropes, #176)', () => {
         // pinned (as net-headroom pins it): a later wire change that merges cleanly must still move it on
-        expect(NET_PROTOCOL).toBe(6);
+        expect(NET_PROTOCOL).toBe(7);
     });
 
     it('a guest of this version facing an older host says it is another version, and applies nothing (no card from its state)', async () => {

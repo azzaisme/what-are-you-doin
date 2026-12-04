@@ -24,6 +24,15 @@ with the hazards on, by input alone. Every crossing is now built by input; nothi
   took 57 s), Mountain Approach 204 s, Flower Summit 43 s. Each stage's ceiling is 1.25 times its
   measured time.
 
+## The rope tool: tie, walk out, tie tight or slack; knots; ropes on the wire (2026-12-04, Epic 11, #176, NET_PROTOCOL 7)
+
+Players carry rope as they carry nails: **X** (D-pad left, a Rope button on touch) ties a rope's first end to a piece, anchor ground or a player rope, and it pays out as the beaver walks. A tap ties the other end tight, and a hold ties it slack at the length paid out. A hold on a player rope cuts it. With empty hands, Drop lets go of a carried rope. Design: `docs/adr/0016-rope-building-and-knots.md`.
+
+- **Knots** are massless points solved to equilibrium each step (Newton per group), carrying the rope's own weight. Tying onto a rope splits it there, so a main cable is a chain of segments between hanger knots. A 16 m cable with seven hangers and 126 kg at midspan: the towers carry 3365 N of 3371 N and it settles still. Small knot bodies were measured too: the stiffness limit saw their mass, and the cables stretched metres and never settled.
+- **Many ropes on one piece:** the 60 Hz stiffness limit is now shared among a body's ropes. Each rope held to the limit on its own, a plank with 12 or more short ropes rang apart (4–17 m/s; 24 ropes snapped 13). Shared, it is still with 2 to 24. Two ropes on one body (both winches on the dolly) now stretch twice as far: 37.3 mm instead of 18.9 mm, with 583 N held instead of 586 N of 589 N. The winch, works-winch and dolly rows log the same figures as before.
+- **On the wire:** player ropes are a second list in the nail section (21-byte records, acknowledged one by one, sharing the nails' reserve). Worst case with 64 ropes and 160 nails, everything moving, eight players: **4032 B**, longest wait 2 snapshots. A late joiner has every rope and nail after 7 snapshots (350 ms). Guests draw the ropes and settle the knots themselves; in the row a knot is drawn 4 mm from where the host's physics put it.
+- **Timber Yard:** a deck of two planks under two outriggers, hung in the creek gap on six ropes tied by input. A beaver carrying a beam walks onto it, and the ropes take what it adds (104 %, in `breaking.test.ts`'s band). A single plank hung by its edges rolled over under a standing beaver.
+
 ## The gorge surges: the works' outfall sweeps loose timber off the crossing (2026-12-04, Epic 9, #88)
 
 The last missing piece of #88, river flow changes: the gorge now has a hazard of its own. The owner
