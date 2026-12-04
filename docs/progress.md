@@ -185,8 +185,8 @@ top while it walks on over the edge.
 
 - **The limits:** `CHARACTER.stepHeight` 0.32 m empty-handed, `CHARACTER.stepHeightBucket` 0.26 m
   with the bucket (LabSim passes it), at every walking speed from a quarter of a walk up.
-- **Rapier's autostep stays on**, set each tick to the tick's limit (with the bucket, 0.07 m under
-  it): without it, the controller stops dead against a dynamic body met at a slant (the ute, a
+- **Rapier's autostep stays on**, set each tick to the tick's limit (running with the bucket, 0.07 m
+  under it): without it, the controller stops dead against a dynamic body met at a slant (the ute, a
   staked log) instead of sliding along it.
 - **A step taken away while it is stepped onto** (gone, or moved 5 cm) ends the step: the beaver
   comes down at once (it had hung 0.17 m up for 42 ticks). Its feet go up no higher than the sweep
@@ -210,7 +210,8 @@ top while it walks on over the edge.
 
 Rapier's autostep at the bucket's limit itself let a sprint carry it up 0.33 m, onto a beam's end
 over the road by the gorge's cap (0.317 m), which the level means to refuse; 0.07 m under, 0.26.
-Empty-handed it stays at the limit: 0.07 m under, the forestry gate's and the solo stringer's runs
+That margin applies only faster than a walk: at a walk it changed the yard's bucket throw, the
+goose's worst peck and the gorge's other layouts. Empty-handed it stays at the limit: 0.07 m under, the forestry gate's and the solo stringer's runs
 changed. The gorge's beam end, nailed onto the cap: the bucket sprinting is refused, empty-handed a
 walk gets on.
 
