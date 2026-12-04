@@ -11,15 +11,28 @@
  * they mirror (the water's cameraEntity). They render before it, so they sample its shadow map from
  * the frame before; the pixel gate shows at most 4 levels on the water's reflection.
  *
+ * The light's shadow map, matrix palette and cascade distances belong to the light, not the camera:
+ * a camera samples whatever the last shadow pass before it left there. So sharing is only right
+ * when the camera the water mirrors is the only one drawing the sun's shadows. It is off:
+ * - while `active()` says no (main.ts: with more than one view, where each player's camera draws
+ *   its own cascades, the water would sample another player's);
+ * - for a frame in which the light has no shadow map (a cascade count, resolution or shadow type
+ *   change destroys it, and it is made again in the first shadow pass, which would come after the
+ *   water's views): that frame the water's cameras draw their own, as in the engine default.
+ *
  * It relies on PlayCanvas internals, checked at install against ENGINE_MINOR:
  * - AppBase.renderer.culler: collectDirectionalShadowLights(comp) and the Map
  *   cameraDirShadowLights (camera -> lights) it fills, from which each camera's shadow passes are
  *   built;
- * - Light.getRenderData(camera, face), the per-camera shadow data the forward pass samples with;
+ * - Light.getRenderData(camera, face), the per-camera shadow data the forward pass samples with,
+ *   and Light._shadowMap (null once destroyed);
  * - the Water script instance's cameraEntity, _reflectionEntity and _refractionEntity.
  * On another engine minor version, or if any of these is missing, it logs once and leaves the
  * engine's default (each camera its own shadows): slower, never broken. AN ENGINE UPGRADE MUST
  * RE-VERIFY THIS HOOK (ADR 0003, addendum) and then move ENGINE_MINOR.
+ *
+ * The Light prototype is patched, so the hook is installed once at a time: a second install is
+ * refused (logged) until the first is disposed.
  */
 import { version as engineVersion } from 'playcanvas';
 import type { AppBase, Camera, LightComponent } from 'playcanvas';
@@ -41,6 +54,7 @@ interface Culler {
 
 interface LightInternals {
     getRenderData(camera: Camera | null, face: number): unknown;
+    _shadowMap: unknown;
 }
 
 export interface WaterShadows {
@@ -49,23 +63,34 @@ export interface WaterShadows {
     readonly reason: string;
     /** Sharing on (the default) or off (the engine default, for tests and debugging). */
     enabled: boolean;
+    /** Removes the hook: the engine default again, and another install allowed. */
+    dispose(): void;
 }
 
-/**
- * Installs the hook for `waters` (each Water script instance) lit by `sun`. `version` is the
- * engine version (tests give their own); `log` reports a fallback once.
- */
+export interface WaterShadowsOptions {
+    /** The engine version (tests give their own). */
+    version?: string;
+    /** Reports a fallback or a refused install, once. */
+    log?: (msg: string) => void;
+    /** Whether sharing may apply this frame (main.ts: one view only). */
+    active?: () => boolean;
+}
+
+/** The install in place, if any (the Light prototype is global). */
+let current: WaterShadows | null = null;
+
+/** Installs the hook for `waters` (each Water script instance) lit by `sun`. */
 export function shareWaterShadows(
     app: AppBase,
     waters: readonly WaterCameras[],
     sun: LightComponent,
-    version: string = engineVersion,
-    log: (msg: string) => void = (m) => console.warn(m)
+    { version = engineVersion, log = (m) => console.warn(m), active = () => true }: WaterShadowsOptions = {}
 ): WaterShadows {
     const fail = (reason: string): WaterShadows => {
         log(`Water shadows: the engine default is kept (${reason})`);
-        return { installed: false, reason, enabled: false };
+        return { installed: false, reason, enabled: false, dispose: () => undefined };
     };
+    if (current) return fail('already installed: dispose the first install');
     if (!version.startsWith(ENGINE_MINOR)) return fail(`engine ${version}, verified on ${ENGINE_MINOR}x`);
     const culler = (app as unknown as { renderer?: { culler?: Partial<Culler> } }).renderer?.culler;
     if (
@@ -76,17 +101,19 @@ export function shareWaterShadows(
         return fail('no renderer.culler.collectDirectionalShadowLights / cameraDirShadowLights');
     const light = (sun as unknown as { light?: Partial<LightInternals> }).light;
     const proto = light ? (Object.getPrototypeOf(light) as Partial<LightInternals>) : null;
-    if (!proto || typeof proto.getRenderData !== 'function') return fail('no Light.getRenderData');
+    if (!light || !proto || typeof proto.getRenderData !== 'function' || !('_shadowMap' in light))
+        return fail('no Light.getRenderData / _shadowMap');
     if (waters.some((w) => !('_reflectionEntity' in w) || !('_refractionEntity' in w) || !('cameraEntity' in w)))
         return fail('no Water _reflectionEntity / _refractionEntity / cameraEntity');
 
-    const state: WaterShadows = { installed: true, reason: '', enabled: true };
+    const lit = light as LightInternals;
     // each planar camera -> the camera it mirrors, rebuilt every frame (the water recreates its
     // cameras when reflection or refraction is switched)
     const mirrors = new Map<Camera, Camera>();
     const refresh = () => {
         mirrors.clear();
-        if (!state.enabled) return;
+        // off: switched off, not active (several views), or no shadow map yet this frame
+        if (!state.enabled || !active() || !lit._shadowMap) return;
         for (const w of waters) {
             const main = w.cameraEntity?.camera?.camera;
             if (!main) continue;
@@ -97,7 +124,9 @@ export function shareWaterShadows(
         }
     };
     const c = culler as Culler;
-    const collect = c.collectDirectionalShadowLights.bind(c);
+    const own = Object.prototype.hasOwnProperty.call(c, 'collectDirectionalShadowLights');
+    const original = c.collectDirectionalShadowLights;
+    const collect = original.bind(c);
     c.collectDirectionalShadowLights = (comp: unknown) => {
         collect(comp);
         refresh();
@@ -105,7 +134,22 @@ export function shareWaterShadows(
     };
     const getRenderData = proto.getRenderData;
     proto.getRenderData = function (this: unknown, camera: Camera | null, face: number) {
-        return getRenderData.call(this, (camera && mirrors.get(camera)) ?? camera, face);
+        const to = this === lit && camera ? mirrors.get(camera) : undefined;
+        return getRenderData.call(this, to ?? camera, face);
     };
+    const state: WaterShadows = {
+        installed: true,
+        reason: '',
+        enabled: true,
+        dispose() {
+            if (current !== state) return;
+            if (own) c.collectDirectionalShadowLights = original;
+            else delete (c as Partial<Culler>).collectDirectionalShadowLights;
+            proto.getRenderData = getRenderData;
+            mirrors.clear();
+            current = null;
+        }
+    };
+    current = state;
     return state;
 }

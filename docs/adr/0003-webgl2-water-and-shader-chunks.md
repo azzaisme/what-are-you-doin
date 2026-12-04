@@ -33,3 +33,9 @@ mirror. It hooks engine internals (`renderer.culler.collectDirectionalShadowLigh
 missing, it logs once and keeps the engine default. **An engine upgrade must re-verify the hook**
 (the unit test `tests/unit/water-shadows.test.ts` fails on a new minor version until it is), then
 move `ENGINE_MINOR`. `?planarShadows=engine` keeps the engine default, for debugging.
+
+The shadow map, matrix palette and cascade distances belong to the light, and are drawn again for each
+camera that has a shadow pass, so a camera samples whatever the last pass before it left. Sharing is
+therefore off with more than one view (each player's camera draws its own cascades), and for a frame
+in which the light has no shadow map (destroyed by a cascade count, resolution or shadow type change,
+and made again only in that frame's first shadow pass, after the water's views).
