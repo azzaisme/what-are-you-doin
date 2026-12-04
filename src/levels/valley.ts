@@ -29,7 +29,7 @@ import { BARRIER_HALF } from '../assets/road-closure.ts';
 import type { RoadClosureSpec } from '../sim/hazard-road.ts';
 import { crossingFrame } from '../sim/hazards.ts';
 import type { HazardSpec } from '../sim/hazards.ts';
-import { CULVERT_PLANK0, CULVERT_PLANKS } from '../sim/lab-entities.ts';
+import { CULVERT_PLANK0, CULVERT_PLANKS, EXTRA_BEAMS, SAWN_PLANK0 } from '../sim/lab-entities.ts';
 import { WEATHER } from '../sim/weather.ts';
 import type { WeatherZone } from '../sim/weather.ts';
 import type { WinchSpot } from '../sim/winch.ts';
@@ -347,6 +347,27 @@ export const CREVASSE = {
     clearHw: 1.2
 };
 const crevasseU = (t: number) => CREVASSE.u + 0.8 * Math.sin(0.07 * t);
+/**
+ * The ravine past the works (Epic 11, #176; ADR 0016): 16 m across the road, too wide for timber
+ * alone, bridged with rope. Its middle sits on the straight before the mountain road bends, past the
+ * works' upper yard, short of the ice. A dry rock bed 4 m down; sharp rims.
+ * - `rocks`: four rock pillars, two at each rim either side of the bridge's line, `top` over the rim:
+ *   the main cables are slung between them (and anything else can be tied to them).
+ * - `ramps`: a foot detour (#87) down the near wall and up the far one, at `t` (a beaver can't hold
+ *   the bucket on them): how a rope's end is walked over before there is a bridge. From the near
+ *   rocks to anywhere on it is inside a rope's reach (ROPE.maxLength).
+ */
+export const RAVINE = {
+    u: 137.5,
+    hw: 8,
+    bed: WALL.high - 4,
+    lip: 0.1,
+    /** The bridge's line across it (t) and its rock pillars: along u from each rim, across from the line. */
+    line: 0,
+    rocks: { back: 2, half: 2.5, r: 0.45, top: 3.6 },
+    ramps: { top: -3, bottom: -13, half: 0.55, thick: 0.15 }
+};
+const ravineU = () => RAVINE.u;
 /** The flower on the summit. */
 export const SUMMIT_U = 202;
 
@@ -363,7 +384,8 @@ const CHANNELS: Channel[] = [
     { centre: creekU, hw: creekHW, bed: CREEK_BED_Y },
     { centre: ditchU, hw: () => DITCH.hw, bed: DITCH.bed, lip: DITCH.lip, clearHw: DITCH.clearHw },
     { centre: gorgeU, hw: () => GORGE.hw, bed: CREEK_BED_Y, clearHw: GORGE.clearHw },
-    { centre: crevasseU, hw: () => CREVASSE.hw, bed: CREVASSE.bed, lip: CREVASSE.lip, clearHw: CREVASSE.clearHw }
+    { centre: crevasseU, hw: () => CREVASSE.hw, bed: CREVASSE.bed, lip: CREVASSE.lip, clearHw: CREVASSE.clearHw },
+    { centre: ravineU, hw: () => RAVINE.hw, bed: RAVINE.bed, lip: RAVINE.lip }
 ];
 
 /** Distance (in u) from (u, t) to the nearest crossing's edge (negative inside it). */
@@ -499,6 +521,25 @@ export const DETOUR_PATHS: SidePath[] = [
             [173.4, 10],
             [174.4, 8],
             [175.3, roadT(175.3) + 2.2]
+        ],
+        halfWidth: 0.6
+    },
+    {
+        // (#176) off the road to the ravine's near ramp, down it, across its bed, up the far ramp
+        // and back to the road: how a beaver walks a rope's end over before there is a bridge
+        name: 'ravine-ramps',
+        points: [
+            [126.5, -3.2],
+            [129.2, -3.2],
+            [130.05, -3.4],
+            [130.05, -12.6],
+            [144.95, -12.6],
+            [144.95, -3.4],
+            [145.8, -3.2],
+            // (straight on along the rim before it turns back to the road: level across the
+            // beaver's width, not across the edge)
+            [147.2, -3.2],
+            [148.8, roadT(148.8) - 2.2]
         ],
         halfWidth: 0.6
     }
@@ -895,9 +936,10 @@ function valleyPieces(): StaticPiece[] {
                 collide: true
             })
         );
-    // the brick hall with a galvanised roof
-    const hu = 129;
-    const ht = 13;
+    // the brick hall with a galvanised roof (on the upper yard short of the ravine, #176: its near
+    // face 9 m off the road, clear of the hoist's lane and its operator's steps)
+    const hu = 123.5;
+    const ht = 13.5;
     const hy = WALL.high;
     P.push(piece('hall', boxS(5, 2.6, 4.5), hu, hy + 2.6, ht, brick, { priority: 3 }));
     P.push(
@@ -942,10 +984,11 @@ function valleyPieces(): StaticPiece[] {
             { priority: 3 }
         )
     );
-    // tanks and a pipe run
+    // tanks
+    // (across the road from the hall, short of the ravine, #176)
     for (const [tu, tt] of [
-        [136, 8],
-        [136, 12.5]
+        [121, -11],
+        [126, -11]
     ] as const) {
         P.push(
             piece(
@@ -964,13 +1007,7 @@ function valleyPieces(): StaticPiece[] {
             })
         );
     }
-    P.push(
-        piece('pipe', { type: 'cylinder', axis: 'x', r: 0.25, half: 4.5 }, 133.5, hy + 3.4, 4.2, rust, {
-            priority: 3,
-            collide: false
-        })
-    );
-    for (const pt of [0.6, 3.6, 6.6]) P.push(piece('pipe-leg', boxS(0.07, 1.6, 0.07), 133.5, hy + 1.6, pt, rust));
+    // (the pipe run that crossed the yard from the tanks went with the ravine, #176)
     // the tower crane over the lower yard, a crate hanging from it
     const cu = 108;
     const ct = -12;
@@ -1106,6 +1143,7 @@ function valleyPieces(): StaticPiece[] {
     P.push(...signpost(192, -2.6, 6));
     P.push(...landmarkPieces());
     P.push(...detourPieces());
+    P.push(...ravinePieces());
     P.push(...icePieces());
     // ---- water tanks (Epic 7): where the spare buckets of the works and the summit road wait
     for (const b of valleyButts()) P.push(...b.pieces);
@@ -1228,6 +1266,63 @@ function detourPieces(): StaticPiece[] {
         P.push({
             ...piece('detour-boulder', boxS(b.half, (b.top - bed) / 2, b.half), u, (b.top + bed) / 2, b.t, stone(41)),
             detour: 'boulders'
+        });
+    }
+    return P;
+}
+
+/**
+ * The ravine's rock pillars and its foot detour (RAVINE). The pillars stand on each rim either side
+ * of the bridge's line; the ramps run down the near wall and up the far one, each along its wall.
+ */
+function ravinePieces(): StaticPiece[] {
+    const P: StaticPiece[] = [];
+    const R = RAVINE.rocks;
+    for (const [u, k] of [
+        [RAVINE.u - RAVINE.hw - R.back, 0],
+        [RAVINE.u + RAVINE.hw + R.back, 2]
+    ] as const)
+        for (const side of [-1, 1]) {
+            const t = RAVINE.line + side * R.half;
+            // (sunk 0.3 m, so it stands on the slope of the ground under it)
+            const y0 = groundUT(u, t) - 0.3;
+            const half = (R.top + 0.3) / 2;
+            P.push(
+                piece(
+                    'ravine-rock',
+                    { type: 'cylinder', axis: 'y', r: R.r, half },
+                    u,
+                    y0 + half,
+                    t,
+                    stone(51 + k + (side > 0 ? 1 : 0)),
+                    {
+                        priority: 3
+                    }
+                )
+            );
+        }
+    // the ramps: from the rim's height at `top` down to the bed at `bottom`, hugging each wall
+    const m = RAVINE.ramps;
+    for (const [u, rimU] of [
+        [RAVINE.u - RAVINE.hw + m.half + 0.05, RAVINE.u - RAVINE.hw - 0.4],
+        [RAVINE.u + RAVINE.hw - m.half - 0.05, RAVINE.u + RAVINE.hw + 0.4]
+    ] as const) {
+        const y0 = groundUT(rimU, m.top) - 0.05;
+        const y1 = RAVINE.bed + 0.1;
+        const len = Math.abs(m.bottom - m.top);
+        const tilt = Math.atan2(y0 - y1, len);
+        P.push({
+            ...piece(
+                'detour-ramp',
+                boxS(Math.hypot(len, y0 - y1) / 2, m.thick, m.half),
+                u,
+                (y0 + y1) / 2 - m.thick / Math.cos(tilt),
+                (m.top + m.bottom) / 2,
+                stone(55),
+                // (its long side across the road, falling towards the bottom's end)
+                { roll: tilt }
+            ),
+            detour: 'ramp'
         });
     }
     return P;
@@ -1366,7 +1461,9 @@ const STAGING: [number, number][] = [
     [27, roadT(24) + 4.6],
     [76, roadT(76) + 4.4],
     [108, -4],
-    [160, roadT(160) + 4.4]
+    [160, roadT(160) + 4.4],
+    // the ravine's (#176), on the upper yard short of it
+    [122.5, -6]
 ];
 
 /**
@@ -1782,8 +1879,24 @@ function valleyProps(): PropPlacement[] {
     for (let n = 0; n < 3; n++) P.push({ name: `beam-${9 + n}`, pose: atUT(mu - 0.45 + n * 0.45, mt, 0.08, 0, FLAT) });
     for (let n = 0; n < 3; n++)
         P.push({ name: `extra-plank-${9 + n}`, pose: atUT(mu - 3, mt + 0.3, 0.06 + n * 0.105, 0, FLAT) });
+    // the ravine (#176): its deck's four beams and thirteen planks (the sawmill's spares: the Valley
+    // has no more pieces of its own, and a piece more would be an entity more on the wire)
+    const [ru, rt] = STAGING[4];
+    for (let n = 0; n < RAVINE_PILE.beams; n++)
+        P.push({ name: `beam-${EXTRA_BEAMS + n}`, pose: atUT(ru - 1.2 + n * 0.45, rt, 0.08, 0, FLAT) });
+    for (let n = 0; n < RAVINE_PILE.planks; n++) {
+        const stack = n % 2;
+        const level = Math.floor(n / 2);
+        P.push({
+            name: `extra-plank-${SAWN_PLANK0 + n}`,
+            pose: atUT(ru + 1.0 + stack * 0.4, rt, 0.06 + level * 0.105, 0, FLAT)
+        });
+    }
     return P;
 }
+
+/** The ravine's pile (#176): the pieces of its designed rope bridge's deck. */
+export const RAVINE_PILE = { beams: 4, planks: 13 };
 
 const square = (u: number, t: number, half: number): Rect => {
     const w = routeToWorld(u, t);
@@ -1877,10 +1990,11 @@ export const VALLEY_STAGES: LevelStage[] = [
     },
     {
         name: 'Mountain Approach',
-        objective: 'Bridge the crevasse on the road (the boulders are feet only)',
+        objective: 'Rope-bridge the ravine, then bridge the crevasse (the ramps and boulders are feet only)',
         goal: square(CHECKPOINTS[5].u, CHECKPOINTS[5].t, 2.6),
-        start: restart(128, -2),
-        bucket: bucketAt(128, -1.2),
+        // (short of the ravine, #176: the bucket goes over its bridge)
+        start: restart(125, -2),
+        bucket: bucketAt(125, -1.2),
         minLitres: FLAG_LITRES,
         // (the works tank is below the retaining wall)
         spareLitres: SPARE_LITRES

@@ -32,6 +32,7 @@ import { initPhysics } from '../../src/sim/physics/world.ts';
 import { pose, quatFromYawPitchRoll } from '../../src/voxels/math.ts';
 
 import { Player } from './play.ts';
+import { ravineBridge, ravineLane } from './ravine-helpers.ts';
 import { CULVERT, bridge, gapsAt, walkUpRoad } from './valley-play.ts';
 
 beforeAll(() => initPhysics());
@@ -56,6 +57,9 @@ function at(step: number): LabSim {
         s.physics.place(s.bucket.id, pose(b.x, b.y + 0.02, b.z));
         for (let i = 0; i < 30; i++) s.step(neutralCommand(s.tick));
     }
+    // Mountain Approach starts short of the ravine (#176): its rope bridge is laid (set-up), so the
+    // stage's walks up the road go over it to the crevasse
+    if (step === 5) ravineBridge(s);
     return s;
 }
 
@@ -90,7 +94,10 @@ function pickUpBucket(s: LabSim): Player {
  * (`cu`, within 3 m of it) straight along the bridge, which lies along the road there.
  */
 function walkRoad(pl: Player, from: number, to: number, cu = NaN): void {
-    const lane = (u: number) => (Math.abs(u - cu) < 3 ? (cu === DITCH.u ? CULVERT.lane(u) : roadT(cu)) : roadT(u));
+    // (over the ravine, on its bridge's line, #176)
+    const lane = ravineLane((u: number) =>
+        Math.abs(u - cu) < 3 ? (cu === DITCH.u ? CULVERT.lane(u) : roadT(cu)) : roadT(u)
+    );
     for (let u = from; u < to; u += 1) {
         const next = Math.min(u + 1, to);
         if (onIcePatch(u, lane(u)) || onIcePatch(next, lane(next))) {

@@ -140,6 +140,12 @@ export class Forestry {
     readonly ents: ForestryEntities;
     /** The level's own logs (name 'log' and 'extra-log-*'), sawable and respawning. */
     readonly levelLogs: SimEntity[];
+    /**
+     * Pooled pieces the level places itself (the Valley's ravine pile, #176): they are the level's
+     * pieces, not the sawmill's spares. They stay where the level put them, and a reset or a loss
+     * puts them back there, not in the pool.
+     */
+    readonly levelPieces: SimEntity[] = [];
     private readonly level: LevelDef;
     private pw!: PhysicsWorld;
     private trees: TreeState[] = [];
@@ -215,8 +221,14 @@ export class Forestry {
         const def = this.def;
         if (!def) return;
         const park = pose(0, -50, 0);
-        // pool bodies exist from the start, disabled: enabling one never reorders the world
+        // pool bodies exist from the start, disabled: enabling one never reorders the world (a pooled
+        // piece the level has placed is the level's: left where it is)
+        this.levelPieces.length = 0;
         for (const ent of [...e.felled, ...e.short, ...e.sawn, ...e.beams]) {
+            if (pw.bodies.has(ent.id)) {
+                this.levelPieces.push(ent);
+                continue;
+            }
             const b = propBody(ent.name)!;
             pw.addDynamic(ent.id, b.shape, park, b.opts);
             pw.setEnabled(ent.id, false);
@@ -619,7 +631,8 @@ export class Forestry {
     resetProps(): void {
         const pw = this.pw;
         for (const e of [...this.ents.felled, ...this.ents.short, ...this.ents.sawn, ...this.ents.beams])
-            this.take(e.id);
+            if (this.levelPieces.includes(e)) pw.respawn(e.id);
+            else this.take(e.id);
         for (const e of this.levelLogs) {
             this.respawnAt.delete(e.id);
             if (pw.bodies.has(e.id)) pw.setEnabled(e.id, true);
@@ -719,7 +732,7 @@ export class Forestry {
                 if (n <= WOOD.lostTicks) continue;
                 this.lostTicks.delete(ent.id);
                 this.stats.returned++;
-                if (ent === e.axe || this.levelLogs.includes(ent)) pw.respawn(ent.id);
+                if (ent === e.axe || this.levelLogs.includes(ent) || this.levelPieces.includes(ent)) pw.respawn(ent.id);
                 else this.take(ent.id);
             }
         }

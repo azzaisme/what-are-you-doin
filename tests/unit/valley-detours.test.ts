@@ -4,6 +4,7 @@ import { nearestPath, pathLength } from '../../src/levels/side-paths.ts';
 import {
     CHECKPOINTS,
     CREVASSE,
+    RAVINE,
     DETOURS,
     DETOUR_PATHS,
     DITCH,
@@ -178,12 +179,13 @@ function walkAlong(pl: Player, t: number, to: number, speed = 0.6, sprint = fals
 describe('the foot detours: where they are', () => {
     const tagged = valleyLayout(1).pieces.filter((p) => p.detour);
 
-    it('three detours, each over a crossing, their pieces tagged with what players call them', () => {
+    it('four detours, each over a crossing, their pieces tagged with what players call them (the ravine’s ramps, #176)', () => {
         const count = (w: string) => tagged.filter((p) => p.detour === w).length;
         expect(count('stepping stones')).toBe(DETOURS.creek.stones.length);
         expect(count('fallen trunk')).toBe(1);
         expect(count('boulders')).toBe(DETOURS.crevasse.boulders.length);
-        expect(tagged.length).toBe(DETOURS.creek.stones.length + 1 + DETOURS.crevasse.boulders.length);
+        expect(count('ramp')).toBe(2);
+        expect(tagged.length).toBe(DETOURS.creek.stones.length + 1 + DETOURS.crevasse.boulders.length + 2);
         for (const p of tagged) {
             const u = routeU(p.pose.p.x, p.pose.p.z);
             const t = routeT(p.pose.p.x, p.pose.p.z);
@@ -236,7 +238,9 @@ describe('the foot detours: where they are', () => {
         const channel = {
             'creek-stones': [-3.2, 3.8],
             'culvert-trunk': [36.2, 42.6],
-            'crevasse-boulders': [168, 173.1]
+            'crevasse-boulders': [168, 173.1],
+            // (#176: its ramps, down the near wall and up the far one, are the path over it)
+            'ravine-ramps': [RAVINE.u - RAVINE.hw - 0.3, RAVINE.u + RAVINE.hw + 0.3]
         };
         let graded = 0;
         let worst = { v: 0, where: '' };
