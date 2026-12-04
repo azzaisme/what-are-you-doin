@@ -53,12 +53,16 @@ export class Chunk {
     dyn: Uint16Array | null = null;
     staticCount = 0;
     dynCount = 0;
+    /** Of the dyn cells, those the split object wins (VoxelWorld.splitCells in this chunk). */
+    splitCount = 0;
     /** Cells where a dynamic value overrides a static value. */
     overrideCount = 0;
     /** Set when the dynamic layer in or next to this chunk changed. */
     dynDirty = false;
     /** Set when static emission in this chunk changed (static write or override change). */
     staticDirty = false;
+    /** Set when a dynamic override changed here (see collectDirty: its slab gets its own unit). */
+    hot = false;
 
     constructor(id: number, cx: number, cy: number, cz: number) {
         this.id = id;
@@ -194,6 +198,16 @@ export class VoxelWorld {
     dynStaticOverlapCells = 0;
     /** Cells (keys) where a mask currently hides one of this lattice's objects. */
     private readonly latticeHiddenCells = new Set<number>();
+    /**
+     * The object whose cells are drawn apart (the particles, #161), or -1. The dyn cells it wins are
+     * kept in `splitCells` (keys): dynamic regions leave them out, a unit of their own draws them.
+     */
+    splitId = -1;
+    readonly splitCells = new Set<number>();
+    /** Set when `splitCells` changes; whoever draws them clears it. */
+    splitChanged = false;
+    /** Override changes (a dyn cell over a static one, appearing or going) whose winner was the split object, since the start. */
+    splitOverrideChanges = 0;
 
     // ------------------------------------------------------------------------------- chunks
 
@@ -635,6 +649,10 @@ export class VoxelWorld {
      * Writes an object made of single cells (particles: leaves, chips, splashes). `points` holds
      * x, y, z (metres) and a voxel value per point; each point fills the one cell containing it, on
      * the global grid like everything else. Marks changed cells dirty; returns how many changed.
+     *
+     * A point inside the static world (a leaf resting in the ground, snow in a bank) is dropped: the
+     * ground draws that cell. Taking it from the ground re-meshed the ground's unit each time one
+     * came or went, which was most of what the Valley uploaded (#161).
      */
     rasterizePoints(id: number, points: Float32Array, count: number, priority = 0): number {
         const e = this.objects.get(id);
@@ -650,6 +668,8 @@ export class VoxelWorld {
             const z = points[o + 2];
             if (!Number.isFinite(x + y + z)) continue;
             const key = this.cellKey(Math.floor(x * inv), Math.floor(y * inv), Math.floor(z * inv));
+            const stat = this.chunks[key >>> 12].stat;
+            if (stat !== null && stat[key & 4095] !== 0) continue;
             if (!next.has(key)) next.set(key, (points[o + 3] & 0xffff) | (priority << 16));
         }
         e.prev = prev;
@@ -704,6 +724,7 @@ export class VoxelWorld {
             const c = this.chunks[key >>> 12];
             const li = key & (CHUNK_VOLUME - 1);
             let winner = 0;
+            let winnerId = -1;
             let cover = 0;
             let masked = false;
             for (let o = 0; o < n; o++) {
@@ -715,8 +736,21 @@ export class VoxelWorld {
                     if (cover === 0) masked = true;
                     continue;
                 }
-                if (cover === 0) winner = masked ? 0 : v & 0xffff;
+                if (cover === 0) {
+                    winner = masked ? 0 : v & 0xffff;
+                    winnerId = e.id;
+                }
                 cover++;
+            }
+            // the split object's cells: kept apart (the cell may stay the same value with another
+            // owner, so this is settled before the unchanged-value shortcut below)
+            const split = winner !== 0 && winnerId === this.splitId;
+            if (split !== this.splitCells.has(key)) {
+                if (split) this.splitCells.add(key);
+                else this.splitCells.delete(key);
+                c.splitCount += split ? 1 : -1;
+                this.splitChanged = true;
+                if (c.dyn && c.dyn[li] === winner) this.markDynDirtyAround(c, li);
             }
             if (masked && cover > 0) this.latticeHiddenCells.add(key);
             else this.latticeHiddenCells.delete(key);
@@ -734,9 +768,11 @@ export class VoxelWorld {
             const wasOverride = old !== 0 && s !== 0;
             const isOverride = winner !== 0 && s !== 0;
             if (wasOverride !== isOverride) {
+                if (split || this.splitCells.has(key)) this.splitOverrideChanges++;
                 c.overrideCount += isOverride ? 1 : -1;
                 this.dynStaticOverlapCells += isOverride ? 1 : -1;
                 c.staticDirty = true;
+                c.hot = true;
             }
             c.dyn[li] = winner;
             this.markDynDirtyAround(c, li);
@@ -769,6 +805,61 @@ export class VoxelWorld {
                 }
             }
         }
+    }
+
+    /**
+     * Recomputes the split cells from scratch (each cell's winner, as resolve() picks it) and
+     * compares them, and every chunk's splitCount, with what resolve() kept; returns what differs
+     * (tests: the counts stay right through any sequence of changes).
+     */
+    checkSplit(): string[] {
+        const problems: string[] = [];
+        const want = new Set<number>();
+        if (this.splitId >= 0) {
+            const e = this.objects.get(this.splitId);
+            if (e)
+                for (const key of e.cells.keys()) {
+                    let winnerId = -1;
+                    let masked = false;
+                    for (const o of this.order) {
+                        if (!o.cells.has(key)) continue;
+                        if (o.mask) {
+                            masked = true;
+                            continue;
+                        }
+                        winnerId = o.id;
+                        break;
+                    }
+                    if (winnerId === this.splitId && !masked && (e.cells.get(key)! & 0xffff) !== 0) want.add(key);
+                }
+        }
+        for (const key of want) if (!this.splitCells.has(key)) problems.push(`cell ${key} missing from splitCells`);
+        for (const key of this.splitCells)
+            if (!want.has(key)) problems.push(`cell ${key} in splitCells but not won by the split object`);
+        const counts = new Map<number, number>();
+        for (const key of want) counts.set(key >>> 12, (counts.get(key >>> 12) ?? 0) + 1);
+        for (const c of this.chunks) {
+            const n = this.byCoord.get(packChunkCoord(c.cx, c.cy, c.cz)) === c ? (counts.get(c.id) ?? 0) : 0;
+            if (c.splitCount !== n) problems.push(`chunk ${c.id}: splitCount ${c.splitCount}, from scratch ${n}`);
+            if (c.splitCount > c.dynCount)
+                problems.push(`chunk ${c.id}: splitCount ${c.splitCount} > dynCount ${c.dynCount}`);
+        }
+        return problems;
+    }
+
+    /** The objects (masks left out) with cells in each chunk, by chunk id (tests). */
+    objectsByChunk(): Map<number, Set<number>> {
+        const out = new Map<number, Set<number>>();
+        for (const e of this.order) {
+            if (e.mask) continue;
+            for (const key of e.cells.keys()) {
+                const id = key >>> 12;
+                let s = out.get(id);
+                if (!s) out.set(id, (s = new Set()));
+                s.add(e.id);
+            }
+        }
+        return out;
     }
 
     /** Per object id: the cells a mask (another lattice's object) currently takes from it. */

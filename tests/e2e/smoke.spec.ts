@@ -165,6 +165,54 @@ test('every uploaded vertex lies on the global 10 cm grid and render units never
     expect(r.misaligned).toBe(0);
 });
 
+test('the grid overlay draws every lattice at its own cell size, in its own frame (#108)', async ({ page }) => {
+    const problems = await boot(page, '?level=lab&t=0.01&noui');
+    type G = { cell: number; invCell: number[]; frame: number[][]; root: number[] };
+    type L = Lab & { gridLattices(): G[] };
+    await lab(page, (l) => l.set('gridLines', true));
+    const base = (await lab(page, (l) => l.stats())).cellCm / 100;
+    const g = await page.evaluate(() => (window as unknown as { __riverLab: L }).__riverLab.gridLattices());
+    // your limbs and the bucket at 1 cm, the world at the base size, the ute at twice it
+    expect(g.map((x) => x.cell).sort((a, b) => a - b)).toEqual([0.01, 0.01, base, 2 * base]);
+    for (const x of g) {
+        expect(x.invCell.length).toBeGreaterThan(0);
+        for (const v of x.invCell) expect(v).toBeCloseTo(1 / x.cell, 6);
+    }
+    // in first person, turning between voxel frames moves your limbs' lattice (VoxelClient.lockBody):
+    // its overlay follows its root, and every other lattice stays at the origin
+    if (await lab(page, (l) => l.paused())) await lab(page, (l) => l.action('pause')); // resume
+    const plank = (await lab(page, (l) => l.entities())).plank;
+    await page.evaluate(
+        ([x, z]) => (window as unknown as { __riverLab: Lab }).__riverLab.setFirstPerson(x, z + 1.6, 0, -0.3),
+        [plank.x, plank.z]
+    );
+    await ticks(page, 60);
+    const samples = await page.evaluate(async () => {
+        const w = window as unknown as { __riverLab: L };
+        const out: G[][] = [];
+        for (let i = 0; i < 40; i++) {
+            w.__riverLab.look(0.05 * i, -0.3);
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
+            out.push(w.__riverLab.gridLattices());
+        }
+        return out;
+    });
+    let moved = 0;
+    for (const frame of samples)
+        for (const x of frame) {
+            const turned = Math.hypot(x.root[0], x.root[2]) > 1e-4 || Math.abs(Math.sin(x.root[3] / 2)) > 1e-4;
+            if (turned) moved++;
+            for (const f of x.frame) {
+                for (let k = 0; k < 3; k++) expect(f[k]).toBeCloseTo(x.root[k], 4);
+                // the same turn (the root's Euler angle comes back in another 2 pi range)
+                expect(Math.abs(Math.sin((f[3] - x.root[3]) / 2))).toBeLessThan(1e-4);
+            }
+        }
+    // the frames above covered your lattice while it was moved
+    expect(moved).toBeGreaterThan(0);
+    expect(problems).toEqual([]);
+});
+
 test('objects on different lattices resolve by priority: the 1 cm bucket in the 5 cm paw (#107)', async ({ page }) => {
     // the Epic 1 scripted River Lab: the beaver walks its loop with the bucket hanging from its paw
     const problems = await boot(page, '?level=lab&props=scripted&t=4&noui');
@@ -962,6 +1010,82 @@ test('the Valley: one streamed map, stages advance in order and the world follow
     const s = await lab(page, (l) => l.stats());
     expect(s.voxel.rejected).toBe(0);
     expect(s.voxel.maskRejected).toBe(0);
+    expect(problems).toEqual([]);
+});
+
+test('the Valley draws whole tile columns: draw calls at the start, settled (#109)', async ({ page }) => {
+    const problems = await boot(page, '?level=valley&t=0.01&quality=low&noui#cell100');
+    type V = Lab & { nearTiles(): number };
+    // run until the near world stops streaming (10 s with no new tile), then hold still
+    await lab(page, (l) => l.action('pause'));
+    let last = -1;
+    let stable = 0;
+    for (let i = 0; i < 300 && stable < 10; i++) {
+        await page.waitForTimeout(1000);
+        const n = await lab(page, (l) => (l as V).nearTiles());
+        stable = n === last ? stable + 1 : 0;
+        last = n;
+    }
+    await lab(page, (l) => l.action('pause'));
+    await page.waitForTimeout(3000);
+    const s = await lab(page, (l) => l.stats());
+    // measured 2026-12-03 at 1280 x 720 with 57 tiles built, three runs: 1,213, 1,214 and 1,234
+    // draw calls, 335, 335 and 339 drawables (moving objects and particles vary). With 3.2 m tall
+    // units (the base, feec62f) the same scene drew 1,845 and 550. The ceilings are the highest
+    // run plus 2%
+    expect(last).toBe(57);
+    expect(s.drawCalls as number).toBeLessThanOrEqual(1259);
+    expect(s.drawables as number).toBeLessThanOrEqual(346);
+    // each static unit is culled and shadowed by the box the worker sent: it covers what the unit
+    // draws, and reaches at most one band (3.2 m near, 12.8 m far) beyond it each way (a face on a
+    // band's edge belongs to the band below), not the whole 51.2 m column the unit is made as
+    type B = { far: boolean; boxMinY: number; boxMaxY: number; vMinY: number; vMaxY: number };
+    const bounds = await page.evaluate(() =>
+        (window as unknown as { __riverLab: { staticUnitBounds(): B[] } }).__riverLab.staticUnitBounds()
+    );
+    expect(bounds.filter((b) => !b.far).length).toBeGreaterThan(50);
+    expect(bounds.filter((b) => b.far).length).toBeGreaterThan(50);
+    for (const b of bounds) {
+        const band = b.far ? 12.8 : 3.2;
+        expect(b.boxMinY).toBeLessThanOrEqual(b.vMinY + 1e-3);
+        expect(b.boxMaxY).toBeGreaterThanOrEqual(b.vMaxY - 1e-3);
+        expect(b.vMinY - b.boxMinY).toBeLessThanOrEqual(band + 1e-3);
+        expect(b.boxMaxY - b.vMaxY).toBeLessThanOrEqual(band + 1e-3);
+    }
+    expect(s.voxel.rejected).toBe(0);
+    expect(s.voxel.maskRejected).toBe(0);
+    expect(problems).toEqual([]);
+});
+
+test('?bench: the measuring tour measures its spots and shows the results', async ({ page }) => {
+    // the Timber Yard has no journey stages, so the tour is its start only (the Valley adds seven);
+    // one second of measuring
+    // not boot(): the tour runs the game, so the voxel worker never goes idle
+    const problems: string[] = [];
+    page.on('console', (m) => {
+        if ((m.type() === 'error' || m.type() === 'warning') && !IGNORED.some((r) => r.test(m.text())))
+            problems.push(`${m.type()}: ${m.text()}`);
+    });
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    await page.goto('/?level=yard&t=0.01&noui&bench&benchS=1');
+    await page.waitForFunction(
+        () => (window as unknown as { __benchRows?: unknown[] }).__benchRows !== undefined,
+        null,
+        {
+            timeout: 240_000
+        }
+    );
+    const rows = await page.evaluate(
+        () =>
+            (window as unknown as { __benchRows: { spot: string; drawCalls: number; frameMsAvg: number }[] })
+                .__benchRows
+    );
+    expect(rows.map((r) => r.spot)).toEqual(['start']);
+    for (const r of rows) {
+        expect(r.drawCalls).toBeGreaterThan(0);
+        expect(r.frameMsAvg).toBeGreaterThan(0);
+    }
+    await expect(page.locator('#bench-results')).toContainText('draw calls');
     expect(problems).toEqual([]);
 });
 

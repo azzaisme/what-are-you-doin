@@ -16,6 +16,7 @@ import type { CellTier } from './assets/cell-tier.ts';
 import { SAW_MODE, TREE_CUT, TREE_SWAY, TREE_TILT_X, TREE_TILT_Z } from './assets/forestry.ts';
 import { BUCKET_CAPACITY } from './assets/props.ts';
 import { GameAudio, soundBodies } from './audio/game-audio.ts';
+import { runBench } from './debug/bench.ts';
 import { DebugPanel } from './debug/panel.ts';
 import type { PanelHost } from './debug/panel.ts';
 import { emptyLines, structureLines } from './debug/structure-overlay.ts';
@@ -65,7 +66,8 @@ import { VoxelClient } from './render/voxel-pipeline.ts';
 import type { LaneSpec } from './render/voxel-pipeline.ts';
 import { VoxelRenderer } from './render/voxel-renderer.ts';
 import { WinchRope } from './render/winch-rope.ts';
-import { FAST_CATCHUP_STEPS, FixedStepClock, SIM_DT, VOXEL_RATES, VoxelClock } from './sim/clock.ts';
+import { CELEBRATION, celebrationAt } from './sim/celebration.ts';
+import { FAST_CATCHUP_STEPS, FixedStepClock, SIM_DT, SIM_HZ, VOXEL_RATES, VoxelClock } from './sim/clock.ts';
 import type { VoxelRate } from './sim/clock.ts';
 import { ACTION_DROP_TEST, ACTION_RAGDOLL, ACTION_RESET_PROPS, neutralCommand } from './sim/commands.ts';
 import type { PlayerCommand } from './sim/commands.ts';
@@ -77,7 +79,7 @@ import { initPhysics } from './sim/physics/world.ts';
 import { ANIM_MAX } from './sim/snapshots.ts';
 import { WATER } from './sim/water.ts';
 import { weatherCovers, weatherFog } from './sim/weather.ts';
-import { WINCH, decodeWinchRope, encodeWinchRope } from './sim/winch.ts';
+import { decodeWinchRope, drumHeightOf, encodeWinchRope } from './sim/winch.ts';
 import type { WinchRopeEnd } from './sim/winch.ts';
 import type { CameraControlsApi } from './types/engine-scripts.ts';
 import { CreditsPanel } from './ui/credits.ts';
@@ -98,6 +100,7 @@ import {
     urlOverrides
 } from './ui/settings-store.ts';
 import type { Settings } from './ui/settings-store.ts';
+import { VictoryCard, cardContent } from './ui/victory.ts';
 import { waterHudText } from './ui/water-hud.ts';
 import { woodLabel, woodPrompt } from './ui/wood-prompt.ts';
 import {
@@ -112,6 +115,7 @@ import {
 import { pose, quatFromYawPitchRoll, quatRotate, vec3 } from './voxels/math.ts';
 import { SAMPLING_POLICIES } from './voxels/rasterizer.ts';
 import type { SamplingPolicy } from './voxels/rasterizer.ts';
+import { PARTICLE_OBJECT_ID, PARTICLE_UNIT_KEY } from './workers/protocol.ts';
 import type { FromSmoothWorker, ToSmoothWorker } from './workers/smooth-worker.ts';
 
 import './style.css';
@@ -344,7 +348,8 @@ function applyVoxels(on: boolean): void {
     else smoothBuild ??= buildSmoothWorld();
 }
 const nailMarkers = new NailMarkers(app, scene.worldLayer, scene.viewLayers);
-const winchRope = new WinchRope(app, scene.worldLayer);
+/** One drawn rope per winch of the level (#86: the Valley has two). */
+const winchRopes = (level.winches ?? []).map(() => new WinchRope(app, scene.worldLayer));
 const fpInput = new FirstPersonInput(canvas);
 // remappable controls (#98): one table shared by the keyboard, the pads and the settings menu
 const bindings = loadBindings(settingsStorage);
@@ -720,6 +725,123 @@ function cameraFeel(slot: number, t: number, out: { dx: number; dy: number; dz: 
 const feel = { dx: 0, dy: 0, dz: 0, pitch: 0, roll: 0 };
 let gridUniform = 0;
 
+// ------------------------------------------------------------------------- the celebration (#105b)
+/**
+ * The celebration when the goal is reached (src/sim/celebration.ts has the timeline): every device
+ * plays it from the host's goal tick at what it draws, so split-screen views and online guests see
+ * the same moment. Skipping (any key, click or pad button after the first second) and the card are
+ * this device's own; nothing here touches the simulation.
+ */
+const victoryCard = new VictoryCard();
+const victory = {
+    /** Started for this goal (sound and particles once). */
+    started: false,
+    skipped: false,
+    /** Card closed by the player (Keep exploring): not shown again for this goal. */
+    closed: false,
+    since: null as number | null,
+    /** Each view's angle round the goal when the orbit began (radians). */
+    from: [] as number[]
+};
+// (closed, the game is as before: a click on it looks around again, as after the menu)
+victoryCard.onClose = () => {
+    victory.closed = true;
+};
+victoryCard.onPlayAgain = () => resetScene();
+victoryCard.onChooseLevel = () => {
+    renderLevels();
+    levelsPanel.style.display = '';
+};
+/** Reduced motion (the "camera feel" setting off, which a device set to reduce motion starts with). */
+const reducedMotion = () => !state.cameraFeel;
+/** Where the celebration looks: the last stage's flower, or the middle of the level's goal. */
+function goalFocus(): { x: number; y: number; z: number } {
+    const r = level.rules;
+    const f = r?.stages?.[r.stages.length - 1]?.flower;
+    const g = r?.goal ?? { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+    const x = f ? f.x : (g.minX + g.maxX) / 2;
+    const z = f ? f.z : (g.minZ + g.maxZ) / 2;
+    return { x, y: level.terrainHeight(x, z), z };
+}
+/** Skips to the card, if the celebration is past its first second and the card not up yet. */
+function skipCelebration(): boolean {
+    if (victory.since === null || victory.skipped || victoryCard.open || victory.closed) return false;
+    if (!celebrationAt(victory.since).skippable) return false;
+    victory.skipped = true;
+    fx.endCelebration();
+    return true;
+}
+// a click skips too (before the pointer is taken for the game)
+canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+        if (skipCelebration()) e.stopImmediatePropagation();
+    },
+    { capture: true }
+);
+let victoryPadPrev: boolean[] = [];
+function updateCelebration(): void {
+    const since = guestSession
+        ? guestSession.celebrationTicks()
+        : sim.progress.goalReached
+          ? renderTime * SIM_HZ - sim.progress.goalTick
+          : null;
+    const summary = guestSession ? (guestSession.victory?.summary ?? null) : sim.stats.summary;
+    victory.since = since;
+    if (since === null || !summary) {
+        // a restart: ready for the next goal
+        if (victory.started) {
+            Object.assign(victory, { started: false, skipped: false, closed: false, from: [] });
+            victoryCard.hide();
+            fx.endCelebration();
+        }
+        return;
+    }
+    const focus = goalFocus();
+    if (!victory.started) {
+        victory.started = true;
+        // joined (or came back) after it: the card at once, none of the effects
+        if (since >= CELEBRATION.cardS * SIM_HZ) victory.skipped = true;
+        else {
+            audio.play('celebration', null, { gain: 0.9 });
+            if (!reducedMotion()) fx.celebrate((renderTime * SIM_HZ - since) / SIM_HZ, focus.x, focus.y + 0.6, focus.z);
+        }
+    }
+    // the pad: any button skips (then the card reads the pad itself)
+    const pad = menuPad();
+    if (pad) {
+        const now = pad.buttons.map((b) => b.pressed);
+        if (now.some((p, i) => p && !victoryPadPrev[i])) skipCelebration();
+        victoryPadPrev = now;
+    }
+    const phase = celebrationAt(since, victory.skipped, reducedMotion());
+    if (phase.orbit) {
+        const views = Math.max(1, localViews());
+        for (let v = 0; v < views; v++) {
+            const cam = v === 0 ? camera : scene.cameras[v];
+            const p = cam.getPosition();
+            // each view from where it was, a little round from the others (split screen)
+            victory.from[v] ??= Math.atan2(p.z - focus.z, p.x - focus.x) + v * 0.6;
+            const a = victory.from[v] + phase.orbitYaw;
+            // in from the player's own view over the first half second
+            const k = Math.min(1, (phase.s - CELEBRATION.orbitS) / 0.5);
+            const r = 6.5;
+            cam.setPosition(
+                p.x + (focus.x + Math.cos(a) * r - p.x) * k,
+                p.y + (focus.y + 3.2 - p.y) * k,
+                p.z + (focus.z + Math.sin(a) * r - p.z) * k
+            );
+            cam.lookAt(focus.x, focus.y + 0.8, focus.z);
+        }
+    }
+    if (phase.card && !victoryCard.open && !victory.closed) {
+        const stages = level.rules?.stages?.length ?? 1;
+        victoryCard.show(cardContent(summary, [], stages), !guestSession);
+        if (document.pointerLockElement) document.exitPointerLock();
+    }
+    if (victoryCard.open) victoryCard.pollPad(pad);
+}
+
 class LabDirector extends Script {
     static scriptName = 'labDirector';
 
@@ -832,6 +954,8 @@ class LabDirector extends Script {
             cv.setEulerAngles((pitch * 180) / Math.PI, (yaw * 180) / Math.PI, 0);
             if (cv.camera!.fov !== state.fov) cv.camera!.fov = state.fov;
         }
+        // ---- the celebration at the goal (#105b): the orbit shot, effects, sound and the stats card
+        updateCelebration();
 
         // ---- voxel clock: one reconstruction per voxel frame, committed before any pass renders
         const frame = voxelClock.frameAt(renderTime);
@@ -1834,21 +1958,30 @@ function updateNails(time: number): void {
     nailMarkers.update(marks, sim.ring, time, tierCellCm('base', cellCm) / 100, previews);
 }
 
-/** The winch's rope (Epic 5, #52): the host's own, or what it sent a guest. */
+/** The winches' ropes (Epic 5, #52; the works hoist, #86): the host's own, or what it sent a guest. */
 function updateWinchRope(time: number): void {
-    const w = level.winch;
-    let end: WinchRopeEnd | null = null;
-    if (guestSession) end = guestSession.winchRope;
-    else if (sim.winch) {
-        const index = new Map(sim.entities.map((e, i) => [e.id, i]));
-        end = decodeWinchRope(
-            encodeWinchRope(sim.winch.view(), (id) => index.get(id) ?? -1),
-            sim.entities.length,
-            sim.avatars.length
+    const spots = level.winches ?? [];
+    const index = guestSession ? null : new Map(sim.entities.map((e, i) => [e.id, i]));
+    spots.forEach((w, k) => {
+        let end: WinchRopeEnd | null = null;
+        if (guestSession) end = guestSession.winchRopes[k] ?? null;
+        else if (sim.winches[k] && index) {
+            end = decodeWinchRope(
+                encodeWinchRope(sim.winches[k].view(), (id) => index.get(id) ?? -1),
+                sim.entities.length,
+                sim.avatars.length
+            );
+        }
+        const drum = { x: w.x, y: w.y + drumHeightOf(w), z: w.z };
+        winchRopes[k].update(
+            drum,
+            end,
+            sim.ring,
+            time,
+            (n) => (n < sim.avatars.length ? sim.avatars[n].slot : -1),
+            w.hookRest ?? null
         );
-    }
-    const drum = w ? { x: w.x, y: w.y + WINCH.drumHeight, z: w.z } : null;
-    winchRope.update(drum, end, sim.ring, time, (k) => (k < sim.avatars.length ? sim.avatars[k].slot : -1));
+    });
 }
 
 /** The ute's yaw last render frame, per local view (NaN when that view's player isn't in it). */
@@ -1916,6 +2049,11 @@ window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     // the settings menu takes the keyboard while it is open (it handles its own keys)
     if (menu.open) return;
+    // the celebration: a key skips to the card
+    if (skipCelebration()) {
+        e.preventDefault();
+        return;
+    }
     if (e.code === 'Escape' && !e.repeat && !editing) {
         // with the mouse captured, the browser's Esc releases it first (that opens the menu, below)
         menu.show();
@@ -2021,7 +2159,8 @@ const EMPTY_FRAME_STATS = {
     totalMs: 0,
     dynamicCells: 0,
     chunks: build.chunks,
-    particles: 0
+    particles: 0,
+    particleOverrides: 0
 };
 
 function collectStats() {
@@ -2032,6 +2171,7 @@ function collectStats() {
         .reduce((a, b) => ({
             staticUnits: a.staticUnits + b.staticUnits,
             dynamicUnits: a.dynamicUnits + b.dynamicUnits,
+            pendingEmpty: a.pendingEmpty + b.pendingEmpty,
             quads: a.quads + b.quads,
             quadsDynamic: a.quadsDynamic + b.quadsDynamic,
             triangles: a.triangles + b.triangles,
@@ -2060,6 +2200,15 @@ function collectStats() {
         chunks: v.chunks,
         staticUnits: t.staticUnits,
         dynamicUnits: t.dynamicUnits,
+        pendingEmpty: t.pendingEmpty,
+        /** Dynamic render units made and freed since the start (every lattice): churn at unit borders. */
+        unitsCreated: pipeline.renderers.reduce((n, r) => n + r.churn.created, 0),
+        unitsDestroyed: pipeline.renderers.reduce((n, r) => n + r.churn.destroyed, 0),
+        /** Mesh data uploaded so far (bytes, every lattice), and the particle unit's share (#161). */
+        uploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.bytes, 0),
+        staticUploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.staticBytes, 0),
+        particleUploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.particleBytes, 0),
+        particleUnit: pipeline.renderers.map((r) => r.particleUnit()).find((p) => p !== null) ?? null,
         quadsTotal: t.quads,
         quadsDynamic: t.quadsDynamic,
         // with Voxels: Off, what the smooth meshes draw instead
@@ -2889,6 +3038,25 @@ window.__riverLab = {
         };
     },
     dynamicHash: () => pipeline.query<number>('hash'),
+    /**
+     * Every dynamic unit on every lattice, with the names of the objects it holds cells of
+     * ('particles' for the particle cells; none for an emptied unit waiting to be freed).
+     */
+    dynamicUnitOwners: async () => {
+        const owners = await pipeline.query<Record<number, number[]>[]>('owners');
+        const names = new Map<number, string>(sim.entities.map((e) => [e.id, e.name]));
+        names.set(PARTICLE_OBJECT_ID, 'particles');
+        return pipeline.renderers.flatMap((r, i) =>
+            r.dynamicKeys().map((key) => ({
+                cm: Math.round(r.cellSize * 1000) / 10,
+                key,
+                owners:
+                    key === PARTICLE_UNIT_KEY
+                        ? ['particles']
+                        : (owners[i][key] ?? []).map((id) => names.get(id) ?? String(id))
+            }))
+        );
+    },
     /** Per object name: cells an object on another lattice takes from it (lattice priority, #107). */
     latticeHidden: async () => {
         const by = await pipeline.query<Record<number, number>>('lattice');
@@ -2909,6 +3077,10 @@ window.__riverLab = {
         particles: smooth.lastParticles,
         particleMaterials: Object.fromEntries(smooth.particleMaterials)
     }),
+    /** Every voxel lattice's static units (#109): each one's box against the heights it draws. */
+    staticUnitBounds: () => pipeline.renderers.flatMap((r) => r.staticBounds()),
+    /** The grid overlay of every voxel lattice (#108): its cell, and what its materials draw. */
+    gridLattices: () => pipeline.renderers.map((r) => r.gridState()),
     /** Voxels Off: an object's smooth parts shown now, and a stand tree's units. */
     smoothParts: (name: string) => smooth.visibleParts(name),
     /**
@@ -3072,6 +3244,27 @@ window.__riverLab = {
     nearBuiltAt: (x: number, z: number, half = 3) => pipeline.nearCovers(x - half, x + half, z - half, z + half),
     level: level.id,
     progress: () => ({ ...sim.progress, events: sim.events.map((e) => e.kind), stepText: sim.stepText }),
+    /** Browser tests (#105b): the goal reached now, as the rules would set it (the host only). */
+    reachGoal() {
+        if (guestSession) return;
+        sim.progress.step = level.rules?.stages?.length ?? sim.progress.step;
+        sim.progress.goalReached = true;
+        sim.progress.goalTick = sim.tick;
+    },
+    /** The celebration as this device plays it (#105b). */
+    celebration: () => ({
+        since: victory.since,
+        skipped: victory.skipped,
+        card: victoryCard.open,
+        particles: fx.celebrationDrawn,
+        phase: victory.since === null ? null : celebrationAt(victory.since, victory.skipped, reducedMotion()),
+        summary: guestSession ? (guestSession.victory?.summary ?? null) : sim.stats.summary,
+        focus: goalFocus(),
+        cameras: [camera, ...scene.cameras.slice(1, Math.max(1, localViews()))].map((c) => {
+            const p = c.getPosition();
+            return { x: p.x, y: p.y, z: p.z };
+        })
+    }),
     /** The bucket's water (Epic 7): litres in it and poured into the flower; a guest's from the host. */
     water: () => (guestSession ? { ...guestSession.water } : { volume: sim.water.volume, poured: sim.water.poured }),
     hudWater: () => document.getElementById('hud-water')?.textContent ?? '',
@@ -3230,6 +3423,26 @@ updateWater();
 if (params.has('noui')) setUiHidden(true);
 updateHud();
 loading?.remove();
+// ?bench: a measuring tour of the level's start and stage points, for real hardware (#109)
+if (params.has('bench')) {
+    if (state.paused) setPaused(false);
+    const spots = [
+        { name: 'start', ...level.spawn },
+        ...(level.rules?.stages ?? []).map((s, i) => ({ name: `stage ${i + 1}`, ...s.start }))
+    ];
+    void runBench(
+        {
+            app,
+            spots,
+            teleport: (s) => sim.placePlayer(s.x, s.z, s.yaw, 0),
+            nearTiles: () => pipeline.nearTiles.size,
+            voxel: () => ({ applied: pipeline.appliedFrame, uploadMs: pipeline.uploadMs }),
+            triangles: () => collectStats().triangles,
+            measureS: Number(params.get('benchS') ?? 6) || 6
+        },
+        `${level.name}, ${gpuName}, ${canvas.width}x${canvas.height}, ${initialQuality.name}, ${cellCm} cm`
+    ).then((rows) => ((window as unknown as { __benchRows?: unknown }).__benchRows = rows));
+}
 console.info(
     `${level.name} ready at ${cellCm} cm: ${build.columns} columns, ${build.staticCells} static cells, worker build ${build.buildMs.toFixed(0)} ms + static meshes ${build.staticMeshMs.toFixed(0)} ms, upload ${staticUploadMs.toFixed(0)} ms`
 );

@@ -20,6 +20,7 @@ import { sfx } from '../audio/sfx.ts';
 import type { TreeSpot } from '../levels/common.ts';
 import { oakCrown } from '../levels/common.ts';
 import type { LevelDef } from '../levels/level.ts';
+import { CELEBRATION } from '../sim/celebration.ts';
 import { ANIM_MAX } from '../sim/snapshots.ts';
 import type { SnapshotRing } from '../sim/snapshots.ts';
 import { WEATHER } from '../sim/weather.ts';
@@ -59,6 +60,8 @@ export const MAX_PARTICLES = 700;
 const MAX_BURSTS = 32;
 const _lip = { x: 0, y: 0, z: 0 };
 const LEAF_MATS = [M.Leaf, M.LeafGold, M.LeafGold, M.LeafRed];
+/** The celebration's petals and leaves (the flower's own colours among them). */
+const CELEBRATION_MATS = [M.Flower, M.Flower, M.LeafGold, M.Leaf, M.LeafRed];
 
 const u = (a: number, b: number, c: number) => hash3(a, b, c, 911) / 4294967296;
 
@@ -69,7 +72,7 @@ interface Crown {
     r: number;
 }
 
-type BurstKind = 'dust' | 'chips' | 'splash' | 'needles' | 'sawdust' | 'gust' | 'pour' | 'fill';
+type BurstKind = 'dust' | 'chips' | 'splash' | 'needles' | 'sawdust' | 'gust' | 'pour' | 'fill' | 'petals' | 'shower';
 
 interface Burst {
     t0: number;
@@ -110,7 +113,18 @@ export class ParticleFX {
     private readonly p = pose();
     private readonly anim = new Float64Array(ANIM_MAX);
     /** Effects spawned (cumulative, for tests and the debug panel). */
-    readonly spawned = { dust: 0, chips: 0, splash: 0, needles: 0, sawdust: 0, gust: 0, pour: 0, fill: 0 };
+    readonly spawned = {
+        dust: 0,
+        chips: 0,
+        splash: 0,
+        needles: 0,
+        sawdust: 0,
+        gust: 0,
+        pour: 0,
+        fill: 0,
+        petals: 0,
+        shower: 0
+    };
     /** Logging effects (levels with a logging stand or a sawmill): chips, needles, sawdust. */
     wood: WoodFX | null = null;
     /** The bucket's entity slot (-1: none) and its litres at the last sample. */
@@ -142,6 +156,7 @@ export class ParticleFX {
     update(time: number, ring: SnapshotRing, viewer?: { x: number; z: number }): number {
         this.viewer = viewer ?? null;
         this.count = 0;
+        this.celebrationDrawn = 0;
         if (!this.enabled) return 0;
         if (time < this.lastTime - 1e-6) {
             // seek or reset: forget motion history and live bursts
@@ -359,6 +374,35 @@ export class ParticleFX {
         this.spawn(t0, x, y, z, 'gust', GUST_LEAVES, dx, dz);
     }
 
+    /**
+     * The celebration (#105b): petals bursting up from the goal at `t0`, then leaves and petals
+     * showering down from three points round it (src/sim/celebration.ts has the timeline and the
+     * counts: at most 200 in all). Every device starts it from the host's goal tick, so all see it.
+     */
+    celebrate(t0: number, x: number, y: number, z: number): void {
+        const C = CELEBRATION;
+        this.spawn(t0, x, y, z, 'petals', C.burst);
+        for (let k = 0; k < 3; k++) {
+            const a = (k * Math.PI * 2) / 3 + 0.4;
+            this.spawn(
+                t0 + C.showerFromS,
+                x + Math.cos(a) * 1.8,
+                y + 3.2,
+                z + Math.sin(a) * 1.8,
+                'shower',
+                C.shower / 3
+            );
+        }
+    }
+
+    /** The celebration skipped: its petals and shower go at once. */
+    endCelebration(): void {
+        this.bursts = this.bursts.filter((b) => b.kind !== 'petals' && b.kind !== 'shower');
+    }
+
+    /** Celebration particles drawn on the last update (tests: the 200 cap). */
+    celebrationDrawn = 0;
+
     private spawn(t0: number, x: number, y: number, z: number, kind: BurstKind, n: number, dx = 0, dz = 0): void {
         this.spawned[kind]++;
         this.bursts.push({ t0, x, y, z, kind, n, seed: ++this.burstSeq, dx, dz });
@@ -384,8 +428,18 @@ export class ParticleFX {
                               ? 0.25
                               : b.kind === 'gust'
                                 ? 2.6
-                                : 1.1;
-            if (age < 0 || age > life) continue;
+                                : b.kind === 'petals'
+                                  ? 3
+                                  : b.kind === 'shower'
+                                    ? CELEBRATION.showerToS - CELEBRATION.showerFromS + 1
+                                    : 1.1;
+            // (a burst that starts later, such as the celebration's shower, waits; time going back
+            // clears them all, above)
+            if (age < 0) {
+                live.push(b);
+                continue;
+            }
+            if (age > life) continue;
             live.push(b);
             if (b.kind === 'gust') {
                 this.drawGust(b, age);
@@ -397,6 +451,10 @@ export class ParticleFX {
             }
             if (b.kind === 'pour' || b.kind === 'fill') {
                 this.drawWater(b, age);
+                continue;
+            }
+            if (b.kind === 'petals' || b.kind === 'shower') {
+                this.drawCelebration(b, age);
                 continue;
             }
             for (let i = 0; i < b.n; i++) {
@@ -416,6 +474,37 @@ export class ParticleFX {
             }
         }
         this.bursts = live;
+    }
+
+    /**
+     * Petals: up out of the flower and outwards, then fluttering down. Shower: released one by one
+     * over the shower's span, drifting down and round from a point above the ring.
+     */
+    private drawCelebration(b: Burst, age: number): void {
+        const petals = b.kind === 'petals';
+        const span = CELEBRATION.showerToS - CELEBRATION.showerFromS;
+        for (let i = 0; i < b.n; i++) {
+            const t = petals ? age : age - u(b.seed, i, 4) * span;
+            if (t < 0) continue;
+            const a = u(b.seed, i, 1) * Math.PI * 2;
+            const sp = petals ? 0.8 + 1.4 * u(b.seed, i, 2) : 0.3 + 0.4 * u(b.seed, i, 2);
+            const r = petals ? sp * Math.min(t, 1.2) : sp * t;
+            const flutter = 0.15 * Math.sin(t * 7 + i);
+            let y: number;
+            if (petals) {
+                const up = 3 + 1.5 * u(b.seed, i, 3);
+                // up and slowed by the air, then drifting down at 0.6 m/s
+                const peak = up / 4;
+                y = t < up / 4 ? b.y + up * t - 2 * t * t : b.y + up * peak - 2 * peak * peak - 0.6 * (t - peak);
+            } else y = b.y - (0.7 + 0.4 * u(b.seed, i, 3)) * t;
+            const x = b.x + Math.cos(a + t * 0.8) * r + flutter;
+            const z = b.z + Math.sin(a + t * 0.8) * r;
+            const g = this.level.terrainHeight(cellCentre(x), cellCentre(z));
+            if (y < g) continue;
+            const mat = CELEBRATION_MATS[Math.floor(u(b.seed, i, 8) * CELEBRATION_MATS.length)];
+            this.push(x, y, z, voxel(mat, i & 3));
+            this.celebrationDrawn++;
+        }
     }
 
     /** Bucket droplets: falling off the rim (pour) or down the tap's stream into it (fill). */

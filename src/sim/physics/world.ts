@@ -195,6 +195,8 @@ export interface CharacterState {
     vy: number;
     vz: number;
     grounded: boolean;
+    /** Standing on ice (#86): less grip, and a slide downhill. */
+    onIce?: boolean;
 }
 
 export const CHARACTER = {
@@ -206,6 +208,9 @@ export const CHARACTER = {
     jump: 4.2,
     accelGround: 14,
     accelAir: 3,
+    /** On ice (#86): the grip (how fast the move follows the wish) and the slide downhill (x g sin slope). */
+    accelIce: 1.5,
+    iceSlide: 0.35,
     stepHeight: 0.32,
     stepMinWidth: 0.12,
     snap: 0.3,
@@ -494,6 +499,12 @@ export class PhysicsWorld {
             : null;
     }
 
+    /**
+     * Ice on the ground (#86), from the level: the ground's normal (unit, facing up) where (x, z) is
+     * icy, or null. A beaver standing on the ground there slips; one on a plank laid over it does not.
+     */
+    iceAt: ((x: number, z: number) => Vec3Like | null) | null = null;
+
     /** Whether a static collider takes nails (see addStatic). */
     isAnchor(handle: number): boolean {
         return !this.notAnchors.has(handle);
@@ -778,9 +789,19 @@ export class PhysicsWorld {
         const C = CHARACTER;
         const s = r.state;
         const dt = SIM_DT;
-        const a = Math.min(1, dt * (s.grounded ? C.accelGround : C.accelAir));
+        // on ice (#86): the move follows the wish slowly (starts, stops and turns slide), and the
+        // slope pulls downhill
+        // (on the ground itself: standing on a body, a plank laid over the ice, is ordinary footing)
+        const ice = s.grounded && r.standing < 0 && this.iceAt ? this.iceAt(s.x, s.z) : null;
+        s.onIce = ice !== null;
+        const a = Math.min(1, dt * (ice ? C.accelIce : s.grounded ? C.accelGround : C.accelAir));
         s.vx += (wishX - s.vx) * a;
         s.vz += (wishZ - s.vz) * a;
+        if (ice) {
+            // (the normal leans downhill: its level part is g sin(slope) along the fall line)
+            s.vx += C.iceSlide * GRAVITY * ice.x * dt;
+            s.vz += C.iceSlide * GRAVITY * ice.z * dt;
+        }
         if (s.grounded && jump) {
             s.vy = C.jump;
             s.grounded = false;

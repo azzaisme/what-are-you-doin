@@ -339,6 +339,55 @@ describe('the gate: an underbuilt bridge fails every time, a proper one holds ev
     }, 900_000);
 });
 
+/**
+ * Steps until every jointed piece is asleep (up to 20 s); how long that took (s), or -1. At least two
+ * steps first: a just-built bridge's pieces can read asleep before the world has stepped with its
+ * props taken away.
+ */
+function sleepAll(s: LabSim): number {
+    const ids = new Set<number>();
+    for (const c of s.joints.graph.connections())
+        for (const id of [c.a, c.b]) if (s.physics.bodies.has(id)) ids.add(id);
+    const bodies = [...ids].map((id) => s.physics.bodies.get(id)!.body);
+    for (let k = 0; k < 60 * 20; k++) {
+        if (k >= 2 && bodies.length && bodies.every((b) => b.isSleeping())) return k / 60;
+        s.step(neutralCommand(s.tick + 1));
+    }
+    return -1;
+}
+
+describe('the gate: a bridge that has fallen asleep holds, or gives way, as one just built (#53, #54 D2)', () => {
+    it('proper and underbuilt, left until every nailed piece sleeps, then the loaded ute by input (as laid)', () => {
+        // (the stress meter takes no reading in a step its pieces fell asleep in, and keeps what they
+        // last carried while they sleep: the ute's load must still be measured in full once it wakes
+        // them, the same strain and the same breaks)
+        const v = VARIANTS[0];
+        const gate = gateBridge(v);
+        const gateSlept = sleepAll(gate);
+        const under = underBridge(v);
+        const underSlept = sleepAll(under);
+        const g = cross(gate, v);
+        const u = cross(under, v);
+        console.log(
+            `asleep first: proper asleep after ${gateSlept.toFixed(2)} s: peak ${g.peak.toFixed(2)}, ${outcome(g)}; ` +
+                `underbuilt asleep after ${underSlept.toFixed(2)} s: peak ${u.peak.toFixed(2)}, ${outcome(u)}`
+        );
+        expect(gateSlept, 'the proper bridge fell asleep').toBeGreaterThanOrEqual(0);
+        expect(underSlept, 'the underbuilt bridge fell asleep').toBeGreaterThanOrEqual(0);
+        expect(g.mounted).toBe(true);
+        expect(g.reached).toBe(true);
+        expect(g.kinds).toEqual([]);
+        expect(g.peak).toBeLessThan(BREAK.creak);
+        expect(g.joints).toBe(4);
+        expect(u.mounted).toBe(true);
+        expect(u.kinds[0]).toBe('creak');
+        expect(u.kinds).toContain('break');
+        expect(u.tell).toBeGreaterThanOrEqual(BREAK.tell - 1e-9);
+        expect(u.reached).toBe(false);
+        expect(u.uteY).toBeLessThan(YARD_Y - 0.3);
+    }, 900_000);
+});
+
 /** The yard's own beams out of the world: they lie across the ute's run-up. */
 function clearBeams(s: LabSim): void {
     for (const name of ['beam-0', 'beam-1']) {

@@ -25,7 +25,7 @@ import {
     BEAVER_WALK_PHASE
 } from '../assets/beaver.ts';
 import { BODY } from '../assets/player-body.ts';
-import { BUCKET_HANDLE_TOP, BUCKET_HEIGHT, BUCKET_LITRES, LOG_RADIUS } from '../assets/props.ts';
+import { BUCKET_HANDLE_TOP, BUCKET_HEIGHT, BUCKET_LITRES, LOG_RADIUS, SKID_HALF } from '../assets/props.ts';
 import {
     UTE_ANIM_CHANNELS,
     UTE_DROP_0,
@@ -54,6 +54,7 @@ import {
 import type { Vec3 } from '../voxels/math.ts';
 
 import { BucketWaterState } from './bucket-water.ts';
+import { RunStats, cheerAt } from './celebration.ts';
 import { SIM_DT } from './clock.ts';
 import {
     ACTION_DROP,
@@ -94,7 +95,7 @@ import type { AnimEvents, AnimOutput } from './player-anim.ts';
 import { Sawmill } from './sawmill.ts';
 import { ANIM_MAX, SnapshotRing, writeEntity } from './snapshots.ts';
 import { WATER } from './water.ts';
-import { WINCH_ROPE, Winch } from './winch.ts';
+import { SKID_HOOK_IN, WINCH_ROPE, Winch, endHookPoint } from './winch.ts';
 import type { WinchEvent, WinchEventKind } from './winch.ts';
 
 export type { PlayerCommand, SimEntity };
@@ -124,6 +125,8 @@ export const HANDOVER_END = 0.3;
 export const HANDOVER_TEXT = 'Can’t take the bucket across a gap or from far off: stand close, or build the crossing.';
 /** Said the first time a beaver tries to jump holding the bucket (or grab it in mid-air). */
 export const HEAVY_JUMP_TEXT = 'Too heavy to jump with the bucket: build the crossing to get it over.';
+/** The toast the first time a beaver steps on ice (#86). */
+export const ICE_TEXT = 'Ice on the road: you slide on it. Lay planks over it for a grip.';
 /** Stress bodies get a deterministic upward kick this often (ticks), so 25 bodies keep moving. */
 export const STRESS_KICK_TICKS = 150;
 
@@ -180,8 +183,8 @@ export class LabSim {
     joints!: JointSystem;
     /** Ropes (#52; hazards, #75): rebuilt with the physics. */
     ropes!: RopeSystem;
-    /** The level's hand winch, if it has one (#52): rebuilt with the physics. */
-    winch: Winch | null = null;
+    /** The level's hand winches (#52; the works', #86): rebuilt with the physics. */
+    winches: Winch[] = [];
     private readonly winchEvents: WinchEvent[] = [];
     /** The drivable ute's physics (levels whose ute is 'drivable'), or null. */
     vehicle: UteVehicle | null = null;
@@ -259,6 +262,8 @@ export class LabSim {
     readonly hazards: HazardDirector;
     /** Level progress (rules): the objective, once reached, stays reached until reset. */
     readonly progress = { goalReached: false, goalTick: -1, falls: 0, recoveries: 0, step: 0 };
+    /** Each player's share of the work this run, frozen at the goal (#105b: the stats card). */
+    readonly stats = new RunStats(MAX_PLAYERS);
     private lookAccum = 0;
     private lastLookYaw: number | null = null;
     private jumped = false;
@@ -371,7 +376,11 @@ export class LabSim {
         this.reset();
     }
 
+    /** Times the level has been reset (the host starts a new run on it: two resets can be too close for the tick to tell). */
+    resets = 0;
+
     reset(): void {
+        this.resets++;
         this.tick = 0;
         this.beaverDist = 0;
         this.beaverTheta = 0;
@@ -381,12 +390,14 @@ export class LabSim {
         this.player.prevCarry = false;
         this.stressEnabled.fill(-1);
         Object.assign(this.progress, { goalReached: false, goalTick: -1, falls: 0, recoveries: 0, step: 0 });
+        this.stats.reset();
         this.lookAccum = 0;
         this.lastLookYaw = null;
         this.jumped = false;
         this.events.length = 0;
         // (tick starts again at 0: a hint given before the reset must not hold the next one back)
         this.looseHintTick = -Infinity;
+        this.iceTold = false;
         this.lostTicks = this.stuckTicks = this.goalTicks = this.plankDownTicks = 0;
         this.water.reset();
         // the first snapshot already shows a full bucket
@@ -448,10 +459,15 @@ export class LabSim {
         this.vehicle = drivable ? new UteVehicle(pw, this.ute.id, ute.pose) : null;
         this.joints = new JointSystem(pw);
         this.ropes = new RopeSystem(pw);
-        // (its hook never goes into the bucket: the bucket crosses only over what is built, #132)
-        this.winch = this.level.winch
-            ? new Winch(pw, this.ropes, this.level.winch, (id) => id !== this.bucket.id)
-            : null;
+        // (its hook never goes into the bucket: the bucket crosses only over what is built, #132; it
+        // goes into the works' skid at an end, #86)
+        const skid = this.entities.find((e) => e.name === 'skid')?.id ?? -1;
+        this.winches = (this.level.winches ?? []).map(
+            (spot) =>
+                new Winch(pw, this.ropes, spot, (id, local) =>
+                    id === this.bucket.id ? null : id === skid ? endHookPoint(local, SKID_HALF.x - SKID_HOOK_IN) : local
+                )
+        );
         this.seats.fill(-1);
         this.uteSafeSet = false;
         this.uteTipped = 0;
@@ -649,14 +665,15 @@ export class LabSim {
                 if (k === 0) this.driveInput = { ...NO_DRIVE };
             }
         }
-        if (this.winch) {
-            this.winch.step(
-                (k) =>
-                    this.playerActive(k)
-                        ? { x: this.players[k].x, y: this.players[k].y + EYE_HEIGHT, z: this.players[k].z }
-                        : null,
-                this.winchEvents
-            );
+        if (this.winches.length > 0) {
+            for (const w of this.winches)
+                w.step(
+                    (k) =>
+                        this.playerActive(k)
+                            ? { x: this.players[k].x, y: this.players[k].y + EYE_HEIGHT, z: this.players[k].z }
+                            : null,
+                    this.winchEvents
+                );
             this.winchMessages();
         }
         if (this.physicsProps) this.hazards.step(this);
@@ -669,11 +686,40 @@ export class LabSim {
         this.readVehicle();
         this.looseBeamHint();
         this.stepWater();
+        if (this.physicsProps)
+            for (let k = 0; k < this.players.length; k++) {
+                const q = this.players[k];
+                this.stats.carrying(k, q.x, q.z, this.playerActive(k) && pw.heldIdOf(k) === this.bucket.id);
+            }
         this.watchUte();
         if (this.physicsProps) this.stepWood();
         this.applyRules();
+        if (this.progress.goalReached)
+            this.stats.finish({
+                ticks: this.progress.goalTick,
+                poured: this.water.poured,
+                carried: this.water.volume,
+                falls: this.progress.falls,
+                recoveries: this.progress.recoveries,
+                stages: this.progress.step
+            });
         const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
         this.physicsMs = t1 - t0;
+    }
+
+    /** The level's first winch (the Timber Yard's), or null: what the net and the drawing still show. */
+    get winch(): Winch | null {
+        return this.winches[0] ?? null;
+    }
+
+    /**
+     * A grab at the winches: carrying one's hook, it goes to that winch alone (a beaver carries one
+     * hook at a time); otherwise to the winch the player looks at. Whether a winch took it.
+     */
+    private winchGrab(i: number, eye: Vec3, yaw: number, pitch: number, held: number): boolean {
+        const carried = this.winches.find((w) => w.carrying === i);
+        if (carried) return carried.grab(i, eye, yaw, pitch, held, this.winchEvents);
+        return this.winches.some((w) => w.grab(i, eye, yaw, pitch, held, this.winchEvents));
     }
 
     /** Clicks of the winch's stalled ratchet so far (its sound). */
@@ -795,6 +841,12 @@ export class LabSim {
         p.z = c.z;
         p.vy = c.vy;
         p.grounded = c.grounded;
+        p.onIce = c.onIce ?? false;
+        // the first time anyone steps on ice in a run, say what it does and what beats it (#86)
+        if (p.onIce && !this.iceTold) {
+            this.iceTold = true;
+            this.events.push({ tick: this.tick, kind: 'hint', text: ICE_TEXT });
+        }
         this.airTicks[i] = p.grounded ? 0 : Math.min(this.airTicks[i] + 1, 60000);
 
         if (!this.physicsProps) return;
@@ -812,10 +864,14 @@ export class LabSim {
         const eye = { x: p.x, y: p.y + EYE_HEIGHT, z: p.z };
         if (
             cmd.action === ACTION_DROP &&
-            !this.winch?.drop(i, eye, cmd.yaw, cmd.pitch, pw.heldIdOf(i), this.winchEvents)
+            !this.winches.some((w) => w.drop(i, eye, cmd.yaw, cmd.pitch, pw.heldIdOf(i), this.winchEvents))
         )
             pw.release(i);
-        if (cmd.action === ACTION_NAIL) this.joints.nail(eye, cmd.yaw, cmd.pitch, i, this.tick);
+        if (cmd.action === ACTION_NAIL) {
+            const before = this.joints.graph.nailCount;
+            this.joints.nail(eye, cmd.yaw, cmd.pitch, i, this.tick);
+            this.stats.nails(i, this.joints.graph.nailCount - before);
+        }
         if (cmd.throw) {
             if (pw.heldIdOf(i) >= 0) ev.thrown = true;
             pw.throwHeld(cmd.yaw, cmd.pitch, i);
@@ -823,7 +879,7 @@ export class LabSim {
             // holding the axe, a grab at a tree or a log is a blow; with empty hands, at a tree, a bite;
             // a hanging bucket is set down rather than dropped (letGo), again while lowering drops it
             const held = pw.heldIdOf(i);
-            if (this.winch?.grab(i, eye, cmd.yaw, cmd.pitch, held, this.winchEvents)) {
+            if (this.winchGrab(i, eye, cmd.yaw, cmd.pitch, held)) {
                 // the winch: its hook taken, hooked into a piece, or its crank turned or let go
             } else if (held >= 0) {
                 if (this.forestry.strike(i, eye, p, cmd.yaw, cmd.pitch, held)) ev.missed = true;
@@ -835,6 +891,10 @@ export class LabSim {
             else if (!this.enterUte(i, eye, cmd)) ev.missed = true;
         }
         pw.applyGrab(eye, cmd.yaw, cmd.pitch, i);
+        // a piece taken in hand (the stats card's credits; the bucket is counted in metres)
+        const nowHeld = pw.heldIdOf(i);
+        if (heldBefore < 0 && nowHeld >= 0 && nowHeld !== this.bucket.id) this.stats.piece(i);
+        this.stats.playing(i);
         // no taking hold of the bucket in mid-air (Epic 9): jumped empty-handed and grabbed on the
         // way up, it would be carried over a crossing all the same
         const air = !p.grounded && (p.vy > 0.5 || this.airTicks[i] >= 3);
@@ -1416,6 +1476,8 @@ export class LabSim {
 
     /** Tick the loose-beam hint was last given (it repeats at most every 30 s). */
     private looseHintTick = -Infinity;
+    /** The ice's toast has been shown this run (#86). */
+    private iceTold = false;
 
     /**
      * Driving onto a beam that is nailed down nowhere (Epic 5): one line saying a bare beam bridge
@@ -1871,9 +1933,14 @@ export class LabSim {
                 _animOut
             );
             ev.grabbed = ev.missed = ev.thrown = ev.dropped = ev.balked = false;
-            a.anim[BEAVER_ARM_RAISE] = o.raise;
+            // the celebration (#105b): arms up and a hop of the drawn body, from the goal's tick
+            const cheer = this.progress.goalReached ? cheerAt(this.tick - this.progress.goalTick, i) : null;
+            a.pose.p.y = p.y + (cheer?.hop ?? 0);
+            const arms = cheer?.raise ?? 0;
+            // (arms overhead, about 2.6 rad, and out in a V)
+            a.anim[BEAVER_ARM_RAISE] = o.raise + (2.6 - o.raise) * arms;
             a.anim[BEAVER_ARM_REACH] = o.reach;
-            a.anim[BEAVER_ARM_SPREAD] = o.spread;
+            a.anim[BEAVER_ARM_SPREAD] = o.spread + (0.45 - o.spread) * arms;
             a.anim[BEAVER_LEAN] = o.lean;
             a.anim[BEAVER_HEAD_PITCH] = o.headPitch;
             a.anim[BEAVER_FIRST_PERSON] = 0;
@@ -2035,6 +2102,8 @@ export interface PlayerState {
     yaw: number;
     pitch: number;
     grounded: boolean;
+    /** Standing on ice (#86). */
+    onIce: boolean;
     eyeLift: number;
     /** Horizontal speed and distance walked (for the voxel beaver's walk cycle). */
     speed: number;
@@ -2053,6 +2122,7 @@ function newPlayerState(x: number, z: number): PlayerState {
         yaw: 0,
         pitch: 0,
         grounded: true,
+        onIce: false,
         eyeLift: 0,
         speed: 0,
         walkDist: 0,

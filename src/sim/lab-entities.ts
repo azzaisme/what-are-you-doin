@@ -23,6 +23,7 @@ import {
     cubeAsset,
     logAsset,
     plankAsset,
+    skidAsset,
     sphereAsset,
     windsockAsset
 } from '../assets/props.ts';
@@ -57,6 +58,14 @@ export const SAWN_PLANKS = 15;
 export const SAWN_BEAMS = 4;
 /** The first sawn plank's `extra-plank-N` number. */
 export const SAWN_PLANK0 = EXTRA_PLANKS;
+/**
+ * Planks waiting at the log dump for the culvert's deck (Epic 5, #54). Two decks got the loaded ute
+ * over it in all of culvert.test's five runs: 13 planks nailed (34 nails) and 15 laid loose on the
+ * nailed beams. 17 is the loose deck and 2 spare, so either can be built.
+ */
+export const CULVERT_PLANKS = 17;
+/** The first culvert plank's `extra-plank-N` number (after the sawn planks). */
+export const CULVERT_PLANK0 = SAWN_PLANK0 + SAWN_PLANKS;
 
 export interface SimEntity {
     /** Stable identity, also the voxel object id. */
@@ -168,6 +177,8 @@ export function createLabEntities(): LabEntities {
     for (let n = 0; n < EXTRA_CRATES; n++) extras.push(add(360 + n, `crate-${n}`, cubeAsset(0.5, M.Timber), 1));
     // the tutorial's long plank (only the tutorial places it)
     extras.push(add(370, 'long-plank', plankAsset('long-plank', LONG_PLANK_LENGTH), 1));
+    // the works' loading skid (#86: only the Valley places it, for its works winch)
+    extras.push(add(371, 'skid', skidAsset(), 1));
     const windsock = add(950, 'windsock', windsockAsset(), 2);
     const markers: SimEntity[] = [];
     for (let n = 0; n < STAND_TREES; n++) markers.push(add(400 + n, `tree-${n}`, standMarkerAsset(), 4));
@@ -218,6 +229,11 @@ export function createLabEntities(): LabEntities {
     fpBody.visible = false;
     // the log dolly (Epic 5, #52), last: every earlier entity keeps its snapshot slot
     const dolly = add(970, 'dolly', dollyAsset(), 1);
+    // the culvert's deck planks (Epic 5, #54), after the dolly: every earlier entity keeps its slot
+    for (let n = 0; n < CULVERT_PLANKS; n++) {
+        const name = `extra-plank-${CULVERT_PLANK0 + n}`;
+        extras.push(add(600 + n, name, plankAsset(name), 1));
+    }
     return {
         dolly,
         entities,

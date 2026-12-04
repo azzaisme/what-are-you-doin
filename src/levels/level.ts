@@ -47,6 +47,13 @@ export interface StaticPiece {
      * only way to get it over.
      */
     detour?: string;
+    /** Ice on the road (Epic 9, #86), drawn only (no collider): see LevelDef.iceAt. */
+    ice?: boolean;
+    /**
+     * False for a static that takes no nails (the gorge's pier, #54: a beam can't be anchored to it,
+     * so the crossing is the rims' nailed cantilevers). Anything else static is an anchor.
+     */
+    anchor?: false;
 }
 
 export interface LevelLayout {
@@ -172,6 +179,12 @@ export interface LevelDef {
     water: { y: number; cx: number; cz: number; halfX: number; halfZ: number; drawMaxY?: number };
     /** Continuous ground height (collision and placement use this, never voxels). */
     terrainHeight(x: number, z: number): number;
+    /**
+     * Ice on the ground (Epic 9, #86): the ground's normal (unit, facing up) where (x, z) is icy, or
+     * null. A beaver standing on the ground there slips (less grip, a slide downhill); one on a plank
+     * laid over it does not. Timber is unaffected.
+     */
+    iceAt?(x: number, z: number): { x: number; y: number; z: number } | null;
     /** Same seed → same layout for voxels and colliders. */
     layout(seed: number): LevelLayout;
     build(world: VoxelWorld, seed: number): LevelBuildResult;
@@ -199,8 +212,11 @@ export interface LevelDef {
     rules?: LevelRules;
     /** Logging and sawing (Epic 6): a stand of trees that can be felled, and a sawmill. */
     forestry?: ForestryDef;
-    /** A hand winch staked into the ground (Epic 5, #52: a solo aid; src/sim/winch.ts). */
-    winch?: WinchSpot;
+    /**
+     * Hand winches staked into the ground (Epic 5, #52: a solo aid; src/sim/winch.ts), each with its
+     * own rope: the Timber Yard's by the sawmill, the works' at the top of its wall (#86).
+     */
+    winches?: WinchSpot[];
     /** Whether the Epic 1 scripted-props comparison mode applies. */
     scriptedProps: boolean;
     /** The data this level was made from (data levels and designer levels), sent to the worker. */

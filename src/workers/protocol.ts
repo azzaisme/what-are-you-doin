@@ -30,10 +30,18 @@ export interface UnitMesh {
     sz: number;
     quads: number;
     classes: ClassMesh[];
+    /**
+     * Static units: the cells (j) its bounds span, from the first to the last band with faces (see
+     * VoxelService.meshUnit); the whole unit when absent.
+     */
+    boundsMinJ?: number;
+    boundsSy?: number;
 }
 
 /** Dynamic object id of the particle cells (one object, single cells, lowest priority). */
 export const PARTICLE_OBJECT_ID = 990;
+/** The render unit that draws every particle cell (#161): a dynamic unit, apart from the 1.6 m regions. */
+export const PARTICLE_UNIT_KEY = -1;
 
 export interface FrameStats {
     frame: number;
@@ -77,6 +85,11 @@ export interface FrameStats {
     chunks: number;
     /** Particle cells drawn this voxel frame (leaves, chips, splashes). */
     particles: number;
+    /**
+     * Since the start: cells where a particle came to stand over static ground, or left it (each
+     * re-meshes that static unit, as any object sinking into the ground does).
+     */
+    particleOverrides: number;
 }
 
 /** Streamed levels: the near tiles built so far (sent when the set changes). */
@@ -132,7 +145,7 @@ export type ToWorker =
           /** This device's quality preset, for the mask budget (MASK_PRESETS; default high). */
           maskPreset?: 'high' | 'low';
       }
-    | { type: 'query'; id: number; what: 'hash' | 'verify' | 'lattice' | 'stand' };
+    | { type: 'query'; id: number; what: 'hash' | 'verify' | 'lattice' | 'stand' | 'owners' };
 
 export type FromWorker =
     | { type: 'ready'; build: BuildInfo; units: UnitMesh[] }

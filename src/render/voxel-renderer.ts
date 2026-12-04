@@ -22,6 +22,7 @@ import type { AppBase, Layer } from 'playcanvas';
 import { GRID_SIZE } from '../voxels/grid.ts';
 import type { MeshMode } from '../voxels/mesher.ts';
 import { SURFACE_CLASS_COUNT } from '../voxels/palette.ts';
+import { PARTICLE_UNIT_KEY } from '../workers/protocol.ts';
 import type { ClassMesh, UnitMesh } from '../workers/protocol.ts';
 
 import { VOXEL_LIT_DECLARATIONS_GLSL, VOXEL_LIT_MAIN_END_GLSL } from './shader-chunks.ts';
@@ -40,7 +41,20 @@ interface Unit {
     caps: number[];
     quads: number;
     triangles: number;
+    /** A dynamic unit: when it went empty (ms) and the voxel frame (-1: it has something in it). */
+    emptySince: number;
+    emptyFrame: number;
+    /** Heights (m) of the vertices uploaded last (static units; tests check the box against them). */
+    vMinY: number;
+    vMaxY: number;
 }
+
+/**
+ * How long an emptied dynamic unit is kept, hidden, before it is freed (ms, and at least two voxel
+ * frames): something that moves back into it in that time reuses it. Freed at once, an idling ute's
+ * units were made and freed 14 times a second (its exhaust and its jiggle crossing unit borders).
+ */
+export const DYNAMIC_EMPTY_MS = 2000;
 
 export interface UploadStats {
     units: number;
@@ -55,6 +69,13 @@ export class VoxelRenderer {
     private readonly staticUnits = new Map<number, Unit>();
     private readonly dynUnits = new Map<number, Unit>();
     readonly last: UploadStats = { units: 0, uploadMs: 0 };
+    /** Dynamic units created and destroyed so far (tests: churn where a body sits on a unit border). */
+    readonly churn = { created: 0, destroyed: 0 };
+    /** Mesh data uploaded so far (bytes: vertices and indices), and the static units' and the particle unit's shares. */
+    readonly uploaded = { bytes: 0, staticBytes: 0, particleBytes: 0 };
+    /** Voxel frames applied so far (the clock for freeing emptied dynamic units). */
+    private frames = 0;
+    private readonly emptyDyn = new Set<Unit>();
     /** Every uploaded vertex is checked against the grid on arrival (§7.4). */
     verifiedVertices = 0;
     misalignedVertices = 0;
@@ -68,7 +89,11 @@ export class VoxelRenderer {
     /** Far units are shown only where this says the near world is not built. */
     private staticFilter: ((minX: number, maxX: number, minZ: number, maxZ: number) => boolean) | null = null;
 
-    constructor(app: AppBase, layer: Layer, cellSize = GRID_SIZE, far = false) {
+    /** The clock emptied units are timed on (ms; tests give their own). */
+    private readonly now: () => number;
+
+    constructor(app: AppBase, layer: Layer, cellSize = GRID_SIZE, far = false, now = () => performance.now()) {
+        this.now = now;
         this.app = app;
         this.layer = layer;
         this.cellSize = cellSize;
@@ -78,6 +103,7 @@ export class VoxelRenderer {
         if (far) this.root.setLocalPosition(0, -cellSize, 0);
         app.root.addChild(this.root);
         this.createMaterials();
+        this.setGridFrame(0, far ? -cellSize : 0, 0, 0);
     }
 
     private createMaterials(): void {
@@ -102,6 +128,8 @@ export class VoxelRenderer {
             chunks.set('litUserMainEndPS', VOXEL_LIT_MAIN_END_GLSL);
             m.setDefine('VOXEL_GRID', true);
             m.setDefine('WATER_CAUSTICS', true);
+            // the grid overlay draws this lattice's own cells, in its root's frame (ADR 0011)
+            m.setParameter('uVoxelGridInvCell', 1 / this.cellSize);
             m.update();
             this.materials.push(m);
         }
@@ -113,27 +141,59 @@ export class VoxelRenderer {
         for (const m of units) {
             const map = m.mode === 'static' ? this.staticUnits : this.dynUnits;
             let u = map.get(m.key);
-            // streamed levels: a static unit that went empty (its tile left view) is dropped
+            // a static unit that went empty (its tile left view, streamed levels) is dropped
             if (m.mode === 'static' && m.quads === 0) {
-                if (u) {
-                    u.entity.destroy();
-                    map.delete(m.key);
-                }
+                if (u) this.destroyUnit(u);
                 continue;
+            }
+            // a dynamic one that everything moving has left is hidden, and freed if it stays empty
+            // (kept for good, these piled up wherever anything had ever moved, #105)
+            if (m.quads === 0) {
+                if (!u) continue;
+                if (u.emptySince < 0) {
+                    u.emptySince = this.now();
+                    u.emptyFrame = this.frames;
+                    this.emptyDyn.add(u);
+                }
+            } else if (u && u.emptySince >= 0) {
+                u.emptySince = -1;
+                this.emptyDyn.delete(u);
             }
             if (!u) {
                 u = this.createUnit(m);
                 map.set(m.key, u);
+                if (m.mode === 'dynamic') this.churn.created++;
                 if (m.mode === 'dynamic') u.entity.enabled = this.dynamicVisible;
                 else if (this.staticFilter) u.entity.enabled = this.staticFilter(u.minX, u.maxX, u.minZ, u.maxZ);
             }
+            if (m.boundsMinJ !== undefined && m.boundsSy !== undefined) this.setBounds(u, m);
+            u.vMinY = Infinity;
+            u.vMaxY = -Infinity;
             for (let c = 0; c < SURFACE_CLASS_COUNT; c++) this.upload(u, c, m.classes[c]);
+            let bytes = 0;
+            for (const c of m.classes)
+                bytes += c.positions.byteLength + c.normals.byteLength + c.colors.byteLength + c.indices.byteLength;
+            this.uploaded.bytes += bytes;
+            if (m.mode === 'static') this.uploaded.staticBytes += bytes;
+            if (m.mode === 'dynamic' && m.key === PARTICLE_UNIT_KEY) this.uploaded.particleBytes += bytes;
             u.quads = m.quads;
             u.triangles = m.classes.reduce((n, c) => n + c.indexCount / 3, 0);
         }
+        this.frames++;
+        const now = this.now();
+        for (const u of this.emptyDyn)
+            if (now - u.emptySince >= DYNAMIC_EMPTY_MS && this.frames - u.emptyFrame >= 2) this.destroyUnit(u);
         this.last.units = units.length;
         this.last.uploadMs = performance.now() - t0;
         return this.last;
+    }
+
+    /** Frees a unit: its entity, meshes and GPU buffers. */
+    private destroyUnit(u: Unit): void {
+        u.entity.destroy();
+        (u.mode === 'static' ? this.staticUnits : this.dynUnits).delete(u.key);
+        this.emptyDyn.delete(u);
+        if (u.mode === 'dynamic') this.churn.destroyed++;
     }
 
     private createUnit(m: UnitMesh): Unit {
@@ -182,8 +242,20 @@ export class VoxelRenderer {
             instances,
             caps: new Array(SURFACE_CLASS_COUNT).fill(INITIAL_CAPACITY),
             quads: 0,
-            triangles: 0
+            triangles: 0,
+            emptySince: -1,
+            emptyFrame: -1,
+            vMinY: Infinity,
+            vMaxY: -Infinity
         };
+    }
+
+    /** A static unit's box spans only the heights it has faces at (UnitMesh.boundsMinJ). */
+    private setBounds(u: Unit, m: UnitMesh): void {
+        const cs = this.cellSize;
+        const half = new Vec3((m.sx * cs) / 2, (m.boundsSy! * cs) / 2, (m.sz * cs) / 2);
+        const center = new Vec3(m.minI * cs + half.x, m.boundsMinJ! * cs + half.y, m.minK * cs + half.z);
+        for (const mesh of u.meshes) mesh.aabb = new BoundingBox(center, half);
     }
 
     private upload(u: Unit, cls: number, b: ClassMesh): void {
@@ -197,6 +269,10 @@ export class VoxelRenderer {
         for (let v = 0; v < b.vertexCount * 3; v++) {
             const g = p[v] / this.cellSize;
             if (Math.abs(g - Math.round(g)) > 1e-3) this.misalignedVertices++;
+        }
+        for (let v = 1; v < b.vertexCount * 3; v += 3) {
+            if (p[v] < u.vMinY) u.vMinY = p[v];
+            if (p[v] > u.vMaxY) u.vMaxY = p[v];
         }
         this.verifiedVertices += b.vertexCount;
         const mesh = u.meshes[cls];
@@ -212,6 +288,39 @@ export class VoxelRenderer {
         mesh.setIndices(b.indices, b.indexCount);
         mesh.update(PRIMITIVE_TRIANGLES, false);
         mi.visible = true;
+    }
+
+    /** Keys of the dynamic units (tests). */
+    dynamicKeys(): number[] {
+        return [...this.dynUnits.keys()];
+    }
+
+    /** The particle unit (#161), if it is drawing: its triangles and its box's size (m). */
+    particleUnit(): { triangles: number; size: [number, number, number] } | null {
+        const u = this.dynUnits.get(PARTICLE_UNIT_KEY);
+        if (!u || u.quads === 0) return null;
+        const h = u.meshes[0].aabb.halfExtents;
+        return { triangles: u.triangles, size: [h.x * 2, h.y * 2, h.z * 2] };
+    }
+
+    /**
+     * Every static unit with faces (tests): its box's bottom and top as the renderer culls and fits
+     * shadows to it, the heights of the vertices it draws (m).
+     */
+    staticBounds(): { far: boolean; boxMinY: number; boxMaxY: number; vMinY: number; vMaxY: number }[] {
+        const out = [];
+        for (const u of this.staticUnits.values()) {
+            if (u.quads === 0 || !(u.vMaxY >= u.vMinY)) continue;
+            const b = u.meshes[0].aabb;
+            out.push({
+                far: this.far,
+                boxMinY: b.center.y - b.halfExtents.y,
+                boxMaxY: b.center.y + b.halfExtents.y,
+                vMinY: u.vMinY,
+                vMaxY: u.vMaxY
+            });
+        }
+        return out;
     }
 
     /** Shows a static unit only where `show` says so (re-evaluated now and for new units). */
@@ -238,6 +347,8 @@ export class VoxelRenderer {
     totals(): {
         staticUnits: number;
         dynamicUnits: number;
+        /** Dynamic units empty and waiting to be freed. */
+        pendingEmpty: number;
         quads: number;
         quadsDynamic: number;
         triangles: number;
@@ -261,6 +372,7 @@ export class VoxelRenderer {
         return {
             staticUnits: this.staticUnits.size,
             dynamicUnits: this.dynUnits.size,
+            pendingEmpty: this.emptyDyn.size,
             quads: quads + quadsDynamic,
             quadsDynamic,
             triangles,
@@ -276,6 +388,35 @@ export class VoxelRenderer {
     setRootTransform(x: number, y: number, z: number, yaw: number): void {
         this.root.setLocalPosition(x, y, z);
         this.root.setLocalEulerAngles(0, (yaw * 180) / Math.PI, 0);
+        this.setGridFrame(x, y, z, yaw);
+    }
+
+    /** The grid overlay's lattice frame: where this lane's root is moved to (shift, then yaw). */
+    readonly gridFrame = new Float32Array(4);
+    private setGridFrame(x: number, y: number, z: number, yaw: number): void {
+        const f = this.gridFrame;
+        f[0] = x;
+        f[1] = y;
+        f[2] = z;
+        f[3] = yaw;
+        for (const m of this.materials) m.setParameter('uVoxelGridFrame', f);
+    }
+
+    /**
+     * What the grid overlay draws for this lattice, read back from its materials (tests): the
+     * inverse cell size and the frame on every material, and where the lane's root is.
+     */
+    gridState(): { cell: number; invCell: number[]; frame: number[][]; root: number[] } {
+        const read = (m: StandardMaterial, n: string) =>
+            (m.getParameter(n) as { data?: number | Float32Array } | undefined)?.data;
+        const p = this.root.getLocalPosition();
+        const yaw = (this.root.getLocalEulerAngles().y * Math.PI) / 180;
+        return {
+            cell: this.cellSize,
+            invCell: this.materials.map((m) => Number(read(m, 'uVoxelGridInvCell'))),
+            frame: this.materials.map((m) => [...((read(m, 'uVoxelGridFrame') as Float32Array | undefined) ?? [])]),
+            root: [p.x, p.y, p.z, yaw]
+        };
     }
 
     /** Render units must stay at the origin with identity rotation. */

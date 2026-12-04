@@ -15,6 +15,7 @@ import {
 } from '../../src/levels/timber-yard.ts';
 import {
     CHECKPOINTS,
+    CREVASSE,
     ROUTE_YAW,
     SUMMIT_U,
     VALLEY_HAZARDS,
@@ -638,7 +639,9 @@ describe('weather along the Valley (#88): each comes with its counterplay', () =
     // ---- snow
 
     /** Where player `slot` waits at the crevasse (side by side across the road, facing up it). */
-    const SNOW_U = 167.2;
+    // 1.5 m short of the crevasse's near edge: it stood at u 167.2, 1.7 m short, before the crevasse
+    // was widened to 4.4 m (#54); 1.7 m short now would be out of the snow, which starts at u 166
+    const SNOW_U = CREVASSE.u + 0.8 * Math.sin(0.07 * roadT(CREVASSE.u)) - CREVASSE.hw - 1.5;
     const snowT = (slot: number) => roadT(SNOW_U) - 0.65 + slot * 1.3;
     const snowSpot = (slot: number) => routeToWorld(SNOW_U, snowT(slot));
 

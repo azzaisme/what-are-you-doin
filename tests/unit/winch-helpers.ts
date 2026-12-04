@@ -4,24 +4,25 @@ import { expect } from 'vitest';
 import { DOLLY } from '../../src/assets/dolly.ts';
 import type { LabSim } from '../../src/sim/lab-sim.ts';
 import { encodeWinchRope } from '../../src/sim/winch.ts';
-import type { WinchEvent } from '../../src/sim/winch.ts';
+import type { Winch, WinchEvent } from '../../src/sim/winch.ts';
 import { quatRotate } from '../../src/voxels/math.ts';
 import type { Vec3 } from '../../src/voxels/math.ts';
 
 /**
  * The winch's rope out, really (Epic 5, #52): its hook taken at the drum and hooked into the log
  * dolly at the far corner of its stop (the dolly is the last entity, so its index is the widest on
- * the wire, and a corner gives the widest point). Returns what goes on the wire for it.
+ * the wire, and a corner gives the widest point). Returns what goes on the wire for it. `w`: which
+ * winch (the Valley has two, #86; default its first).
  */
-export function hookDolly(sim: LabSim): number[] {
-    const w = sim.winch!;
+export function hookDolly(sim: LabSim, w: Winch = sim.winch!): number[] {
     const out: WinchEvent[] = [];
     const look = (eye: Vec3, at: Vec3) => ({
         yaw: Math.atan2(-(at.x - eye.x), -(at.z - eye.z)),
         pitch: Math.atan2(at.y - eye.y, Math.hypot(at.x - eye.x, at.z - eye.z))
     });
-    // at the drum, empty-handed: take the hook
-    const d = w.drum;
+    // at the drum, empty-handed: take the hook (or where it lies lowered, a winch that keeps it there
+    // at the start: the works hoist, #86)
+    const d = w.spot.hookRest && w.atRest ? w.spot.hookRest : w.drum;
     const atDrum = { x: d.x + 1, y: d.y + 0.3, z: d.z };
     const a = look(atDrum, d);
     expect(w.grab(0, atDrum, a.yaw, a.pitch, -1, out)).toBe(true);

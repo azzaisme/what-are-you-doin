@@ -18,9 +18,20 @@ import type { LevelDef } from '../levels/level.ts';
 import { createLabEntities } from '../sim/lab-entities.ts';
 import type { SimEntity } from '../sim/lab-entities.ts';
 import { ANIM_MAX } from '../sim/snapshots.ts';
-import { DYNAMIC_REGION, STATIC_REGION, collectDirty, unpackRegion } from '../voxels/dirty.ts';
+import {
+    BOUNDS_STEP,
+    COLUMN_Y,
+    DYNAMIC_REGION,
+    SLAB,
+    STATIC_REGION,
+    collectDirty,
+    isColumnKey,
+    regionKey,
+    unpackRegion
+} from '../voxels/dirty.ts';
 import type { DirtyWork } from '../voxels/dirty.ts';
 import {
+    CHUNK_BITS,
     CHUNK_COORD_LIMIT,
     CHUNK_SIZE,
     CHUNK_Y_LIMIT,
@@ -32,7 +43,7 @@ import {
 import { aabb, mat34, pose, poseIsFinite, poseToMat34, transformAabb } from '../voxels/math.ts';
 import type { AABB, Pose } from '../voxels/math.ts';
 import { MeshOutput, meshRegionBlocked } from '../voxels/mesher.ts';
-import type { MeshMode } from '../voxels/mesher.ts';
+import type { CellSplit, MeshMode } from '../voxels/mesher.ts';
 import { voxelMaterial } from '../voxels/palette.ts';
 import {
     centerInside,
@@ -45,7 +56,7 @@ import type { CenterTest, SamplingPolicy } from '../voxels/rasterizer.ts';
 import { VoxelWorld } from '../voxels/world.ts';
 import type { CellBox, PartInstance } from '../voxels/world.ts';
 
-import { PARTICLE_OBJECT_ID, STATE_STRIDE } from './protocol.ts';
+import { PARTICLE_OBJECT_ID, PARTICLE_UNIT_KEY, STATE_STRIDE } from './protocol.ts';
 import type { BuildInfo, ClassMesh, FrameStats, TileReport, UnitMesh } from './protocol.ts';
 
 /** How far from the origin this lattice's chunks reach (m), with a margin for object size. */
@@ -192,6 +203,21 @@ export class VoxelService {
     private readonly work: DirtyWork = { staticRegions: [], dynamicRegions: [], dynamicHasContent: [] };
     /** Dynamic regions that have ever held content (and so have a render unit). */
     private readonly knownDynamic = new Set<number>();
+    /**
+     * The 1.6 m dynamic regions the particle unit last drew cells in (#161): particles are drawn
+     * apart, in one unit, so the regions they blow through are not made and freed all the time.
+     */
+    private readonly particleRegions = new Set<number>();
+    /** The particle unit as last meshed: regions, cells, quads and box size (cells). */
+    readonly particleStats = { regions: 0, cells: 0, quads: 0, size: [0, 0, 0] };
+    /** Dynamic regions meshed so far (tests: regions holding only particles are not). */
+    dynamicMeshed = 0;
+    /** Whether the particle unit has been sent (an empty one is sent once, to clear it). */
+    private particleUnitSent = false;
+    /** Slabs split out of their column into units of their own (see collectDirty). */
+    readonly hotSlabs = new Set<number>();
+    /** Split-out slabs of tiles just let go: re-meshed (empty) once more so their units are dropped. */
+    private readonly droppedSlabs = new Set<number>();
     /** Static world and particles (the base lattice); other lattices draw objects only. */
     private withWorld = true;
     /** Streamed level: the near tiles, built around the cameras (null: everything is built at once). */
@@ -230,6 +256,7 @@ export class VoxelService {
     /** `masks`: false leaves objects on other lattices out (#107 off; benchmarks compare with it). */
     constructor(objects?: Set<number>, masks = true) {
         this.world.addObject(PARTICLE_OBJECT_ID, 0);
+        this.world.splitId = PARTICLE_OBJECT_ID;
         const entities = createLabEntities().entities.filter((e) => e.asset.parts.length > 0);
         // another lattice's object takes its cells from this lattice's lower-priority objects
         // (only a lattice that draws objects of its own needs to know)
@@ -438,6 +465,7 @@ export class VoxelService {
                 totalMs: t3 - t0,
                 dynamicCells: this.world.dynamicCellCount(),
                 particles: pc,
+                particleOverrides: this.world.splitOverrideChanges,
                 chunks: this.world.chunkCount
             }
         };
@@ -832,6 +860,13 @@ export class VoxelService {
             const r = { i0: t.ti * T, i1: t.ti * T + T - 1, k0: t.tk * T, k1: t.tk * T + T - 1 };
             this.world.clearStaticColumns(r);
             this.world.setTileBedrock(t.ti, t.tk, null);
+            // its split-out slabs go with it (their units go out empty next); a rebuild starts whole
+            for (const h of this.hotSlabs) {
+                const [hx, , hz] = unpackRegion(h);
+                if (hx !== t.ti || hz !== t.tk) continue;
+                this.hotSlabs.delete(h);
+                this.droppedSlabs.add(h);
+            }
             st.built.delete(k);
             st.changed = true;
         }
@@ -972,32 +1007,73 @@ export class VoxelService {
 
     /** Meshes every dirty static region and dynamic region into standalone, transferable buffers. */
     meshDirty(): UnitMesh[] {
-        const work = collectDirty(this.world, this.work);
+        const work = collectDirty(this.world, this.work, this.hotSlabs);
         const units: UnitMesh[] = [];
+        for (const key of this.droppedSlabs) if (!work.staticRegions.includes(key)) work.staticRegions.push(key);
+        this.droppedSlabs.clear();
         for (const key of work.staticRegions) {
             const [x, y, z] = unpackRegion(key);
-            units.push(
-                this.meshUnit(
-                    key,
-                    'static',
-                    x * STATIC_REGION.x,
-                    y * STATIC_REGION.y,
-                    z * STATIC_REGION.z,
-                    STATIC_REGION.x,
-                    STATIC_REGION.y,
-                    STATIC_REGION.z
-                )
-            );
+            if (isColumnKey(key)) {
+                const col = y >= COLUMN_Y / 2 ? y - COLUMN_Y : y;
+                units.push(
+                    this.meshUnit(
+                        key,
+                        'static',
+                        x * STATIC_REGION.x,
+                        col * STATIC_REGION.y + STATIC_REGION.y0,
+                        z * STATIC_REGION.z,
+                        STATIC_REGION.x,
+                        STATIC_REGION.y,
+                        STATIC_REGION.z,
+                        this.hotSlabs.size > 0
+                            ? (_i, j) => this.hotSlabs.has(regionKey(x, Math.floor(j / SLAB), z))
+                            : null
+                    )
+                );
+            } else
+                units.push(
+                    this.meshUnit(
+                        key,
+                        'static',
+                        x * STATIC_REGION.x,
+                        y * SLAB,
+                        z * STATIC_REGION.z,
+                        STATIC_REGION.x,
+                        SLAB,
+                        STATIC_REGION.z
+                    )
+                );
         }
+        const split = { cells: this.world.splitCells, only: false };
+        let particlesDirty = this.world.splitChanged;
         for (let n = 0; n < work.dynamicRegions.length; n++) {
             const key = work.dynamicRegions[n];
-            if (!this.knownDynamic.has(key)) {
-                if (!work.dynamicHasContent[n]) continue; // never had content: nothing to clear
-                this.knownDynamic.add(key);
-            }
+            if (this.particleRegions.has(key)) particlesDirty = true;
+            const known = this.knownDynamic.has(key);
+            if (!known && !work.dynamicHasContent[n]) continue; // never had content: nothing to clear
             const [x, y, z] = unpackRegion(key);
-            units.push(
-                this.meshUnit(
+            let unit: UnitMesh;
+            if (this.regionHasUnsplit(x, y, z)) {
+                this.dynamicMeshed++;
+                unit = this.meshUnit(
+                    key,
+                    'dynamic',
+                    x * DYNAMIC_REGION,
+                    y * DYNAMIC_REGION,
+                    z * DYNAMIC_REGION,
+                    DYNAMIC_REGION,
+                    DYNAMIC_REGION,
+                    DYNAMIC_REGION,
+                    null,
+                    split
+                );
+            } else {
+                // nothing here but particles (drawn by the particle unit), or nothing at all: its
+                // mesh would be empty, so it is not meshed (#161: in wind most dirty regions are
+                // only blowing leaves and snow)
+                if (!known) continue;
+                this.out.reset();
+                unit = this.packUnit(
                     key,
                     'dynamic',
                     x * DYNAMIC_REGION,
@@ -1006,10 +1082,114 @@ export class VoxelService {
                     DYNAMIC_REGION,
                     DYNAMIC_REGION,
                     DYNAMIC_REGION
+                );
+            }
+            if (unit.quads === 0) {
+                // emptied: this clears it on the main thread, which then drops it; forgotten here
+                // too, until something moves into it again. A region holding only particles was
+                // never sent: nothing to clear.
+                if (!known) continue;
+                this.knownDynamic.delete(key);
+            } else this.knownDynamic.add(key);
+            units.push(unit);
+        }
+        if (particlesDirty) {
+            this.world.splitChanged = false;
+            const unit = this.meshParticles();
+            if (unit.quads > 0 || this.particleUnitSent) units.push(unit);
+            this.particleUnitSent = unit.quads > 0;
+        }
+        return units;
+    }
+
+    /** Whether a 1.6 m region holds any dynamic cell the particles do not win (its chunks' counts). */
+    private regionHasUnsplit(x: number, y: number, z: number): boolean {
+        const lo = (v: number) => (v * DYNAMIC_REGION) >> CHUNK_BITS;
+        const hi = (v: number) => ((v + 1) * DYNAMIC_REGION - 1) >> CHUNK_BITS;
+        for (let cy = lo(y); cy <= hi(y); cy++)
+            for (let cz = lo(z); cz <= hi(z); cz++)
+                for (let cx = lo(x); cx <= hi(x); cx++) {
+                    const c = this.world.getChunk(cx, cy, cz);
+                    if (c && c.dynCount > c.splitCount) return true;
+                }
+        return false;
+    }
+
+    /**
+     * The particle unit (#161): every cell the particles win, meshed region by region (the same
+     * blocks as the dynamic units, so the same faces) into one mesh. Its box is the regions'.
+     */
+    private meshParticles(): UnitMesh {
+        const regions = this.particleRegions;
+        regions.clear();
+        const chunks = this.world.chunks;
+        let lastId = -1;
+        for (const key of this.world.splitCells) {
+            const id = Math.floor(key / 4096);
+            if (id === lastId) continue;
+            lastId = id;
+            const c = chunks[id];
+            regions.add(
+                regionKey(
+                    Math.floor((c.cx * CHUNK_SIZE) / DYNAMIC_REGION),
+                    Math.floor((c.cy * CHUNK_SIZE) / DYNAMIC_REGION),
+                    Math.floor((c.cz * CHUNK_SIZE) / DYNAMIC_REGION)
                 )
             );
         }
-        return units;
+        const out = this.out;
+        out.reset();
+        const split = { cells: this.world.splitCells, only: true };
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let z0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        let z1 = -Infinity;
+        for (const key of regions) {
+            const [x, y, z] = unpackRegion(key);
+            x0 = Math.min(x0, x);
+            y0 = Math.min(y0, y);
+            z0 = Math.min(z0, z);
+            x1 = Math.max(x1, x + 1);
+            y1 = Math.max(y1, y + 1);
+            z1 = Math.max(z1, z + 1);
+            meshRegionBlocked(
+                this.world,
+                'dynamic',
+                x * DYNAMIC_REGION,
+                y * DYNAMIC_REGION,
+                z * DYNAMIC_REGION,
+                DYNAMIC_REGION,
+                DYNAMIC_REGION,
+                DYNAMIC_REGION,
+                CHUNK_SIZE,
+                out,
+                undefined,
+                null,
+                split
+            );
+        }
+        if (regions.size === 0) x0 = y0 = z0 = x1 = y1 = z1 = 0;
+        const unit = this.packUnit(
+            PARTICLE_UNIT_KEY,
+            'dynamic',
+            x0 * DYNAMIC_REGION,
+            y0 * DYNAMIC_REGION,
+            z0 * DYNAMIC_REGION,
+            (x1 - x0) * DYNAMIC_REGION,
+            (y1 - y0) * DYNAMIC_REGION,
+            (z1 - z0) * DYNAMIC_REGION
+        );
+        // the box moves with the particles: always sent
+        unit.boundsMinJ = unit.minJ;
+        unit.boundsSy = unit.sy;
+        const st = this.particleStats;
+        st.regions = regions.size;
+        st.cells = this.world.splitCells.size;
+        st.quads = unit.quads;
+        st.size = [unit.sx, unit.sy, unit.sz];
+        return unit;
     }
 
     private meshUnit(
@@ -1020,22 +1200,79 @@ export class VoxelService {
         minK: number,
         sx: number,
         sy: number,
-        sz: number
+        sz: number,
+        skip: ((i0: number, j0: number, k0: number) => boolean) | null = null,
+        split: CellSplit | null = null
     ): UnitMesh {
         const out = this.out;
         out.reset();
-        meshRegionBlocked(
-            this.world,
-            mode,
-            minI,
-            minJ,
-            minK,
-            sx,
-            sy,
-            sz,
-            mode === 'static' ? DYNAMIC_REGION : CHUNK_SIZE,
-            out
-        );
+        // static units: meshed a band of BOUNDS_STEP at a time (the same blocks in the same order,
+        // so the same faces), noting the bands with faces: the unit's bounds span those, as the old
+        // shorter units' boxes did together (shadow cascades fit their depth to casters' boxes)
+        const step = mode === 'static' ? BOUNDS_STEP : sy;
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let j = minJ; j < minJ + sy; j += step) {
+            const before = out.vertexCount;
+            meshRegionBlocked(
+                this.world,
+                mode,
+                minI,
+                j,
+                minK,
+                sx,
+                Math.min(step, minJ + sy - j),
+                sz,
+                mode === 'static' ? DYNAMIC_REGION : CHUNK_SIZE,
+                out,
+                undefined,
+                skip,
+                split
+            );
+            if (out.vertexCount > before) {
+                lo = Math.min(lo, j);
+                hi = Math.max(hi, j + step);
+            }
+        }
+        const unit = this.packUnit(key, mode, minI, minJ, minK, sx, sy, sz);
+        if (mode === 'static' && lo < hi) {
+            unit.boundsMinJ = lo;
+            unit.boundsSy = Math.min(hi, minJ + sy) - lo;
+        }
+        return unit;
+    }
+
+    /** Per dynamic region (its unit's key), the objects with cells in it (tests: what a unit holds). */
+    regionOwners(): Record<number, number[]> {
+        const sets = new Map<number, Set<number>>();
+        for (const [id, objs] of this.world.objectsByChunk()) {
+            const c = this.world.chunks[id];
+            const key = regionKey(
+                Math.floor((c.cx * CHUNK_SIZE) / DYNAMIC_REGION),
+                Math.floor((c.cy * CHUNK_SIZE) / DYNAMIC_REGION),
+                Math.floor((c.cz * CHUNK_SIZE) / DYNAMIC_REGION)
+            );
+            let s = sets.get(key);
+            if (!s) sets.set(key, (s = new Set()));
+            for (const o of objs) s.add(o);
+        }
+        const out: Record<number, number[]> = {};
+        for (const [key, s] of sets) out[key] = [...s].sort((a, b) => a - b);
+        return out;
+    }
+
+    /** The mesh in `out` as a standalone, transferable unit. */
+    private packUnit(
+        key: number,
+        mode: MeshMode,
+        minI: number,
+        minJ: number,
+        minK: number,
+        sx: number,
+        sy: number,
+        sz: number
+    ): UnitMesh {
+        const out = this.out;
         const classes: ClassMesh[] = out.classes.map((b) => ({
             positions: b.positions.slice(0, b.vertexCount * 3),
             normals: b.normals.slice(0, b.vertexCount * 3),
@@ -1104,7 +1341,7 @@ export class VoxelService {
                 check(
                     'static',
                     x * STATIC_REGION.x,
-                    y * STATIC_REGION.y,
+                    y * STATIC_REGION.y + STATIC_REGION.y0,
                     z * STATIC_REGION.z,
                     STATIC_REGION.x,
                     STATIC_REGION.y,

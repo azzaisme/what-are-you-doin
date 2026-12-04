@@ -6,7 +6,7 @@
  *   2 Shallow Creek        bridge the collapsed footbridge (2.6 m)
  *   3 Forest Road          carry long beams from the log dump over the washed-out culvert (2.7 m)
  *   4 Gorge                two spans to an old stone pier in the middle (2 x 2.2 m)
- *   5 Old Industrial Works stack crates to get up the 1.5 m retaining wall
+ *   5 Old Industrial Works hoist a loading skid up the 1.5 m retaining wall as a ramp (#86)
  *   6 Mountain Approach    bridge the crevasse across the switchback road (2.6 m)
  *   7 Flower Summit        set the bucket down by the flower
  *
@@ -24,10 +24,12 @@
  * Pure module (no engine).
  */
 
+import { BEAM_HALF, SKID_HALF } from '../assets/props.ts';
 import { BARRIER_HALF } from '../assets/road-closure.ts';
 import type { RoadClosureSpec } from '../sim/hazard-road.ts';
 import { crossingFrame } from '../sim/hazards.ts';
 import type { HazardSpec } from '../sim/hazards.ts';
+import { CULVERT_PLANK0, CULVERT_PLANKS } from '../sim/lab-entities.ts';
 import { WEATHER } from '../sim/weather.ts';
 import type { WeatherZone } from '../sim/weather.ts';
 import type { WinchSpot } from '../sim/winch.ts';
@@ -97,6 +99,7 @@ import {
     yardSurfaceMaterial
 } from './timber-yard.ts';
 import { waterButt } from './water-butt.ts';
+import { hoistPieces } from './winch.ts';
 
 // ------------------------------------------------------------------------------- the route frame
 
@@ -137,16 +140,210 @@ function fromYard(p: Pose): Pose {
 /** The creek is the Timber Yard's creek, carried on across the valley. */
 const creekU = (t: number) => yardU(creekCenterZ(t + BRIDGE_X));
 const creekHW = (t: number) => creekHalfWidth(t + BRIDGE_X);
-/** The washed-out culvert on the forest road. */
-export const DITCH = { u: 40, hw: 1.2 };
-const ditchU = (t: number) => DITCH.u + 0.6 * Math.sin(0.11 * t);
-/** The gorge, with the old stone pier in the middle of the crossing. */
-export const GORGE = { u: 85, hw: 2.8, pierHalfU: 0.6, pierHalfT: 1.3 };
+/**
+ * The washed-out culvert on the forest road (#54): 3.4 m between its banks (hw), floored at `bed`,
+ * so a 3.2 m beam laid along the road on the ute's wheel lines can't reach both banks. The old
+ * culvert's headwalls are left at the road's edges as four concrete seats, one in each corner where
+ * the road meets the ditch. Each runs from `reach` (from the ditch's centre line, in u) back into
+ * its bank, and from `inner` to `outer` across the road (off its centre line over the ditch). Its
+ * top is `drop` below the road at that bank. So beams seat only there, outside the ute's wheels
+ * (UTE_TRACK_HALF 0.68), and a 0.15 m beam with a 0.1 m plank on it is flush with the road: the
+ * wheels ride on a deck across the beams.
+ *
+ * Between the headwalls each bank is capped with a concrete kerb, flush with the road, its edge
+ * square at the ditch's face (`kerb` deep, back into the bank). Along the kerb's foot, a concrete
+ * cill at the same height squares it to the road: its face `hw` - `cill` out from the culvert's middle
+ * at the road's centre line, along the road, so a deck on the headwalls (square to the road, as the
+ * beams lie) ends 5 cm short of it all across and its end planks butt against it. The wheels can't
+ * shove a loose end plank off the beams' ends then, as they did across the ditch's skewed face (a
+ * 0.04-0.16 m gap). The gap between the cills stays wider than a beam is long.
+ */
+export const DITCH = {
+    u: 40,
+    hw: 1.7,
+    /** The banks' edges are cut sharp (0.1 m, not 0.3). */
+    lip: 0.1,
+    /**
+     * Scenery keeps clear of the culvert as it did before it was widened (#54: 1.2 m), so the
+     * forest's trees and rocks (one random stream, drawn as each is placed) stand where they stood.
+     */
+    clearHw: 1.2,
+    bed: CREEK_BED_Y,
+    seat: { reach: 1.2, inner: 0.88, outer: 1.38, drop: 0.25 },
+    kerb: 0.4,
+    cill: 0.05
+} as const;
+/** The culvert's centre line (u) at t. */
+export const ditchU = (t: number) => DITCH.u + 0.6 * Math.sin(0.11 * t);
+/** The road's centre line (t) over the culvert: its headwalls and kerbs are set out from it. */
+export const CULVERT_T = roadT(DITCH.u);
+/** The road's height at a bank of the culvert (bank -1 near, 1 far), past its edge. */
+const culvertRoad = (bank: number, t: number) => heightUT(ditchU(t) + bank * (DITCH.hw + DITCH.kerb + 0.1), t);
+
+/**
+ * The culvert's four seats (DITCH.seat), as boxes in the route frame: centre (u, t), half extents
+ * along u and t, and the top's height. Each runs 0.1 m into its bank (so it meets the bank's face
+ * wherever the ditch's line puts it).
+ */
+export function culvertSeats(): {
+    u: number;
+    t: number;
+    hu: number;
+    ht: number;
+    top: number;
+    bank: number;
+    side: number;
+}[] {
+    const S = DITCH.seat;
+    const out = [];
+    for (const bank of [-1, 1])
+        for (const side of [-1, 1]) {
+            const t = CULVERT_T + (side * (S.inner + S.outer)) / 2;
+            const c = ditchU(t);
+            const u0 = c + bank * S.reach;
+            const u1 = c + bank * (DITCH.hw + 0.1);
+            out.push({
+                u: (u0 + u1) / 2,
+                t,
+                hu: Math.abs(u1 - u0) / 2,
+                ht: (S.outer - S.inner) / 2,
+                top: culvertRoad(bank, t) - S.drop,
+                bank,
+                side
+            });
+        }
+    return out;
+}
+
+/**
+ * The culvert's two kerbs (DITCH.kerb), between the headwalls: centre (u, t), half extents, the
+ * top's height (the road's), and the yaw (about the vertical, in the route frame) that keeps the
+ * edge on the ditch's face as its line wanders.
+ */
+export function culvertKerbs(): {
+    u: number;
+    t: number;
+    hu: number;
+    ht: number;
+    top: number;
+    yaw: number;
+    bank: number;
+}[] {
+    const t = CULVERT_T;
+    const slope = (ditchU(t + 0.5) - ditchU(t - 0.5)) / 1;
+    return [-1, 1].map((bank) => ({
+        u: ditchU(t) + bank * (DITCH.hw + DITCH.kerb / 2),
+        t,
+        hu: DITCH.kerb / 2,
+        ht: DITCH.seat.inner,
+        top: culvertRoad(bank, t),
+        yaw: Math.atan(slope),
+        bank
+    }));
+}
+
+/**
+ * The culvert's two cills (DITCH.cill), square to the road along the kerbs' feet: centre (u, t), half
+ * extents (`hu` along the road, `ht` across it) and the top's height (the kerb's). Each reaches back
+ * past the kerb's skewed face all across, so the kerb and cill are one block.
+ */
+export function culvertCills(): { u: number; t: number; hu: number; ht: number; top: number; bank: number }[] {
+    const t = CULVERT_T;
+    const back = 0.15;
+    return culvertKerbs().map((k) => ({
+        u: ditchU(t) + k.bank * (DITCH.hw - DITCH.cill + back / 2),
+        t,
+        hu: back / 2,
+        ht: DITCH.seat.inner,
+        top: k.top,
+        bank: k.bank
+    }));
+}
+
+/**
+ * The gorge, with the old stone pier in the middle of the crossing (#54): 3.85 m from each rim to
+ * the pier, more than a 3.2 m beam reaches, and beyond a sprint jump (nothing to land on: the pier is
+ * a 0.3 m wall top).
+ * Each rim has a stone cap `capDeep` back from its edge: a cantilever 2.4 m out (to meet a beam laid
+ * across the pier, 1.45 m out over each span) rests its whole 0.8 m back end on it, 1.2 m in from the
+ * cap's back (a beaver with the bucket, who can't jump, steps up onto the cap and then onto the beam:
+ * a beam end hanging over the ground is one step too high).
+ * The pier is narrow, and it and its cap take no nails (`anchor: false`), so that loose timber can't
+ * cross: three loose beams (one across the pier, one from each rim resting on its ends) carried a
+ * beaver over the 1.2 m pier, and a loose beam on the 0.3 m one tips under a span resting on it. The
+ * crossings that work are built: the rims' nailed cantilevers, or a span nailed into the pier beam.
+ */
+export const GORGE = {
+    u: 85,
+    hw: 4.0,
+    pierHalfU: 0.15,
+    pierHalfT: 1.3,
+    capDeep: 2.0,
+    /** The half-width scenery is scattered clear of (its width before #54), so it stands where it stood. */
+    clearHw: 2.8
+};
 const gorgeU = (t: number) => GORGE.u + 1.2 * Math.sin(0.06 * t);
 /** The works' retaining wall: the lower yard at 3.8 m, the upper at 5.3 m. */
 export const WALL = { u: 118, low: 3.8, high: 5.3 };
-/** The crevasse across the mountain road. */
-export const CREVASSE = { u: 170, hw: 1.2, bed: -0.35 };
+/** Where the works' loading skid lies at the start (#86): its middle, in the lower yard. */
+export const WORKS_SKID = { u: 111.5, t: 4 };
+/** How far out past the wall's face the works hoist's drum hangs (m, along the road). */
+const WORKS_DRUM_OUT = -0.4;
+/** The hoist frame: its posts this far behind the drum, and either side of the skid's line (m). */
+const WORKS_HOIST_BACK = 0.9;
+const WORKS_HOIST_HALF = 1.0;
+/** The hoist operator's steps (#86): beside the hoist's lane, past the lowered hook, hops up the wall's face. */
+export const WORKS_STEPS_T = 7.6;
+const WORKS_STEP_DEPTH = 0.22;
+const WORKS_STEP_HALF_THICK = 0.04;
+/** Their treads slope out from the wall (rad): more than a bucket's friction holds, less than a beaver's climb. */
+const WORKS_STEP_SLOPE = (35 * Math.PI) / 180;
+/** The coping's top over the lower yard (m): the last step up is onto it. */
+const WORKS_COPING_TOP = WALL.high + 0.16 - WALL.low;
+/** How many treads: with the coping, one more riser than treads. */
+const WORKS_STEP_COUNT = 2;
+/** A tread's top, from its back (high, at the wall) to its front (low): its fall (m). */
+const WORKS_STEP_FALL = WORKS_STEP_DEPTH * Math.sin(WORKS_STEP_SLOPE);
+/**
+ * Every riser (m): from the yard onto the first tread's front, from a tread's back onto the next one's
+ * front, and from the last tread's back onto the coping: all the same, and well over a beaver's step
+ * (CHARACTER.stepHeight, 0.32 m), so each is a hop, and no beaver hops with the bucket.
+ */
+export const WORKS_STEP_RISER = (WORKS_COPING_TOP - WORKS_STEP_COUNT * WORKS_STEP_FALL) / (WORKS_STEP_COUNT + 1);
+/**
+ * The treads: their middles (route u), the box's middle height, and their top's heights at the front
+ * (low, away from the wall) and the back (high, at the wall).
+ */
+export const WORKS_STEPS = Array.from({ length: WORKS_STEP_COUNT }, (_, k) => {
+    const front = WALL.low + (k + 1) * WORKS_STEP_RISER + k * WORKS_STEP_FALL;
+    return {
+        u: WALL.u - 0.2 - 0.3 * (WORKS_STEP_COUNT - 1 - k),
+        y: front + WORKS_STEP_FALL / 2 - WORKS_STEP_HALF_THICK * Math.cos(WORKS_STEP_SLOPE),
+        front,
+        back: front + WORKS_STEP_FALL
+    };
+});
+/** The works winch's drum height (m): a hoist frame over the lip, so the rope lifts the skid's end. */
+const WORKS_DRUM_HEIGHT = 2.0;
+/** Where the works hoist's hook lies lowered at the start (#86): in the lower yard, by the skid's end. */
+export const WORKS_HOOK_REST = { u: WALL.u - 3.6, t: 5.2 };
+/** The works hoist cranks faster than the yard's hand winch (m/s; WINCH.windSpeed is 0.25). */
+const WORKS_WIND_SPEED = 1.0;
+/** The works hoist's stop (m of rope): wound in to it, the skid's end stands just over the wall's lip. */
+const WORKS_ROPE_STOP = 1.8;
+/**
+ * The crevasse across the mountain road (#54): 4.4 m, beyond a sprint jump (its first touch measured
+ * 4.04-4.11 m past the sharp edge), crossed on two nailed cantilevers meeting mid-gap.
+ */
+export const CREVASSE = {
+    u: 170,
+    hw: 2.2,
+    bed: -0.35,
+    /** Its edges' rounding (m): sharp rock. */
+    lip: 0.1,
+    /** The half-width scenery is scattered clear of (its width before #54), so it stands where it stood. */
+    clearHw: 1.2
+};
 const crevasseU = (t: number) => CREVASSE.u + 0.8 * Math.sin(0.07 * t);
 /** The flower on the summit. */
 export const SUMMIT_U = 202;
@@ -155,18 +352,28 @@ interface Channel {
     centre: (t: number) => number;
     hw: (t: number) => number;
     bed: number;
+    /** How far (m) the bank's edge is rounded down into it (0.3 unless given). */
+    lip?: number;
+    /** The half-width scenery is scattered clear of (hw unless given). */
+    clearHw?: number;
 }
 const CHANNELS: Channel[] = [
     { centre: creekU, hw: creekHW, bed: CREEK_BED_Y },
-    { centre: ditchU, hw: () => DITCH.hw, bed: CREEK_BED_Y },
-    { centre: gorgeU, hw: () => GORGE.hw, bed: CREEK_BED_Y },
-    { centre: crevasseU, hw: () => CREVASSE.hw, bed: CREVASSE.bed }
+    { centre: ditchU, hw: () => DITCH.hw, bed: DITCH.bed, lip: DITCH.lip, clearHw: DITCH.clearHw },
+    { centre: gorgeU, hw: () => GORGE.hw, bed: CREEK_BED_Y, clearHw: GORGE.clearHw },
+    { centre: crevasseU, hw: () => CREVASSE.hw, bed: CREVASSE.bed, lip: CREVASSE.lip, clearHw: CREVASSE.clearHw }
 ];
 
 /** Distance (in u) from (u, t) to the nearest crossing's edge (negative inside it). */
 function channelEdge(u: number, t: number): number {
     let d = Infinity;
     for (const c of CHANNELS) d = Math.min(d, Math.abs(u - c.centre(t)) - c.hw(t));
+    return d;
+}
+/** channelEdge for scattering scenery: from each crossing's clearHw. */
+function scatterEdge(u: number, t: number): number {
+    let d = Infinity;
+    for (const c of CHANNELS) d = Math.min(d, Math.abs(u - c.centre(t)) - (c.clearHw ?? c.hw(t)));
     return d;
 }
 
@@ -242,7 +449,14 @@ export const SIDE_PATHS: SidePath[] = [
 export const DETOURS = {
     creek: { t: -12, stones: [-1.05, 0.05, 1.15, 2.25], tops: [0.15, 0.2, 0.25, 0.3], half: 0.35 },
     culvert: { t: -13, from: 37.2, to: 41.6, half: 0.25, thick: 0.13 },
-    crevasse: { t: 10, boulders: [169.7, 170.5, 171.3], top: 9.22, half: 0.35 }
+    // (six boulders filling the crevasse at t 10, 0.78 m apart about its middle there: since #54 it
+    // is 4.4 m wide, and the outer two are against its walls, as #87's three were)
+    crevasse: {
+        t: 10,
+        boulders: [-1.95, -1.17, -0.39, 0.39, 1.17, 1.95].map((d) => CREVASSE.u + 0.8 * Math.sin(0.07 * 10) + d),
+        top: 9.22,
+        half: 0.35
+    }
 } as const;
 
 export const DETOUR_PATHS: SidePath[] = [
@@ -275,12 +489,14 @@ export const DETOUR_PATHS: SidePath[] = [
     {
         name: 'crevasse-boulders',
         points: [
+            // (its bends 1 m further out than #87 laid them: since #54 the crevasse is 1 m wider each
+            // side, and the legs to the boulders keep to the banks)
             [165.5, roadT(165.5) + 2.2],
-            [167.6, 8],
-            [168.6, 10],
-            [172.4, 10],
-            [173.6, 7],
-            [174.5, roadT(174.5) + 1.6]
+            [166.6, 8],
+            [167.6, 10],
+            [173.4, 10],
+            [174.4, 8],
+            [175.3, roadT(175.3) + 2.2]
         ],
         halfWidth: 0.6
     }
@@ -304,7 +520,8 @@ function heightUT(u: number, t: number, paths = true): number {
         const d = Math.abs(u - c.centre(t));
         const hw = c.hw(t);
         if (d < hw) return c.bed + 0.15 * smoothstep(0, hw * 0.8, d);
-        if (d < hw + 0.3) y = lerp(c.bed + 0.15, y, smoothstep(hw, hw + 0.3, d));
+        const lip = c.lip ?? 0.3;
+        if (d < hw + lip) y = lerp(c.bed + 0.15, y, smoothstep(hw, hw + lip, d));
     }
     return y;
 }
@@ -503,6 +720,28 @@ function valleyPieces(): StaticPiece[] {
             roll: 0.2
         })
     );
+    // the old headwalls: a concrete seat in each corner where the road meets the ditch (DITCH.seat)
+    for (const seat of culvertSeats())
+        P.push(
+            piece(
+                'culvert-seat',
+                // (a piece's local x runs along t in the route frame, its z along u)
+                boxS(seat.ht, (seat.top - DITCH.bed) / 2, seat.hu),
+                seat.u,
+                (seat.top + DITCH.bed) / 2,
+                seat.t,
+                concrete
+            )
+        );
+    // ...and the kerbs between them, square to the ditch's face (0.6 m deep into the bank)
+    for (const k of culvertKerbs())
+        P.push(
+            piece('culvert-kerb', boxS(k.ht, 0.3, k.hu), k.u, k.top - 0.3, k.t, concrete, {
+                yaw: k.yaw
+            })
+        );
+    for (const c of culvertCills())
+        P.push(piece('culvert-cill', boxS(c.ht, 0.3, c.hu), c.u, c.top - 0.3, c.t, concrete));
     for (const side of [-1, 1]) {
         P.push(
             piece(
@@ -546,8 +785,8 @@ function valleyPieces(): StaticPiece[] {
     // ---- 4: the gorge, its stone pier and a waterfall from the works' outfall
     const gu = GORGE.u;
     const rim = WALL.low;
-    P.push(
-        piece(
+    P.push({
+        ...piece(
             'gorge-pier',
             boxS(GORGE.pierHalfT, (rim - CREEK_BED_Y) / 2, GORGE.pierHalfU),
             gu,
@@ -555,19 +794,37 @@ function valleyPieces(): StaticPiece[] {
             0,
             stone(11),
             { priority: 3 }
-        )
-    );
-    P.push(
-        piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
+        ),
+        anchor: false
+    });
+    P.push({
+        ...piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
             priority: 3
+        }),
+        anchor: false
+    });
+    for (const side of [-1, 1]) {
+        const eu = gu + side * (GORGE.hw + GORGE.capDeep / 2);
+        P.push(
+            piece('gorge-cap', boxS(1.4, 0.06, GORGE.capDeep / 2), eu, rim + 0.06, 0, stone(15 + side), {
+                priority: 3
+            })
+        );
+    }
+    // the beam pile's two bearers, sunk into the hillside (GORGE_PILE)
+    for (const t of GORGE_PILE.ends)
+        P.push(
+            piece('pile-bearer', boxS(0.08, 0.25, GORGE_PILE.half), GORGE_PILE.u, GORGE_PILE.top - 0.25, t, darkTimber)
+        );
+    // the old trestle's remains hanging off the far rim, nearly upright against its wall, the top just
+    // under the rim (set out from GORGE.hw: left where it was for the old width, it hung in mid-air in
+    // the widened gorge, and a loose beam laid from the pier rested on it; hung slantwise from the
+    // rim, it still caught one 0.35 m short of the wall)
+    P.push(
+        piece('trestle-snapped', boxS(0.1, 0.1, 1.3), gu + GORGE.hw - 0.14, rim - 1.4, 0.8, darkTimber, {
+            pitch: 1.45
         })
     );
-    for (const side of [-1, 1]) {
-        const eu = gu + side * (GORGE.hw + 0.25);
-        P.push(piece('gorge-cap', boxS(1.4, 0.06, 0.25), eu, rim + 0.06, 0, stone(15 + side), { priority: 3 }));
-    }
-    // the old trestle's remains hanging off the far rim
-    P.push(piece('trestle-snapped', boxS(0.1, 0.1, 1.3), gu + 2.3, rim - 1.0, 0.8, darkTimber, { pitch: 0.9 }));
     P.push(piece('trestle-leg', boxS(0.09, 2.0, 0.09), gu - 1.6, 0.5, -1.5, darkTimber, { roll: 0.35 }));
     // the outfall: a concrete pipe end in the far wall, and the water falling from it
     const { u: wu, t: wt } = waterfallSpot();
@@ -607,6 +864,26 @@ function valleyPieces(): StaticPiece[] {
     // ---- 5: the old industrial works
     // the retaining wall's concrete coping along the road, and a fallen ramp's rubble (low)
     P.push(piece('wall-coping', boxS(13, 0.08, 0.3), WALL.u + 0.2, WALL.high + 0.08, 0, concrete, { priority: 3 }));
+    // the works winch (#86), set back from the wall's lip in the upper yard, its rope down to the skid
+    P.push(...hoistPieces(WORKS_WINCH, WORKS_HOIST_BACK, WORKS_HOIST_HALF));
+    // the hoist operator's iron steps up the wall (#86), off to the side: a beaver hops them
+    // empty-handed (each is a hop, and no beaver hops with the bucket); their treads slope out, so a
+    // bucket set on one slides off (no lifting it from the top, as the old crate stair allowed)
+    for (const [k, step] of WORKS_STEPS.entries())
+        P.push(
+            piece(
+                `works-step-${k}`,
+                boxS(0.35, WORKS_STEP_HALF_THICK, WORKS_STEP_DEPTH / 2),
+                step.u,
+                step.y,
+                WORKS_STEPS_T,
+                solid(M.Steel, 1),
+                {
+                    pitch: WORKS_STEP_SLOPE,
+                    priority: 3
+                }
+            )
+        );
     for (const [ru, rtt, s] of [
         [WALL.u - 0.9, -3.2, 0.25],
         [WALL.u - 1.5, 2.4, 0.2],
@@ -729,28 +1006,22 @@ function valleyPieces(): StaticPiece[] {
     // ---- 6: the mountain road and the crevasse
     const vu = CREVASSE.u;
     const vt = roadT(vu);
-    for (const side of [-1, 1]) {
-        P.push(
-            piece(
-                'crevasse-post',
-                boxS(0.06, 0.55, 0.06),
-                vu - side * 1.9,
-                groundUT(vu - side * 1.9, vt - 1.9) + 0.55,
-                vt - 1.9,
-                solid(M.HiVis, 0)
-            )
-        );
-        P.push(
-            piece(
-                'crevasse-post',
-                boxS(0.06, 0.55, 0.06),
-                vu - side * 1.9,
-                groundUT(vu - side * 1.9, vt + 1.9) + 0.55,
-                vt + 1.9,
-                solid(M.HiVis, 0)
-            )
-        );
-    }
+    // hi-vis posts at the crevasse's corners, 0.7 m back from its edges (set out from CREVASSE.hw: at
+    // the old 1.9 m they stood inside the widened crevasse, on its floor)
+    for (const side of [-1, 1])
+        for (const dt of [-1.9, 1.9]) {
+            const pu = crevasseU(vt + dt) - side * (CREVASSE.hw + 0.7);
+            P.push(
+                piece(
+                    'crevasse-post',
+                    boxS(0.06, 0.55, 0.06),
+                    pu,
+                    groundUT(pu, vt + dt) + 0.55,
+                    vt + dt,
+                    solid(M.HiVis, 0)
+                )
+            );
+        }
     // the road's edge posts on the way up
     for (let u = 146; u < 190; u += 6) {
         if (Math.abs(u - vu) < 4) continue;
@@ -835,6 +1106,7 @@ function valleyPieces(): StaticPiece[] {
     P.push(...signpost(192, -2.6, 6));
     P.push(...landmarkPieces());
     P.push(...detourPieces());
+    P.push(...icePieces());
     // ---- water tanks (Epic 7): where the spare buckets of the works and the summit road wait
     for (const b of valleyButts()) P.push(...b.pieces);
     return P;
@@ -850,6 +1122,72 @@ export const LANDMARKS = {
     lookout: { u: 58, t: 24 },
     mast: { u: 184, t: -26 }
 };
+
+/**
+ * Ice on the mountain road's two climbing pitches (Epic 9, #86): its own list, clear of the
+ * crevasse's channel (CHANNELS) and of the bench between the pitches. `half` is across the road.
+ */
+export const ICE = {
+    patches: [
+        { from: 150, to: 162 },
+        { from: 179, to: 188 }
+    ],
+    half: 1.6,
+    /** Slab length along the road, its thickness, and how far it sits into the road. */
+    step: 0.5,
+    thick: 0.06,
+    sunk: 0.03
+} as const;
+
+const iceField: MaterialField = (x, y, z) => voxel(M.Splash, latticeShade(x, y, z, 0.3, 17) & 3);
+
+/** Whether a route-frame point is on one of the ice patches (across the road's middle). */
+export function onIcePatch(u: number, t: number): boolean {
+    return ICE.patches.some((p) => u >= p.from && u <= p.to) && Math.abs(t - roadT(u)) <= ICE.half;
+}
+
+/** The ground's normal where (x, z) is on an ice patch (LevelDef.iceAt), or null. */
+function valleyIceAt(x: number, z: number): { x: number; y: number; z: number } | null {
+    if (!onIcePatch(routeU(x, z), routeT(x, z))) return null;
+    const e = 0.1;
+    const gx = (valleyHeight(x + e, z) - valleyHeight(x - e, z)) / (2 * e);
+    const gz = (valleyHeight(x, z + e) - valleyHeight(x, z - e)) / (2 * e);
+    const k = 1 / Math.hypot(gx, 1, gz);
+    return { x: -gx * k, y: k, z: -gz * k };
+}
+
+/** The ice patches as short slabs following the road up the pitches, tagged `ice`. */
+function icePieces(): StaticPiece[] {
+    const P: StaticPiece[] = [];
+    for (const patch of ICE.patches)
+        for (let u0 = patch.from; u0 < patch.to - 1e-6; u0 += ICE.step) {
+            const u1 = Math.min(u0 + ICE.step, patch.to);
+            const um = (u0 + u1) / 2;
+            // (lined up with the route frame, not the winding road: the road's height depends on u
+            // alone, so a slab pitched along u lies flat on it whichever way the road turns)
+            const tm = roadT(um);
+            const y0 = floorY(u0, tm);
+            const y1 = floorY(u1, tm);
+            const pitch = Math.atan2(y1 - y0, u1 - u0);
+            const len = Math.hypot(u1 - u0, y1 - y0);
+            // across: the road's half width, plus how far its middle moves over the slab's length
+            const drift = Math.abs(roadT(u1) - roadT(u0)) / 2;
+            P.push({
+                ...piece(
+                    'road-ice',
+                    boxS(ICE.half + drift, ICE.thick / 2, len / 2 + 0.01),
+                    um,
+                    (y0 + y1) / 2 + (ICE.thick / 2 - ICE.sunk) / Math.cos(pitch),
+                    tm,
+                    iceField,
+                    // (drawn only: the slipping is the beavers' grip, LevelDef.iceAt)
+                    { pitch, collide: false }
+                ),
+                ice: true
+            });
+        }
+    return P;
+}
 
 /** The foot detours' stepping pieces (DETOURS), each tagged with what players call it. */
 function detourPieces(): StaticPiece[] {
@@ -1010,7 +1348,7 @@ function inBounds(x: number, z: number, m: number): boolean {
 function clearSpot(u: number, t: number, r: number): boolean {
     const a = Math.abs(t - roadT(u));
     if (a < 3.4 + r * 0.6) return false;
-    if (channelEdge(u, t) < 1.4 + r * 0.5) return false;
+    if (scatterEdge(u, t) < 1.4 + r * 0.5) return false;
     if (yardBlend(u, t) > 0.02) return false;
     if (worksWeight(u, a) > 0.02) return false;
     if (Math.abs(u - WALL.u) < 2.5) return false;
@@ -1030,6 +1368,25 @@ const STAGING: [number, number][] = [
     [108, -4],
     [160, roadT(160) + 4.4]
 ];
+
+/**
+ * The gorge's beam pile rests on two timber bearers (#89, #54): laid straight on the hillside, a
+ * 3.2 m beam lies across the terrain's 0.2 m collision cells, rocks on a ridge between them (0.3 rad/s)
+ * and creeps, and so never sleeps; three of the four did, the whole run. Each bearer runs along the
+ * road under one end of the beams, its top level (a little above the highest ground under it), so
+ * the beams lie on two flat faces. `top` is the bearers' top.
+ */
+const GORGE_PILE = (() => {
+    const [gu, gt] = STAGING[1];
+    const from = gu - 0.95;
+    const to = gu + 0.9;
+    const ends = [-1, 1].map((side) => gt + side * (BEAM_HALF.x - 0.45));
+    let high = -Infinity;
+    for (const t of ends)
+        for (let u = from; u <= to + 1e-9; u += 0.1)
+            for (const dt of [-0.1, 0, 0.1]) high = Math.max(high, groundUT(u, t + dt));
+    return { u: (from + to) / 2, half: (to - from) / 2, ends, top: high + 0.04 };
+})();
 
 function scene(seed: number): Scene {
     const cached = scenes.get(seed);
@@ -1098,7 +1455,7 @@ function scene(seed: number): Scene {
         const t = -90 + r() * 180;
         const side = r() < 0.5 ? -1 : 1;
         const u = ditch
-            ? ditchU(t) + side * (DITCH.hw + 0.3 + r() * 0.7)
+            ? ditchU(t) + side * (DITCH.clearHw + 0.3 + r() * 0.7)
             : creekU(t) + side * (creekHW(t) + 0.35 + r() * 0.8);
         if (Math.abs(t - roadT(u)) < 2.4 || yardBlend(u, t) > 0.3) continue;
         const w = routeToWorld(u, t);
@@ -1110,7 +1467,7 @@ function scene(seed: number): Scene {
         const summit = n % 3 === 0;
         const u = summit ? SUMMIT_U - 14 + r() * 26 : 6 + r() * 76;
         const t = summit ? across(14, 2.8) : roadT(u) + across(30, 2.2);
-        if (Math.abs(t - roadT(u)) < 1.9 || channelEdge(u, t) < 0.6 || nearestPath(SIDE_PATHS, u, t, 1.6)) continue;
+        if (Math.abs(t - roadT(u)) < 1.9 || scatterEdge(u, t) < 0.6 || nearestPath(SIDE_PATHS, u, t, 1.6)) continue;
         const w = routeToWorld(u, t);
         if (!inBounds(w.x, w.z, 1)) continue;
         const kind = r() < 0.3 ? 2 : 0;
@@ -1235,6 +1592,27 @@ function atUT(u: number, t: number, lift: number, yaw = 0, pitch = 0, roll = 0):
 const VALLEY_WINCH: WinchSpot = (() => {
     const w = yardToWorld(YARD_WINCH.x, YARD_WINCH.z);
     return { x: w.x, z: w.z, y: YARD_WINCH.y, yaw: YARD_WINCH.yaw + ROUTE_YAW };
+})();
+
+/**
+ * The works winch (#86): on the upper yard, set back from the retaining wall's lip in line with the
+ * loading skid below, its drum's axle across the road. Cranked, it hauls the skid's end up the wall
+ * and over the coping, and the skid leans there as a ramp.
+ */
+export const WORKS_WINCH: WinchSpot = (() => {
+    const w = routeToWorld(WALL.u - WORKS_DRUM_OUT, WORKS_SKID.t);
+    const r = routeToWorld(WORKS_HOOK_REST.u, WORKS_HOOK_REST.t);
+    return {
+        x: w.x,
+        z: w.z,
+        y: WALL.high,
+        yaw: ROUTE_YAW,
+        drumHeight: WORKS_DRUM_HEIGHT,
+        // (the owner's pace ruling: the hook starts lowered into the lower yard, and it cranks faster)
+        hookRest: { x: r.x, y: WALL.low + 0.05, z: r.z },
+        windSpeed: WORKS_WIND_SPEED,
+        minLength: WORKS_ROPE_STOP
+    };
 })();
 
 /** The Timber Yard's logging stand and sawmill, where the yard is (area 1). */
@@ -1366,24 +1744,39 @@ export const VALLEY_ROAD_CLOSURE: RoadClosureSpec = (() => {
 })();
 
 /** How many of each prop the Valley uses (sim/lab-entities.ts sizes its pools from these). */
-export const VALLEY_PROPS = { planks: 12, beams: 12, crates: 6 };
+export const VALLEY_PROPS = { planks: 12, beams: 12, crates: 0, culvertPlanks: CULVERT_PLANKS };
 
 function valleyProps(): PropPlacement[] {
     const P: PropPlacement[] = yardProps().map((p) => ({ name: p.name, pose: fromYard(p.pose) }));
     // forest road: three long beams at the log dump, side by side (long axis across the road)
     const [lu, lt] = STAGING[0];
     for (let n = 0; n < 3; n++) P.push({ name: `beam-${2 + n}`, pose: atUT(lu - 0.45 + n * 0.45, lt, 0.08, 0, FLAT) });
+    // ...and the culvert's deck planks beside them (CULVERT_PLANKS), in two stacks down the road from
+    // them (up the road a beam carried off the dump swings through, turning to go)
+    for (let n = 0; n < CULVERT_PLANKS; n++) {
+        const stack = n % 2;
+        const level = Math.floor(n / 2);
+        P.push({
+            name: `extra-plank-${CULVERT_PLANK0 + n}`,
+            pose: atUT(lu - 1.4 - stack * 0.4, lt, 0.06 + level * 0.105, 0, FLAT)
+        });
+    }
     // the gorge: four beams and four planks on a pile before the edge
     const [gu, gt] = STAGING[1];
-    for (let n = 0; n < 4; n++) P.push({ name: `beam-${5 + n}`, pose: atUT(gu - 0.7 + n * 0.45, gt, 0.08, 0, FLAT) });
+    // (on the pile's bearers, GORGE_PILE)
+    for (let n = 0; n < 4; n++) {
+        const u = gu - 0.7 + n * 0.45;
+        P.push({
+            name: `beam-${5 + n}`,
+            pose: atUT(u, gt, GORGE_PILE.top + BEAM_HALF.z + 0.01 - groundUT(u, gt), 0, FLAT)
+        });
+    }
     for (let n = 0; n < 4; n++)
         P.push({ name: `extra-plank-${5 + n}`, pose: atUT(gu - 3, gt + 0.4, 0.06 + n * 0.105, 0, FLAT) });
     // the road closure's barrier (hidden until the closure sets it across the road)
     P.push({ name: 'barrier', pose: VALLEY_ROAD_CLOSURE.barrier });
-    // the works: six crates in the lower yard
-    const [cu, ct] = STAGING[2];
-    for (let n = 0; n < 6; n++)
-        P.push({ name: `crate-${n}`, pose: atUT(cu + (n % 3) * 0.7, ct + Math.floor(n / 3) * 0.8, 0.26, n * 0.3) });
+    // the works' loading skid (#86), flat in the lower yard, along the road, for the works winch
+    P.push({ name: 'skid', pose: atUT(WORKS_SKID.u, WORKS_SKID.t, SKID_HALF.y + 0.01, Math.PI / 2) });
     // the mountain: three beams and three planks
     const [mu, mt] = STAGING[3];
     for (let n = 0; n < 3; n++) P.push({ name: `beam-${9 + n}`, pose: atUT(mu - 0.45 + n * 0.45, mt, 0.08, 0, FLAT) });
@@ -1476,7 +1869,7 @@ export const VALLEY_STAGES: LevelStage[] = [
     },
     {
         name: 'Old Industrial Works',
-        objective: 'Stack crates up the wall: set the bucket on one, lift it from the top',
+        objective: 'Winch the skid up the wall, carry the bucket up the ramp',
         goal: square(CHECKPOINTS[4].u, CHECKPOINTS[4].t, 3),
         start: restart(96, 1),
         bucket: bucketAt(96, 1.8),
@@ -1699,6 +2092,7 @@ export const valleyLevel: LevelDef = {
     water: { y: CREEK_WATER_Y, cx: 0, cz: 0, halfX: 112, halfZ: 112, drawMaxY: YARD_Y - 0.02 },
     sounds: { waterfalls: [valleyWaterfall()] },
     terrainHeight: valleyHeight,
+    iceAt: valleyIceAt,
     layout: valleyLayout,
     build: buildValley,
     stream: {
@@ -1723,7 +2117,7 @@ export const valleyLevel: LevelDef = {
     },
     props: valleyProps(),
     forestry: VALLEY_FORESTRY,
-    winch: VALLEY_WINCH,
+    winches: [VALLEY_WINCH, WORKS_WINCH],
     hazards: { ...VALLEY_HAZARDS, roadClosure: VALLEY_ROAD_CLOSURE },
     rules: {
         objective: 'Bring water to the flower on the summit',
