@@ -21,8 +21,9 @@
         "cams": [[5.6, 4.85, 0, -0.5]]
     },
     {
-        "name": "valley-wind",
-        "q": "?level=valley&t=6&noui&view=orbit",
-        "cams": [[-61, 2.5, 70, -66.5, 0.8, 65.9]]
+        "name": "valley-wind-fp",
+        "q": "?level=valley&t=0.01&noui",
+        "fp": true,
+        "cams": [[-66.5, 65.9, 0, -0.25]]
     }
 ]
