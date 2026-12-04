@@ -45,9 +45,9 @@ import {
     CREVASSE_AT,
     CULVERT,
     GORGE_AT,
-    crevasseByInput,
-    gorgeByInput,
+    crevasseTwoCantilevers,
     gapsAt,
+    gorgeByInput,
     layBeam,
     ut,
     walkUpRoad
@@ -280,7 +280,6 @@ describe('release playthroughs, solo, by input', () => {
         s.fpActive = true;
         const p = new Player(s);
         p.step({}, 30);
-        const byName = (n: string) => s.entities.find((e) => e.name === n)!;
         const stage = () => s.progress.step;
         const at = (u: number, t: number) => routeToWorld(u, t);
         const go = (w: { x: number; z: number }, what: string, near = 0.3, speed = 0.6) => {
@@ -361,7 +360,25 @@ describe('release playthroughs, solo, by input', () => {
             p.lookAt(ahead.x, s.player.y + EYE_HEIGHT, ahead.z, 30);
         };
         /** Sets the bucket down, then steps back, aside and past it (walking on would knock it over). */
+        /** Set-downs where the bucket was still swinging when the wait ran out (logged, not failed). */
+        const unsettled: string[] = [];
         const setDown = () => {
+            // stood still until the bucket hangs still (tilted under 10 degrees, turning slower than 0.3
+            // rad/s), 3 s at most: set down mid-swing, it tips a few degrees further and spills
+            const bb = s.physics.bodies.get(s.bucket.id)!.body;
+            const still = () => {
+                const q = bb.rotation();
+                const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+                const w = bb.angvel();
+                return Math.acos(Math.min(1, upY)) < (10 * Math.PI) / 180 && Math.hypot(w.x, w.y, w.z) < 0.3;
+            };
+            let waited = 0;
+            for (; waited < 180 && !still(); waited++) p.step();
+            if (!still()) {
+                const l = `${VALLEY_STAGES[stage()]?.name ?? 'the summit'}: the bucket still swinging after 3 s, set down anyway`;
+                unsettled.push(l);
+                trace?.(l);
+            } else trace?.(`set down after ${waited} ticks' wait for the bucket to hang still`);
             p.step({ grab: true });
             p.step({}, 150);
             const b = ut(s.bucket.pose.p);
@@ -380,7 +397,9 @@ describe('release playthroughs, solo, by input', () => {
                 const k = Math.max(0, Math.min(1, (Math.abs(u - cu) - half) / 4));
                 return Number.isNaN(cu) ? roadT(u) : mid + (roadT(u) - mid) * k;
             };
-            const n = walkUpRoad(p, to, lane, { moveZ: 0.6 });
+            // (easing in over the last 1.2 m: stopped dead, the bucket swings)
+            const n0 = walkUpRoad(p, to - 1.2, lane, { moveZ: 0.6 });
+            const n = n0 < 0 ? n0 : walkUpRoad(p, to, lane, { moveZ: 0.3 });
             expect(
                 n,
                 `up the road to u ${to}: at ${JSON.stringify(ut(s.player))} y ${s.player.y.toFixed(2)}, ${s.water.volume.toFixed(2)} L, falls ${s.progress.falls}, held ${s.physics.heldIdOf(0)}; beams ${s.entities
@@ -512,26 +531,26 @@ describe('release playthroughs, solo, by input', () => {
         p.pitch = a.pitch;
         done(4);
 
-        // 5 Mountain Approach: the crevasse alone from the near side, as Epic 5 means it (D2): beam-9
-        // held out and nailed as a cantilever, beam-10 let down from its tip onto the far rim, and
-        // nailed into the tip (crevasseByInput)
-        const cv = crevasseByInput(p, 3, trace);
+        // 5 Mountain Approach: the crevasse as Epic 5 designed it (D2), alone, by input
+        // (crevasseTwoCantilevers): a cantilever off the near rim, 4 nails spread; beam-10 carried round
+        // over the boulders to the far bank and laid as a cantilever off the far rim, 4 nails spread;
+        // their tips meet in the middle
+        const cv = crevasseTwoCantilevers(p, trace);
         built.push(...cv.lines);
-        expect(cv.nearNails, `the near cantilever's nails (${cv.refusals.join(', ')})`).toBe(3);
-        expect(cv.farNails, `the far beam's nails into its tip (${cv.refusals.join(', ')})`).toBe(3);
-        const tip = ut(byName('beam-9').pose.p).u + BEAM_HALF.x;
-        const fb = ut(byName('beam-10').pose.p).u;
-        expect(fb - BEAM_HALF.x, `${cv.lines[1]}: on the near beam's tip`).toBeLessThan(tip - 0.15);
-        expect(fb + BEAM_HALF.x, `${cv.lines[1]}: on the far rim`).toBeGreaterThan(CREVASSE_AT.far + 0.15);
+        expect(cv.nails, `the two cantilevers' nails (${cv.refusals.join(', ')})`).toEqual({ near: 4, far: 4 });
+        expect(Math.abs(cv.tips.far - cv.tips.near), `the tips meet (${cv.lines.at(-2)})`).toBeLessThan(0.1);
+        const cracks = () => s.events.filter((e) => e.kind === 'break' || e.kind === 'creak').length;
         pickUp();
-        // (the cantilever's back end lies 0.19-0.22 m over the rim, pivoting on the edge's lip: the
-        // bucket goes up onto it at this walk on the controller's step-up, 0.26 m with the bucket, #180)
+        // (the near cantilever's back end lies 0.19-0.22 m over the rim, pivoting on the edge's lip:
+        // the bucket goes up onto it at this walk on the controller's step-up, 0.26 m with the bucket, #180)
         walkRoad(CREVASSE_AT.near - 3, CREVASSE.u, cv.t);
         // lined up on the beams' line (0.2 m wide) before stepping on
         go(at(CREVASSE_AT.near - 2.2, cv.t), 'lined up on the crevasse bridge', 0.06, 0.4);
         const over = at(CREVASSE_AT.far + 2, cv.t);
         p.lookAt(over.x, s.player.y + EYE_HEIGHT, over.z, 30);
+        const before = cracks();
         walkRoad(CHECKPOINTS[5].u, CREVASSE.u, cv.t);
+        expect(cracks() - before, 'no creak or break with the bucket on the crevasse bridge').toBe(0);
         setDown();
         done(5);
 
@@ -558,7 +577,7 @@ describe('release playthroughs, solo, by input', () => {
             `Flower Summit ${((s.tick - from) / 60).toFixed(0)} s, carried ${carried.toFixed(1)} L, poured ${s.water.poured.toFixed(1)} L`
         );
         console.info(
-            `the Valley, one run, ${(s.tick / 60).toFixed(0)} s of game time: ${log.join('; ')}; falls ${s.progress.falls}; ${s.events.filter((e) => e.kind === 'hazard').length} hazard warnings on the way\n  ${built.join('\n  ')}`
+            `the Valley, one run, ${(s.tick / 60).toFixed(0)} s of game time: ${log.join('; ')}; falls ${s.progress.falls}; ${s.events.filter((e) => e.kind === 'hazard').length} hazard warnings on the way; set down still swinging: ${unsettled.length ? unsettled.join(', ') : 'none'}\n  ${built.join('\n  ')}`
         );
         expect(s.progress.falls).toBe(0);
     }, 1_800_000);

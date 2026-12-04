@@ -8,6 +8,7 @@ import { expect } from 'vitest';
 import { BEAM_HALF } from '../../src/assets/props.ts';
 import {
     CREVASSE,
+    DETOURS,
     DITCH,
     GORGE,
     ROUTE_YAW,
@@ -440,6 +441,50 @@ export function nailAt(
     return { nails: s.joints.graph.nailCount - start, refusals };
 }
 
+/** By input: walks the line `t` to u, facing up the road (backing where it is behind), looking down at `pitch`. */
+export function standOn(pl: Player, u: number, t: number, pitch: number, dir = 1): void {
+    ease(pl, yawUT(dir, 0), pitch, 20);
+    for (let i = 0; i < 360 && Math.abs(ut(pl.p).u - u) > 0.04; i++)
+        pl.step({
+            moveZ: Math.max(-0.3, Math.min(0.3, dir * (u - ut(pl.p).u) * 1.5)),
+            moveX: Math.max(-0.2, Math.min(0.2, dir * (t - ut(pl.p).t) * 1.5))
+        });
+    pl.step({}, 20);
+}
+
+/**
+ * By input: nails a cantilever laid along the road (its back end on the rim, reaching +u) to the rock
+ * with 4 nails half a metre apart, `first` already in (the blow that let go of it). From behind its
+ * back end, looking steeply down, by that end; then from on it, looking back down, 0.5-0.6 m in from
+ * that end. (One connection takes 4 nails and holds a turn by their spread, breaking.ts: 3 close
+ * together tear out of the stone under a beaver carrying a beam or the bucket at the tip.)
+ */
+export function nailCantilever(
+    pl: Player,
+    name: string,
+    t: number,
+    first: number,
+    /** The way it reaches out over the gap: +1 up the road (from the near rim), -1 down it (the far). */
+    dir = 1
+): { nails: number; refusals: string[] } {
+    const e = pl.s.entities.find((x) => x.name === name)!;
+    const back = ut(e.pose.p).u - dir * BEAM_HALF.x;
+    const at = (k: number) => back + dir * k;
+    const pts = (ks: number[]) =>
+        ks.flatMap(
+            (k) =>
+                [
+                    [at(k), t + 0.05],
+                    [at(k), t - 0.05]
+                ] as [number, number][]
+        );
+    standOn(pl, at(-0.3), t, -1.2, dir);
+    const a = nailAt(pl, e.id, pts([0.06, 0.12]), Math.max(0, 2 - first));
+    standOn(pl, at(0.85), t, -1.2, dir);
+    const b = nailAt(pl, e.id, pts([0.6, 0.54, 0.48]), 4 - first - a.nails);
+    return { nails: a.nails + b.nails, refusals: [...a.refusals, ...b.refusals] };
+}
+
 /** The crevasse's edges (u) and road line (t) where its bridge goes. */
 export const CREVASSE_AT = (() => {
     const t = roadT(CREVASSE.u);
@@ -605,16 +650,6 @@ export function gorgeByInput(
             `gorge ${what}: player u ${ut(pl.p).u.toFixed(2)} y ${pl.p.y.toFixed(2)}, falls ${s.progress.falls}, ${near} at u ${ut(nb).u.toFixed(2)} y ${nb.y.toFixed(2)}, ${pier} at u ${uOf(pier).toFixed(2)} y ${s.entities.find((x) => x.name === pier)!.pose.p.y.toFixed(2)}`
         );
     };
-    /** Stands on the line `t` at u, facing up the road, looking down at `pitch`. */
-    const standAt = (u: number, t: number, pitch: number) => {
-        ease(pl, yawUT(1, 0), pitch, 20);
-        for (let i = 0; i < 360 && Math.abs(ut(pl.p).u - u) > 0.04; i++)
-            pl.step({
-                moveZ: Math.max(-0.3, Math.min(0.3, (u - ut(pl.p).u) * 1.5)),
-                moveX: Math.max(-0.2, Math.min(0.2, (t - ut(pl.p).t) * 1.5))
-            });
-        pl.step({}, 20);
-    };
     // 1 the near cantilever, 2.55 m out (0.65 m of it on the rim)
     const b6 = layBeam(pl, near, [G.near, G.far], G.t, trace, G.near - 3.5, {
         mid: G.near + 2.55 - BEAM_HALF.x,
@@ -627,41 +662,15 @@ export function gorgeByInput(
     const first = s.joints.graph.nailCount - n0;
     refusals.push(first ? 'none' : 'first blow refused');
     pl.step({}, 10);
-    // (stood on its back end where it was held: back off it onto the rim, just behind that end, and
-    // nail it by that end, looking steeply down; then from on it, out over the edge, looking back down,
-    // the rest by the edge. One connection takes 4 nails, and holds a turn by their spread: half a
-    // metre apart, it carries a beaver with a beam out at its tip.)
-    const back = uOf(near) - BEAM_HALF.x;
-    standAt(back - 0.3, b6.t, -1.2);
-    const r6 = nailAt(
-        pl,
-        id(near),
-        [
-            [back + 0.06, b6.t + 0.05],
-            [back + 0.06, b6.t - 0.05],
-            [back + 0.12, b6.t + 0.05],
-            [back + 0.12, b6.t - 0.05]
-        ],
-        Math.max(0, 2 - first)
-    );
-    standAt(G.near + 0.15, b6.t, -1.2);
-    const r6b = nailAt(
-        pl,
-        id(near),
-        [
-            [G.near - 0.08, b6.t + 0.05],
-            [G.near - 0.08, b6.t - 0.05],
-            [G.near - 0.14, b6.t + 0.05],
-            [G.near - 0.14, b6.t - 0.05],
-            [G.near - 0.2, b6.t + 0.05],
-            [G.near - 0.2, b6.t - 0.05]
-        ],
-        4 - first - r6.nails
-    );
-    refusals.push(...r6.refusals, ...r6b.refusals);
-    const nearNails = first + r6.nails + r6b.nails;
+    // (stood on its back end where it was held: off it onto the rim, and 4 nails in all, half a metre
+    // apart: it carries a beaver with a beam out at its tip)
+    const r6 = nailCantilever(pl, near, b6.t, first);
+    refusals.push(...r6.refusals);
+    const nearNails = first + r6.nails;
     const tip = uOf(near) + BEAM_HALF.x;
-    log(`${near}: ${nearNails} nails, ${(G.near - back).toFixed(2)} m on the rim, its tip at u ${tip.toFixed(2)}`);
+    log(
+        `${near}: ${nearNails} nails, ${(G.near - (tip - 2 * BEAM_HALF.x)).toFixed(2)} m on the rim, its tip at u ${tip.toFixed(2)}`
+    );
     where('near beam nailed');
     pl.step({}, 30);
     // 2 the pier beam, carried out along it and let down across the pier, its near end 0.3 m onto the
@@ -670,7 +679,7 @@ export function gorgeByInput(
     log(b5.line);
     where('pier beam let down');
     const o5 = (tip + uOf(pier) - BEAM_HALF.x) / 2;
-    standAt(o5 - 0.35, b6.t, -1.0);
+    standOn(pl, o5 - 0.35, b6.t, -1.0);
     where('stood to nail the pier beam');
     const r5 = nailAt(
         pl,
@@ -691,7 +700,7 @@ export function gorgeByInput(
     );
     // and to the pier, from on it just short of the pier, looking steeply down (out past the pier a
     // beaver with a beam turns it about the pier, and its end lifts off the tip)
-    standAt(G.gu - 0.45, b5.t, -1.2);
+    standOn(pl, G.gu - 0.45, b5.t, -1.2);
     const rp = nailAt(
         pl,
         id(pier),
@@ -717,7 +726,7 @@ export function gorgeByInput(
     log(b7.line);
     where('far beam laid');
     const o = (pend + uOf(far) - BEAM_HALF.x) / 2;
-    standAt(o - 0.35, b5.t, -1.0);
+    standOn(pl, o - 0.35, b5.t, -1.0);
     const r7 = nailAt(
         pl,
         id(far),
@@ -745,5 +754,181 @@ export function gorgeByInput(
         lines,
         nails: { near: nearNails, pier: r5.nails, toPier: rp.nails, far: r7.nails },
         refusals
+    };
+}
+
+/**
+ * The crevasse as designed (#54 D2), by input, alone: a nailed cantilever from each rim, their tips
+ * meeting in the middle (Epic 5's option 0). beam-9 off the near rim as crevasseByInput lays it, 4
+ * nails spread; beam-10 carried round by the boulders (DETOURS.crevasse) to the far bank, set down,
+ * taken again by its far end facing back over the gap, pushed out off the far rim to meet beam-9's
+ * tip, and nailed there, 4 spread. Then back round by the boulders to the near side.
+ */
+export function crevasseTwoCantilevers(
+    pl: Player,
+    trace?: (line: string) => void
+): {
+    t: number;
+    lines: string[];
+    nails: { near: number; far: number };
+    tips: { near: number; far: number };
+    carryTicks: number;
+    refusals: string[];
+} {
+    const s = pl.s;
+    const C = CREVASSE_AT;
+    const lines: string[] = [];
+    const log = (l: string) => {
+        lines.push(l);
+        trace?.(l);
+    };
+    const ent = (n: string) => s.entities.find((x) => x.name === n)!;
+    const mid = (C.near + C.far) / 2;
+    const path = DETOURS.crevasse.t;
+    // 1 beam-9, its tip at the middle
+    const b9 = layBeam(pl, 'beam-9', [C.near, C.far], C.t, trace, C.near - 3.5, {
+        mid: mid - BEAM_HALF.x,
+        lower: -1.48,
+        keep: true
+    });
+    log(b9.line);
+    const n0 = s.joints.graph.nailCount;
+    pl.step({ action: ACTION_NAIL });
+    const first = s.joints.graph.nailCount - n0;
+    pl.step({}, 10);
+    const r9 = nailCantilever(pl, 'beam-9', b9.t, first, 1);
+    const near = first + r9.nails;
+    log(`beam-9: ${near} nails, its tip at u ${(ut(ent('beam-9').pose.p).u + BEAM_HALF.x).toFixed(2)}`);
+    // 2 beam-10 carried round: taken by its end, along the boulders' line (t) over the crevasse
+    const e = ent('beam-10');
+    const held = () => s.physics.heldIdOf(pl.slot) === e.id;
+    const square = (dir: number) => {
+        for (let n = 0; n < 6 && Math.abs(axisUT(s, e.id).t) > 0.02; n++) {
+            const a = axisUT(s, e.id);
+            const me = ut(pl.p);
+            const c = ut(e.pose.p);
+            const sg = a.u * (c.u - me.u) + a.t * (c.t - me.t) < 0 ? -1 : 1;
+            const d = yawUT(dir, 0) - yawUT(a.u * sg, a.t * sg);
+            ease(pl, pl.yaw + Math.atan2(Math.sin(d), Math.cos(d)), pl.pitch, 30);
+            pl.step({}, 10);
+        }
+    };
+    /** Takes it by the end `pick` chooses (of its two ends, route frame), then turns to point it `dir` along the road. */
+    const take = (pick: (a: { u: number; t: number }, b: { u: number; t: number }) => number, dir: number) => {
+        const c = ut(e.pose.p);
+        const ax = axisUT(s, e.id);
+        const k = pick({ u: c.u + ax.u, t: c.t + ax.t }, { u: c.u - ax.u, t: c.t - ax.t });
+        const end = (d: number) => routeToWorld(c.u + k * ax.u * d, c.t + k * ax.t * d);
+        const st = end(2.4);
+        pl.walkTo(st.x, st.z, 0.1, 3000, 0.6);
+        const g = end(1.35);
+        pl.lookAt(g.x, e.pose.p.y + 0.07, g.z, 30);
+        pl.step({}, 5);
+        pl.step({ grab: true });
+        ease(pl, pl.yaw, CARRY_VIEW_PITCH, 40);
+        ease(pl, yawUT(dir, 0), CARRY_VIEW_PITCH, 120);
+        square(dir);
+        return held();
+    };
+    // (the end nearer the boulders' line)
+    const t0 = s.tick;
+    expect(
+        take((a, b) => (Math.abs(a.t - path) < Math.abs(b.t - path) ? 1 : -1), 1),
+        'beam-10 taken'
+    ).toBe(true);
+    trace?.(`beam-10: taken at ${JSON.stringify(ut(pl.p))}, beam ${JSON.stringify(ut(e.pose.p))}`);
+    const to = C.far + 1.3;
+    for (let i = 0; i < 60 * 120 && held() && ut(pl.p).u < to; i++) {
+        const me = ut(pl.p);
+        // (turning slowly: a beam held by its end lags a quick turn)
+        pl.yaw += Math.max(
+            -0.01,
+            Math.min(0.01, Math.atan2(Math.sin(yawUT(1, 0) - pl.yaw), Math.cos(yawUT(1, 0) - pl.yaw)))
+        );
+        pl.step({ moveZ: 0.6, moveX: Math.max(-0.4, Math.min(0.4, (path - me.t) * 1.5)) });
+        if (i % 120 === 0)
+            trace?.(`beam-10:   round, player ${JSON.stringify(me)} y ${pl.p.y.toFixed(2)}, held ${held()}`);
+    }
+    const over = held() && ut(pl.p).u >= to;
+    log(
+        `beam-10: carried round by the boulders: ${over ? 'over' : 'NOT over'}, player ${JSON.stringify(ut(pl.p))}, ${s.tick - t0} ticks, falls ${s.progress.falls}`
+    );
+    expect(over, 'beam-10 carried over by the boulders').toBe(true);
+    // along the far bank to beam-9's line, still pointing away from the gap (sidestepping)
+    for (let i = 0; i < 60 * 60 && held() && Math.abs(ut(pl.p).t - b9.t) > 0.05; i++) {
+        const me = ut(pl.p);
+        pl.yaw += Math.max(
+            -0.01,
+            Math.min(0.01, Math.atan2(Math.sin(yawUT(1, 0) - pl.yaw), Math.cos(yawUT(1, 0) - pl.yaw)))
+        );
+        pl.step({
+            moveZ: Math.max(-0.2, Math.min(0.2, (to - me.u) * 1.5)),
+            moveX: Math.max(-0.4, Math.min(0.4, (b9.t - me.t) * 1.5))
+        });
+    }
+    log(
+        `beam-10: along the far bank to the line: player ${JSON.stringify(ut(pl.p))}, held ${held()}, beam ${JSON.stringify(ut(e.pose.p))}`
+    );
+    expect(held(), 'beam-10 still held on the line').toBe(true);
+    // set down there, then taken again by its far (+u) end, pointing back over the gap
+    ease(pl, pl.yaw, -0.7, 30);
+    pl.step({ grab: true });
+    pl.step({}, 60);
+    expect(
+        take((a, b) => (a.u > b.u ? 1 : -1), -1),
+        'beam-10 taken again by its far end'
+    ).toBe(true);
+    log(`beam-10: taken again, player ${JSON.stringify(ut(pl.p))}, beam ${JSON.stringify(ut(e.pose.p))}`);
+    square(-1);
+    const want = mid + BEAM_HALF.x;
+    for (let i = 0; i < 60 * 30 && held() && ut(e.pose.p).u > want && ut(pl.p).u > C.far + 0.35; i++)
+        pl.step({ moveZ: 0.3, moveX: Math.max(-0.15, Math.min(0.15, -(b9.t - ut(e.pose.p).t))) });
+    ease(pl, pl.yaw, -1.48, 40);
+    pl.step({}, 20);
+    square(-1);
+    for (let i = 0; i < 600 && held(); i++) {
+        const du = ut(e.pose.p).u - want;
+        const dt = b9.t - ut(e.pose.p).t;
+        if (Math.abs(du) < 0.04 && Math.abs(dt) < 0.03) break;
+        const room = ut(pl.p).u - (C.far + 0.2);
+        const stepIn = Math.abs(du) >= 0.04 && (du < 0 || room > 0);
+        pl.step({
+            moveZ: stepIn ? Math.max(-0.25, Math.min(0.25, du * 1.5)) : 0,
+            reach: Math.abs(du) < 0.04 || stepIn ? 0 : Math.max(-0.05, Math.min(0.05, du * 0.5)),
+            moveX: Math.abs(dt) < 0.03 ? 0 : Math.max(-0.3, Math.min(0.3, -dt * 2))
+        });
+    }
+    pl.step({}, 20);
+    log(
+        `beam-10: held off the far rim at u ${ut(e.pose.p).u.toFixed(2)} (want ${want.toFixed(2)}), t ${ut(e.pose.p).t.toFixed(2)}, held ${held()}`
+    );
+    const n1 = s.joints.graph.nailCount;
+    pl.step({ action: ACTION_NAIL });
+    const first10 = s.joints.graph.nailCount - n1;
+    pl.step({}, 10);
+    const r10 = nailCantilever(pl, 'beam-10', ut(e.pose.p).t, first10, -1);
+    const far = first10 + r10.nails;
+    const tip9 = ut(ent('beam-9').pose.p).u + BEAM_HALF.x;
+    const tip10 = ut(e.pose.p).u - BEAM_HALF.x;
+    log(
+        `beam-10: ${far} nails, its tip at u ${tip10.toFixed(2)} (beam-9's at ${tip9.toFixed(2)}: ${(tip9 - tip10).toFixed(2)} m overlap)`
+    );
+    const carryTicks = s.tick - t0;
+    // back round by the boulders to the near side
+    const back = routeToWorld(C.far + 3, path);
+    pl.walkTo(back.x, back.z, 0.3, 3000, 0.6);
+    for (let i = 0; i < 60 * 60 && ut(pl.p).u > C.near - 3; i++) {
+        const me = ut(pl.p);
+        pl.yaw = yawUT(-1, 0);
+        pl.step({ moveZ: 0.6, moveX: Math.max(-0.4, Math.min(0.4, -(path - me.t) * 1.5)) });
+    }
+    log(`back round: player ${JSON.stringify(ut(pl.p))}, falls ${s.progress.falls}`);
+    return {
+        t: ut(ent('beam-9').pose.p).t,
+        lines,
+        nails: { near, far },
+        tips: { near: tip9, far: tip10 },
+        carryTicks,
+        refusals: [...r9.refusals, ...r10.refusals]
     };
 }
