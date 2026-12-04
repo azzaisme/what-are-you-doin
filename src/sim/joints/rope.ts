@@ -151,7 +151,6 @@ export class RopeSystem {
     private readonly list = new Map<number, Rope>();
     private readonly knotList = new Map<number, Knot>();
     private nextId = 1;
-    private nextKnot = 0;
     private readonly snapped: RopeEvent[] = [];
     /** Newton iterations over the last step's knot solves (for tests and the cost row). */
     knotIterations = 0;
@@ -196,7 +195,9 @@ export class RopeSystem {
         if (joined + 1 > ROPE.maxGroupKnots) return -1;
         const [p, q] = this.ends(r);
         const s = ropeSag(Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z), r.length);
-        const k = this.nextKnot++;
+        // the lowest free id: knot ids stay below ROPE.maxKnots (they go on the wire)
+        let k = 0;
+        while (this.knotList.has(k)) k++;
         const knot: Knot = {
             id: k,
             p: {

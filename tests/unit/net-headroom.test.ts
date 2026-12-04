@@ -36,9 +36,11 @@ import {
 import { MemoryHub } from '../../src/net/transport.ts';
 import { VICTORY_LIMITS } from '../../src/net/victory-wire.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
-import { NAIL } from '../../src/sim/joints/graph.ts';
+import { GROUND, NAIL } from '../../src/sim/joints/graph.ts';
+import { ROPE } from '../../src/sim/joints/rope.ts';
 import { LabSim, MAX_PLAYERS } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
+import { PLAYER_ROPE, packRopeHud } from '../../src/sim/rope-tool.ts';
 import { ANIM_MAX, SnapshotRing } from '../../src/sim/snapshots.ts';
 import { pose } from '../../src/voxels/math.ts';
 
@@ -115,6 +117,24 @@ function nailEverything(sim: LabSim): number {
     }
     return nails;
 }
+
+/**
+ * ROPE.maxTotal player ropes (64): cables slung ground to ground across the map at its widest
+ * points, eight of them knotted once (each knot makes the cable two). The rope list at its largest.
+ */
+function ropeEverything(sim: LabSim): number {
+    const far = (k: number) => ({ x: -110 + k * 0.5, y: 30 + k * 0.01, z: 110 - k * 0.25 });
+    let k = 0;
+    while (sim.ropeTool.count() < ROPE.maxTotal) {
+        const id = sim.ropes.tie(GROUND, far(k), GROUND, { ...far(k), x: far(k).x + 20 }, 21, PLAYER_ROPE);
+        if (k < 8 && sim.ropeTool.count() + 1 <= ROPE.maxTotal) sim.ropes.tieOnto(id, 0.37);
+        k++;
+    }
+    return sim.ropeTool.count();
+}
+
+/** A rope prompt as wide as one gets on the wire: a refusal, another, and 25 m out. */
+const WIDEST_ROPE_HUD = packRopeHud({ tap: 'too-short', hold: 'not-player-rope', out: ROPE.maxLength });
 
 /** Every entity visible and moving (on the wire: a few mm and every animation channel). */
 function allMoving(sim: LabSim, k: number): void {
@@ -246,6 +266,82 @@ describe('host state size (NET_PROTOCOL 6)', { timeout: 60_000 }, () => {
         );
         expect(worst).toBeLessThanOrEqual(PRESENCE_LIMIT);
         expect(longestWait).toBeLessThanOrEqual(2);
+    });
+
+    it('the same with the rope cap reached (#176): 64 player ropes (8 knots) no guest acknowledges, every player’s rope prompt at its widest; ropes share the nails’ room', async () => {
+        const { hub, sim, hs } = await valleyHost();
+        const nails = nailEverything(sim);
+        const ropes = ropeEverything(sim);
+        let worst = 0;
+        let worstChars = 0;
+        const lastSeen = new Map<number, number>();
+        let longestWait = 0;
+        let snaps = 0;
+        let ropeRecords = 0;
+        for (let k = 0; k < 300; k++) {
+            sim.step(neutralCommand(k));
+            allMoving(sim, k);
+            sim.events.push({ tick: sim.tick, kind: 'hazard', text: LONG_MESSAGE });
+            hs.afterStep(() => ({
+                held: 999,
+                target: 999,
+                shared: true,
+                driving: false,
+                seat: 1,
+                nail: 12,
+                nailAt: { x: -123.45, y: 12.34, z: 123.45 },
+                rope: WIDEST_ROPE_HUD
+            }));
+            if (sim.tick % 3 !== 0) continue;
+            snaps++;
+            const st = hostState(hub, 'room-ue-size');
+            const json = JSON.stringify(st);
+            worst = Math.max(worst, utf8Bytes(json));
+            worstChars = Math.max(worstChars, json.length);
+            ropeRecords += (hs as unknown as { nailSync: { last: { ropes: number } } }).nailSync.last.ropes;
+            for (const i of listed(fromBase64Chunks(st.s as string[]))) {
+                if (snaps > 2) longestWait = Math.max(longestWait, snaps - (lastSeen.get(i) ?? 0));
+                lastSeen.set(i, snaps);
+            }
+        }
+        expect(nails).toBe(NAIL.maxTotal);
+        expect(ropes).toBe(ROPE.maxTotal);
+        expect(lastSeen.size).toBe(sim.entities.length);
+        console.info(
+            `worst case with ${ropes} player ropes (${sim.ropes.knotCount} knots) and ${nails} nails, all ${sim.entities.length} entities moving: ${worst} UTF-8 bytes (${worstChars} characters); longest wait ${longestWait} snapshots; ${ropeRecords} rope records listed over ${snaps} snapshots`
+        );
+        expect(worst).toBeLessThanOrEqual(PRESENCE_LIMIT);
+        expect(longestWait).toBeLessThanOrEqual(2);
+        // the ropes are streamed all the same (in the nails' share: stalest first)
+        expect(ropeRecords).toBeGreaterThanOrEqual(ropes);
+    });
+
+    it('a guest joining a built Valley (160 nails, 64 ropes, everything moving) has every rope and nail within half a second', async () => {
+        const hub = new MemoryHub();
+        const sim = new LabSim({ level: valleyLevel });
+        sim.step(neutralCommand(0));
+        sim.fpActive = true;
+        const nails = nailEverything(sim);
+        const ropes = ropeEverything(sim);
+        const hs = await HostSession.start(hub.transport('host'), sim, 'valley', 'join');
+        const ad = (await import('../../src/net/session.ts')).listGames(hub.channel('lobby', 'watcher'))[0];
+        const guest = await GuestSession.join(hub.transport('late'), new LabSim({ level: valleyLevel }), ad);
+        let snaps = 0;
+        let allAt = -1;
+        for (let k = 0; k < 120 && allAt < 0; k++) {
+            sim.step(neutralCommand(k));
+            allMoving(sim, k);
+            hs.afterStep((slot) => sim.interactionIds(slot));
+            if (sim.tick % 3 !== 0) continue;
+            snaps++;
+            if (guest.ropes.length === ropes && guest.nails.length === nails) allAt = snaps;
+        }
+        console.info(
+            `a late joiner had all ${ropes} ropes and ${nails} nails after ${allAt} snapshots (${(allAt * 3 * 1000) / 60} ms)`
+        );
+        expect(allAt).toBeGreaterThan(0);
+        expect(allAt).toBeLessThanOrEqual(10);
+        hs.stop();
     });
 
     it('normal play (the Valley, the host walking, seven guests seated and acknowledging) is far under it', async () => {
