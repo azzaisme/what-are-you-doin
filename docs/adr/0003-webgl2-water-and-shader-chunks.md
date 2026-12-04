@@ -20,3 +20,16 @@ Status: accepted (Epic 1) · Date: 2026-11-19
 
 Moving to WebGPU needs WGSL versions of the two chunks. The water is the one smooth surface
 exception, as listed in the design doc §3.3.
+
+## Addendum (2026-12-04, #24): the water's cameras share the sun's shadows
+
+PlayCanvas renders a directional light's shadow cascades once per camera that renders a layer the
+light lights, so the Water script's reflection and refraction cameras drew the sun's cascades again
+each: about half of the Valley's draw calls on High. `src/render/water-shadows.ts` takes those
+cameras out of the shadow culler's per-camera list and gives them the cascades of the camera they
+mirror. It hooks engine internals (`renderer.culler.collectDirectionalShadowLights` and
+`cameraDirShadowLights`, `Light.getRenderData`, the Water instance's `_reflectionEntity` and
+`_refractionEntity`) and is pinned to engine 2.24.x: on another version, or with an internal
+missing, it logs once and keeps the engine default. **An engine upgrade must re-verify the hook**
+(the unit test `tests/unit/water-shadows.test.ts` fails on a new minor version until it is), then
+move `ENGINE_MINOR`. `?planarShadows=engine` keeps the engine default, for debugging.

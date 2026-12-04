@@ -58,8 +58,6 @@ import type { NetTransport } from './net/transport.ts';
 import { PLAYTEST_STORAGE_KEY, PlaytestLog } from './playtest/telemetry.ts';
 import { FogDome } from './render/fog-dome.ts';
 import { NailMarkers } from './render/nail-markers.ts';
-import { installPlanarShadows } from './render/planar-shadows.ts';
-import type { PlanarShadowMode } from './render/planar-shadows.ts';
 import { ReferenceRenderer } from './render/reference.ts';
 import { MAX_VIEWS, QUALITY, createLabScene } from './render/scene.ts';
 import type { Quality } from './render/scene.ts';
@@ -67,6 +65,8 @@ import { SmoothRenderer } from './render/smooth-renderer.ts';
 import { VoxelClient } from './render/voxel-pipeline.ts';
 import type { LaneSpec } from './render/voxel-pipeline.ts';
 import { VoxelRenderer } from './render/voxel-renderer.ts';
+import { shareWaterShadows } from './render/water-shadows.ts';
+import type { WaterCameras } from './render/water-shadows.ts';
 import { WinchRope } from './render/winch-rope.ts';
 import { CELEBRATION, celebrationAt } from './sim/celebration.ts';
 import { FAST_CATCHUP_STEPS, FixedStepClock, SIM_DT, SIM_HZ, VOXEL_RATES, VoxelClock } from './sim/clock.ts';
@@ -183,12 +183,10 @@ function goToLevel(id: string, extra: Record<string, string> = {}): void {
 }
 const terrainHeight = level.terrainHeight;
 const scene = await createLabScene(canvas, initialQuality, level);
-installPlanarShadows(
-    scene.app,
-    scene.camera.camera!,
-    scene.sun.light!,
-    (params.get('planarShadows') ?? 'off') as PlanarShadowMode
-);
+// the water's cameras sample the main camera's sun shadows instead of drawing their own (#24);
+// ?planarShadows=engine keeps the engine default (each camera its own), for debugging
+const waterShadows = shareWaterShadows(scene.app, [scene.water as unknown as WaterCameras], scene.sun.light!);
+if (params.get('planarShadows') === 'engine') waterShadows.enabled = false;
 const { app, camera } = scene;
 
 // ------------------------------------------------------------------------------------- voxel world
@@ -3046,6 +3044,11 @@ window.__riverLab = {
         };
     },
     dynamicHash: () => pipeline.query<number>('hash'),
+    /** The water cameras sharing the main camera's sun shadows (#24): set `on` to switch it (tests). */
+    waterShadows: (on?: boolean) => {
+        if (on !== undefined && waterShadows.installed) waterShadows.enabled = on;
+        return { installed: waterShadows.installed, enabled: waterShadows.enabled, reason: waterShadows.reason };
+    },
     /**
      * Every dynamic unit on every lattice, with the names of the objects it holds cells of
      * ('particles' for the particle cells; none for an emptied unit waiting to be freed).
