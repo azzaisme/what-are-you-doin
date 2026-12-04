@@ -1,5 +1,29 @@
 # Progress log
 
+## Release playthroughs: the whole Valley by input, every crossing built and nailed (2026-12-04, Epic 10, #105a)
+
+`tests/unit/playthrough.test.ts` plays the Valley solo from the spawn to the flower in one simulation,
+with the hazards on, by input alone. Every crossing is now built by input; nothing is placed.
+
+- **The culvert:** two long beams on its headwall seats (as before).
+- **The gorge** (`gorgeByInput`, valley-play.ts), alone from the near rim, a chain of three beams, each
+  nailed:
+    - a cantilever 2.55 m out, nailed to the rock with 4 nails half a metre apart;
+    - the pier beam, laid from its tip with its end 0.3 m onto the tip, nailed into the tip (3) and to
+      the pier (4);
+    - a beam from the pier beam's far end onto the far rim, nailed into the pier beam (3).
+    - Measured on the way there: 3 nails close together let the cantilever go under a beaver carrying
+      a beam at its tip; without the pier nails, the pier beam turns off the tip when the far beam is
+      laid. Nailed, the river's surge (#179) has nothing loose to sweep.
+- **The Works** by its winch, as Epic 9's own solo route plays it. Its actor and steps moved, unchanged,
+  from works-winch.test.ts into `tests/unit/works-play.ts`, which both tests use.
+- **The crevasse** (as before, Epic 5's way): the bucket now walks up onto the cantilever's back end
+  on the controller's step-up (#180), and nothing spills (1.23 L did before).
+- **One run:** 868 s of game time, no falls, 8.8 L poured on the flower. By stage: Timber Yard 33 s,
+  Shallow Creek 87 s, Forest Road 210 s, Gorge 216 s, Old Industrial Works 74 s (the crate stair
+  took 57 s), Mountain Approach 204 s, Flower Summit 43 s. Each stage's ceiling is 1.25 times its
+  measured time.
+
 ## The water cameras share the sun's shadows (2026-12-04, Epic 10, #24)
 
 The engine Water script renders the scene again from a reflection camera and, on High, from a refraction camera. PlayCanvas gave each of them its own sun shadow cascades, fitted to that camera, so the cascades were drawn two or three times a frame. `src/render/water-shadows.ts` now drops the water cameras from the shadow passes and has them sample the cascades of the camera they mirror. They render before that camera, so they sample its shadow map from the frame before.
