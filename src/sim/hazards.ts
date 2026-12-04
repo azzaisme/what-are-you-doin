@@ -37,6 +37,7 @@ import { GRAB } from './physics/grab.ts';
 import { applyFlood, pressStanding } from './physics/water.ts';
 import { GRAVITY } from './physics/world.ts';
 import type { PhysicsWorld } from './physics/world.ts';
+import { washUpLots } from './washup.ts';
 import { WEATHER, WeatherScheduler } from './weather.ts';
 import type { WeatherSpec } from './weather.ts';
 
@@ -588,21 +589,18 @@ export class HazardDirector {
     private washUp(h: HazardHost, f: FloodSpec): void {
         const pw = h.physics;
         const lostY = h.level.rules?.lostY ?? this.baseY;
-        const names: string[] = [];
-        let n = 0;
-        for (const id of [...this.floodTouched].sort((a, b) => a - b)) {
-            const pb = pw.bodies.get(id);
-            if (!pb) continue;
-            const p = pb.body.translation();
-            // still on the bridge, or come to rest on a bank: left where it is
-            if (p.y > lostY + 0.25) continue;
-            const spot = f.washup[n % f.washup.length];
-            n++;
-            // lying as it was stacked in the yard, one layer up for each lap of the spots
-            const layer = Math.floor((n - 1) / f.washup.length);
-            pw.place(id, { p: { x: spot.x, y: spot.y + 0.25 * layer, z: spot.z }, q: { ...pb.spawn.q } });
-            names.push(h.entities.find((e) => e.id === id)?.name.replace(/^extra-|-\d+$/g, '') ?? 'piece');
-        }
+        // (still on the bridge, or come to rest on a bank: left where it is; a nailed group together)
+        const lots = washUpLots(
+            pw,
+            this.floodTouched,
+            f.washup,
+            (y) => y <= lostY + 0.25,
+            (id) => nailedGroup(h, id)
+        );
+        const names = lots
+            .flat()
+            .map((id) => h.entities.find((e) => e.id === id)?.name.replace(/^extra-|-\d+$/g, '') ?? 'piece');
+        const n = names.length;
         this.floodTouched.clear();
         this.floodMoved += n;
         if (n > 0) {

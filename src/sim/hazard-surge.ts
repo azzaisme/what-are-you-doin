@@ -24,6 +24,8 @@
 
 import { SIM_HZ } from './clock.ts';
 import type { PhysicsWorld } from './physics/world.ts';
+import { washUpLots } from './washup.ts';
+import type { NailedGroup } from './washup.ts';
 
 export interface SurgeSpec {
     /** Over the gap at deck height, where a resting piece sets the surge off (world x, z, and y). */
@@ -98,7 +100,7 @@ export interface SurgeContext {
      * The pieces nailed together with `id` (itself included), and whether any of them is nailed to
      * the ground: a nailed group is washed up together, as it lies (default: alone, not anchored).
      */
-    group?: (id: number) => { ids: number[]; anchored: boolean };
+    group?: NailedGroup;
 }
 
 export const SURGE_TELL_TEXT =
@@ -252,39 +254,9 @@ export class SurgeHazard {
      * group together as it lies (moved, not turned: its nails stay as they were).
      */
     private washUp(c: SurgeContext): void {
-        const pw = c.physics;
-        const names: string[] = [];
-        const done = new Set<number>();
-        let n = 0;
-        for (const id of [...this.touched].sort((x, y) => x - y)) {
-            if (done.has(id)) continue;
-            const g = c.group?.(id) ?? { ids: [id], anchored: false };
-            for (const m of g.ids) done.add(m);
-            const bodies = g.ids.map((m) => pw.bodies.get(m)).filter((b) => b !== undefined);
-            if (g.anchored || bodies.length === 0 || bodies.some((b) => pw.holders(b.id) > 0)) continue;
-            // down in the gorge: all of it below the line
-            if (bodies.some((b) => b.body.translation().y > this.spec.downY)) continue;
-            const spot = this.spec.washup[n % this.spec.washup.length];
-            const layer = Math.floor(n / this.spec.washup.length);
-            n++;
-            const lead = bodies[0].body.translation();
-            const low = Math.min(...bodies.map((b) => b.body.translation().y));
-            const dx = spot.x - lead.x;
-            const dy = spot.y + 0.25 * layer - low;
-            const dz = spot.z - lead.z;
-            if (bodies.length === 1) {
-                const p = bodies[0].body.translation();
-                pw.place(bodies[0].id, { p: { x: p.x + dx, y: p.y + dy, z: p.z + dz }, q: { ...bodies[0].spawn.q } });
-            } else
-                // a nailed group: shifted as it lies (place() unfastens what it moves; these stay nailed)
-                for (const b of bodies) {
-                    const p = b.body.translation();
-                    b.body.setTranslation({ x: p.x + dx, y: p.y + dy, z: p.z + dz }, true);
-                    b.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-                    b.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-                }
-            names.push(bodies.length === 1 ? c.nameOf(bodies[0].id) : `${bodies.length} nailed pieces`);
-        }
+        const lots = washUpLots(c.physics, this.touched, this.spec.washup, (y) => y <= this.spec.downY, c.group);
+        const names = lots.map((l) => (l.length === 1 ? c.nameOf(l[0]) : `${l.length} nailed pieces`));
+        const n = lots.length;
         this.touched.clear();
         this.moved += n;
         if (n > 0) {
