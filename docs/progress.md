@@ -24,6 +24,23 @@ with the hazards on, by input alone. Every crossing is now built by input; nothi
   took 57 s), Mountain Approach 204 s, Flower Summit 43 s. Each stage's ceiling is 1.25 times its
   measured time.
 
+## The gorge rebuilt alone after a surge, and the mountain fog moved up for the ravine (2026-12-04, Epic 9, #88 follow-ups)
+
+- **A lone beaver can now rebuild the gorge after a surge, all by input.** This lifts #179's known limit, now that Epic 5's fix for how nailed laps pry (#182, ADR 0017) is in. In the one-nail layout that lost both its spans:
+    - The beaver fetches the near span from the washup and lays it from the near cap 0.25 m onto the pier beam's end.
+    - It nails it down, 4 nails into the cap at its back end and 4 into the pier beam at its tip, then walks out onto the pier beam and adds 3 nails into the pier.
+    - Back on the bank it fetches the far span, carries it out over the near span and lays it: 0.37 m onto the pier beam's far end and 0.43 m onto the far cap.
+    - All 12 nails held under the beaver carrying the 36 kg span, and the bucket was carried over with no falls.
+- **What does the holding:** the near span's own nails.
+    - With them left out (that run also left out the pier nails), the near span and pier beam ended in the gorge, the pier beam's one nail given. It likely gave before the far span was even fetched, as the beaver walked out on the lone span.
+    - With the near span nailed but no extra pier nails, it still held (9 nails). The pier nails add margin, as Epic 5 recommends.
+    - The nails need a fairly steep view (within about 35° of square). From 0.85 m behind the near span's back end every blow glanced off, so the beaver stands 0.45 m behind it. The tip nails are driven from 0.9 m short of the tip (0.69–0.85 m from each spot), because nearer, the lone span's tip end sinks under the beaver.
+- **The mountain fog starts at u 149 now (it was 138)**, past the far bank of Epic 11's planned ravine (about u 129.5–145.5), so a fog bank never hides the rope tie-offs.
+    - The fog walk test starts at u 149.5 and still walks to u 166 by the edge posts. Its in-fog check point moved from u 150 to 156.
+    - The first icy pitch (u 150–162) is still under the fog, as before.
+    - The browser weather spec's fog stop moved from u 148 to 149.5, just inside the zone. At 148 its two full-fog tests waited for fog that never came, and timed out.
+- **Tests:** `tests/unit/gorge-surge.test.ts`'s rebuild row now does the whole rebuild by input, with nothing laid as set-up but the bridge before the surge. (For the carry, the set-up also sets the bucket down on the road short of the near rim and puts the beaver back behind it, as every carry row does.) `valley-weather.test.ts` follows the fog's new start. Both pass in both tiers.
+
 ## The rope tool: tie, walk out, tie tight or slack; knots; ropes on the wire (2026-12-04, Epic 11, #176, NET_PROTOCOL 7)
 
 Players carry rope as they carry nails: **X** (D-pad left, a Rope button on touch) ties a rope's first end to a piece, anchor ground or a player rope, and it pays out as the beaver walks. A tap ties the other end tight, and a hold ties it slack at the length paid out. A hold on a player rope cuts it. With empty hands, Drop lets go of a carried rope. Design: `docs/adr/0016-rope-building-and-knots.md`.
