@@ -90,6 +90,36 @@ owner picked this as the area's only way up for the bucket, so the six crates ar
   in 4 on this machine (+6, +6, +3, +7), and the skid holds no dynamic units at either end of the
   walk. Left to #165, which reworks that test.
 
+## Particles in a render unit of their own, and out of the ground (2026-12-03, Epic 10, #161)
+
+**What changed.** Two commits, each revertable on its own.
+
+- **The particle unit (9f136ff).** `VoxelWorld.resolve()` keeps the cells the particles win (`splitCells`, object 990). The 1.6 m dynamic regions leave those cells out of their meshes but keep them solid, so the faces between a particle and its neighbour are culled as in one mesh. One unit with a fixed key (`PARTICLE_UNIT_KEY`) meshes exactly those cells, region by region (the same blocks, so the same faces), and its box is the regions they are in, sent with every mesh. Code: `src/voxels/world.ts`, `src/voxels/mesher.ts` (`CellSplit`), `src/workers/voxel-service.ts` (`meshParticles`), `src/render/voxel-renderer.ts`.
+- **Particles stay out of the ground (63fd208).** `rasterizePoints` drops a point inside a static cell, and the ground draws that cell. Each particle that came to stand in a ground cell, or left one, used to take the cell from the ground and re-mesh the ground's unit. The visible change: a leaf or snow cell sunk into the ground is not drawn.
+- **Voxels: Off** is unchanged: the smooth renderer draws its own particles, and the particle unit sits under the lattice's root with the other units, so it is hidden with them.
+
+**Measured.** The Valley at High, 640 × 360, SwiftShader, one 30 s window once the scene has settled (near tiles stable for 6 s, then 8 s more: about 90 s after the page is ready; 40 voxel frames each); "snow" is the squall zone at full strength (`weather(3)`), the windiest scene. e35914f against each commit:
+
+|                              | Units made / s | Dynamic units | Upload KB / voxel frame (static) | Triangles |
+| ---------------------------- | -------------: | ------------: | -------------------------------: | --------: |
+| Start, e35914f               |           0.59 |            98 |                            3,312 | 4,422,733 |
+| Start, the particle unit     |              0 |            55 |                    3,144 (2,782) | 4,422,732 |
+| Start, out of the ground too |              0 |            55 |                        350 (0.2) | 4,428,453 |
+| Snow, e35914f                |           4.45 |           123 |                              603 | 5,373,071 |
+| Snow, the particle unit      |              0 |            34 |                        621 (375) | 5,373,071 |
+| Snow, out of the ground too  |              0 |            34 |                          248 (0) | 5,374,789 |
+
+- The particle unit: 31 KB a voxel frame and about 620 triangles at the start, its box 32 × 3.2 × 40 m (median; largest 33.6 × 4.8 × 40); 52 KB and about 1,044 triangles in snow, 19.2 × 17.6 × 20.8 m (largest 22.4 × 17.6 × 20.8). One unit, not chunked.
+- Particles over the ground changed a static cell 1.2 times a second at the start and 0.24 in snow before the second commit; 0 after. The triangles it adds are the ground faces under those particles, drawn now.
+- `tests/e2e/render-units.spec.ts`: the idle yard made 0.16 units a second and the idling ute 0.16-0.17 (3 runs; 0.16 with the particle unit alone), against 6.84 and 7.82 at e35914f; the guard is now under 1. The Valley walk came back to its start count in 8 of 8 runs (made 150, freed 150), against 4 to 9 over before; under load the windsock alone moved the total by 2 (it spans 4 to 7 units depending on the tick a snapshot lands on), so the walk now compares the units held without live props (`LIVE_PROPS`, read with the `dynamicUnitOwners` hook) and they must come back exactly: 33 to 33 in 3 idle runs, 3 with 4 CPU burners and 2 alongside vitest. With the particles put back in the regions it fails (71 to 79, the particle-only units 39 to 47).
+- Not done: a region holding only particles is still meshed when it changes, and the empty result dropped (its faces are in the particle unit).
+
+**Pixels** (`scripts/verify-pixels.mjs`, `scripts/verify-pixels-109.json`, 8 frames):
+
+- **The particle unit**, against e35914f: shadows off, 0 pixels differ in all 8 frames. Shadows on, valley-0 55 pixels (largest by 21) and yard-0 11 (by 3), all in pixels the sun's shadow changes in either build: the particle unit's box is a shadow caster's box of its own (`--shadows … --max-fraction 0.001` passes).
+- **Out of the ground**, against the particle unit: shadows off, yard-0 9 pixels and yard-1 137; the rest 0. Most change by 1 level (8 of 9 in yard-0, 135 of 137 in yard-1); 3 change visibly (by 72, 76 and 71), the particles sunk into the ground now drawn as ground. All but one are pixels the particles draw (a capture with no particles is the mask: `compare <unit> <ground> --order <no particles>`); the one more is 1 level in one channel, 1 pixel from a particle. `docs/screenshots/render-units/particles-in-ground-yard-1.png` and `…-yard-0.png`: before, after, and a map (yellow: particle pixels; red: changed, on a particle; blue: changed elsewhere). Shadows on: 1 and 2 pixels, in shadow pixels.
+- Both commits' builds, captured twice without shadows, are identical to themselves.
+
 ## Release checks: nothing piles up over long sessions, and the grid holds in the Valley and split screen (2026-12-03, Epic 10, #105)
 
 What has to pass before a release now has a map: `docs/releasing.md`, "Release checks", lists
