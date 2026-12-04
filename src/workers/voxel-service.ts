@@ -31,6 +31,7 @@ import {
 } from '../voxels/dirty.ts';
 import type { DirtyWork } from '../voxels/dirty.ts';
 import {
+    CHUNK_BITS,
     CHUNK_COORD_LIMIT,
     CHUNK_SIZE,
     CHUNK_Y_LIMIT,
@@ -209,6 +210,8 @@ export class VoxelService {
     private readonly particleRegions = new Set<number>();
     /** The particle unit as last meshed: regions, cells, quads and box size (cells). */
     readonly particleStats = { regions: 0, cells: 0, quads: 0, size: [0, 0, 0] };
+    /** Dynamic regions meshed so far (tests: regions holding only particles are not). */
+    dynamicMeshed = 0;
     /** Whether the particle unit has been sent (an empty one is sent once, to clear it). */
     private particleUnitSent = false;
     /** Slabs split out of their column into units of their own (see collectDirty). */
@@ -1049,18 +1052,38 @@ export class VoxelService {
             const known = this.knownDynamic.has(key);
             if (!known && !work.dynamicHasContent[n]) continue; // never had content: nothing to clear
             const [x, y, z] = unpackRegion(key);
-            const unit = this.meshUnit(
-                key,
-                'dynamic',
-                x * DYNAMIC_REGION,
-                y * DYNAMIC_REGION,
-                z * DYNAMIC_REGION,
-                DYNAMIC_REGION,
-                DYNAMIC_REGION,
-                DYNAMIC_REGION,
-                null,
-                split
-            );
+            let unit: UnitMesh;
+            if (this.regionHasUnsplit(x, y, z)) {
+                this.dynamicMeshed++;
+                unit = this.meshUnit(
+                    key,
+                    'dynamic',
+                    x * DYNAMIC_REGION,
+                    y * DYNAMIC_REGION,
+                    z * DYNAMIC_REGION,
+                    DYNAMIC_REGION,
+                    DYNAMIC_REGION,
+                    DYNAMIC_REGION,
+                    null,
+                    split
+                );
+            } else {
+                // nothing here but particles (drawn by the particle unit), or nothing at all: its
+                // mesh would be empty, so it is not meshed (#161: in wind most dirty regions are
+                // only blowing leaves and snow)
+                if (!known) continue;
+                this.out.reset();
+                unit = this.packUnit(
+                    key,
+                    'dynamic',
+                    x * DYNAMIC_REGION,
+                    y * DYNAMIC_REGION,
+                    z * DYNAMIC_REGION,
+                    DYNAMIC_REGION,
+                    DYNAMIC_REGION,
+                    DYNAMIC_REGION
+                );
+            }
             if (unit.quads === 0) {
                 // emptied: this clears it on the main thread, which then drops it; forgotten here
                 // too, until something moves into it again. A region holding only particles was
@@ -1077,6 +1100,19 @@ export class VoxelService {
             this.particleUnitSent = unit.quads > 0;
         }
         return units;
+    }
+
+    /** Whether a 1.6 m region holds any dynamic cell the particles do not win (its chunks' counts). */
+    private regionHasUnsplit(x: number, y: number, z: number): boolean {
+        const lo = (v: number) => (v * DYNAMIC_REGION) >> CHUNK_BITS;
+        const hi = (v: number) => ((v + 1) * DYNAMIC_REGION - 1) >> CHUNK_BITS;
+        for (let cy = lo(y); cy <= hi(y); cy++)
+            for (let cz = lo(z); cz <= hi(z); cz++)
+                for (let cx = lo(x); cx <= hi(x); cx++) {
+                    const c = this.world.getChunk(cx, cy, cz);
+                    if (c && c.dynCount > c.splitCount) return true;
+                }
+        return false;
     }
 
     /**

@@ -26,11 +26,14 @@ import {
     valleyHeight,
     valleyLevel
 } from '../../src/levels/valley.ts';
-import { neutralCommand } from '../../src/sim/commands.ts';
+import { ACTION_NAIL, neutralCommand } from '../../src/sim/commands.ts';
+import { GROUND } from '../../src/sim/joints/graph.ts';
 import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
+import { hammerHint } from '../../src/ui/hammer-hud.ts';
 import { pose, quatRotate } from '../../src/voxels/math.ts';
 
+import { hammerAt } from './bridge-helpers.ts';
 import { ALONG_U, cantilever } from './crossing-helpers.ts';
 import { Player } from './play.ts';
 
@@ -353,6 +356,167 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
         expect(GORGE.capDeep - (2 * BEAM_HALF.x - OUT)).toBeGreaterThan(1.2 - 1e-9);
     });
 
+    /**
+     * Setup: the pier beam laid loose across the pier, and a loose beam from each rim (or only the near
+     * one, `oneSpan`) with its tip `ov` onto the pier beam's end; `nailed` of the spans (the near one
+     * first) nailed down through its tip into the pier beam, 3 nails each, by aimed blows; and
+     * `pierNails` nails (by aimed blows, before the spans are laid) through the pier beam's middle into
+     * the pier. Nothing nailed to a rim. Returns the nails that went in.
+     */
+    const stack = (s: LabSim, v: Variant, ov: number, nailed: number, oneSpan = false, pierNails = 0): number => {
+        const pb = s.entities.find((e) => e.name === 'beam-5')!;
+        const pc = routeToWorld(gu + v.along, T + v.across);
+        s.physics.place(pb.id, pose(pc.x, pierTop + BEAM_HALF.z + 0.02, pc.z, ALONG_U));
+        for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
+        let nails = 0;
+        for (let k = 0; k < 6 && nails < pierNails; k++) {
+            const y = s.physics.bodies.get(pb.id)!.body.translation().y;
+            const p = routeToWorld(gu + v.along + 0.06 * ((k >> 1) - 0.5), T + v.across + (k % 2 ? 0.05 : -0.05));
+            const before = nailCount(s);
+            hammerAt(s.joints, { x: p.x, y: y + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
+            if (nailCount(s) > before) nails++;
+        }
+        const top = Math.max(pierTop + 2 * BEAM_HALF.z, capTop) + BEAM_HALF.z + 0.03;
+        const spans = (
+            [
+                ['beam-6', -1],
+                ['beam-7', 1]
+            ] as const
+        ).slice(0, oneSpan ? 1 : 2);
+        for (const [name, dir] of spans) {
+            const c = routeToWorld(gu + v.along + dir * (2 * BEAM_HALF.x - ov), T + v.across);
+            s.physics.place(s.entities.find((x) => x.name === name)!.id, pose(c.x, top, c.z, ALONG_U));
+        }
+        for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
+        for (const [name, dir] of spans.slice(0, nailed)) {
+            const y = s.physics.bodies.get(s.entities.find((x) => x.name === name)!.id)!.body.translation().y;
+            let got = 0;
+            for (let k = 0; k < 12 && got < 3; k++) {
+                const u = gu + v.along + dir * (BEAM_HALF.x - ov + 0.07 + 0.08 * (k >> 1));
+                const p = routeToWorld(u, T + v.across + (k % 2 ? 0.05 : -0.05));
+                const before = nailCount(s);
+                hammerAt(s.joints, { x: p.x, y: y + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
+                if (nailCount(s) > before) got++;
+            }
+            nails += got;
+        }
+        for (let k = 0; k < 120 + v.wait; k++) s.step(neutralCommand(s.tick + 1));
+        return nails;
+    };
+
+    it('the other layouts: a span nailed beam-to-beam into the pier beam (a lever, 3 nails), or the pier beam nailed to the pier (1 nail), get the bucket over every variation; not loose (no nails), nor three loose beams', () => {
+        type Row = { name: string; ov: number; nailed: number; pier?: number; asserted?: boolean };
+        const rows: Row[] = [
+            { name: 'three loose beams', ov: 0.6, nailed: 0, asserted: false },
+            { name: 'three loose beams', ov: 0.7, nailed: 0, asserted: false },
+            { name: 'the lever: the near span nailed into the pier beam', ov: 0.6, nailed: 1, asserted: true },
+            { name: 'the lever’s control: the same, no nails', ov: 0.6, nailed: 0, asserted: false },
+            // reported, not judged
+            { name: 'the near span nailed into the pier beam', ov: 0.3, nailed: 1 },
+            { name: 'both spans nailed into the pier beam', ov: 0.3, nailed: 2 },
+            { name: 'both spans nailed into the pier beam', ov: 0.6, nailed: 2 },
+            // the pier takes nails (the owner's ruling): the pier beam nailed to it once, the spans loose
+            {
+                name: 'the pier beam nailed to the pier once, the spans loose',
+                ov: 0.3,
+                nailed: 0,
+                pier: 1,
+                asserted: true
+            },
+            // (reported: further onto the pier beam's ends, a loose span's back end bears less on its rim)
+            { name: 'the pier beam nailed to the pier once, the spans loose', ov: 0.6, nailed: 0, pier: 1 },
+            { name: 'the pier beam nailed to the pier once, the spans loose', ov: 0.7, nailed: 0, pier: 1 }
+        ];
+        const runs = rows.flatMap((row) =>
+            VARIANTS.map((v) => {
+                const s = valleyAt(3);
+                roadTAt = (u) => (Math.abs(u - gu) < GORGE.hw + 3 ? T + v.across : roadT(u));
+                const nails = stack(s, v, row.ov, row.nailed, false, row.pier ?? 0);
+                return { row, v, nails, r: carryOver(s, near - 3.5, path(v), far, v.speed) };
+            })
+        );
+        console.log(
+            `the gorge's other layout (tips onto the pier beam's ends; nothing nailed to a rim):\n` +
+                runs
+                    .map(
+                        ({ row, v, nails, r }) =>
+                            `  ${row.name}, ${row.ov} m onto it, ${v.name}: ${nails} nails, ${r.over ? 'over' : 'not over'}, furthest ${(r.furthest - near).toFixed(2)} m out, ${r.falls} falls`
+                    )
+                    .join('\n')
+        );
+        for (const { row, v, nails, r } of runs) {
+            if (row.asserted === undefined) continue;
+            expect(nails, `${row.name}, ${v.name}: nails`).toBe(row.nailed * 3 + (row.pier ?? 0));
+            expect(r.over, `${row.name}, ${row.ov} m, ${v.name}`).toBe(row.asserted);
+        }
+    });
+
+    it('the pier takes nails: a beaver on the pier beam, by input, aims down at it over the pier, is offered the nail, and nails it to the pier; the nail holds with the beaver on it', () => {
+        const s = valleyAt(3);
+        // setup: the designed crossing (the pier beam loose, the cantilevers nailed)
+        const pb = s.entities.find((e) => e.name === 'beam-5')!;
+        const pc = routeToWorld(gu, T);
+        s.physics.place(pb.id, pose(pc.x, pierTop + BEAM_HALF.z + 0.02, pc.z, ALONG_U));
+        expect(cantilever(s, 'beam-6', near, 1, OUT, T, capTop, 3, NAIL_FROM)).toBe(3);
+        expect(cantilever(s, 'beam-7', far, -1, OUT, T, capTop, 3, NAIL_FROM)).toBe(3);
+        for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
+        // by input: out along the near cantilever onto the pier beam, to just short of the pier
+        const st = routeToWorld(near - 2.2, T);
+        s.placePlayer(st.x, st.z, ROUTE_YAW);
+        const pl = new Player(s);
+        pl.yaw = ROUTE_YAW;
+        pl.step({}, 20);
+        for (const [u, sp] of [
+            [near - 0.3, 0.6],
+            [near + OUT - 0.3, 0.5],
+            [gu - 0.4, 0.3]
+        ] as const) {
+            const w = routeToWorld(u, T);
+            expect(pl.walkTo(w.x, w.z, 0.12, 1500, sp), `walked to ${u.toFixed(2)}`).toBe(true);
+        }
+        pl.step({}, 30);
+        expect(s.player.y, 'on the pier beam').toBeGreaterThan(pierTop + 2 * BEAM_HALF.z - 0.05);
+        // aims at the beam's top over the pier's middle
+        const y = s.physics.bodies.get(pb.id)!.body.translation().y + BEAM_HALF.z;
+        const at = routeToWorld(gu, T);
+        pl.lookAt(at.x, y, at.z, 20);
+        const ids = s.interactionIds(0);
+        const told = hammerHint(ids.nail, 'F');
+        console.log(`aiming down at the pier beam over the pier: "${told}"`);
+        expect(told).toBe('F to nail');
+        const before = nailCount(s);
+        pl.step({ action: ACTION_NAIL });
+        pl.step({}, 10);
+        expect(nailCount(s), 'one nail driven').toBe(before + 1);
+        const toPier = () =>
+            [...s.joints.graph.connections()].find((c) => [c.a, c.b].includes(pb.id) && [c.a, c.b].includes(GROUND));
+        expect(toPier()?.nails.length, 'the pier beam nailed to the stone').toBe(1);
+        // it holds: the beaver stands on it 3 s, then walks back off it
+        const p0 = s.physics.bodies.get(pb.id)!.body.translation();
+        pl.step({}, 180);
+        const p1 = s.physics.bodies.get(pb.id)!.body.translation();
+        const back = routeToWorld(near + OUT - 0.3, T);
+        expect(pl.walkTo(back.x, back.z, 0.15, 1500, 0.4), 'walked back off it').toBe(true);
+        pl.step({}, 60);
+        console.log(
+            `the nailed pier beam moved ${(100 * Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toFixed(2)} cm under the beaver in 3 s`
+        );
+        expect(toPier()?.nails.length, 'still nailed').toBe(1);
+        expect(s.events.filter((e) => e.kind === 'break').length, 'nothing broke').toBe(0);
+        expect(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toBeLessThan(0.01);
+    });
+
+    it('a loose pier beam on the 0.3 m pier tips under one span resting on its end, its weight alone (no beaver needed)', () => {
+        // (measured: before anyone steps on it, the span's own weight tips the pier beam off the pier;
+        // two spans, one on each end, balance it, and a beaver on either tips it then: the stack rows)
+        for (const v of VARIANTS) {
+            const s = valleyAt(3);
+            stack(s, v, 0.3, 0, true);
+            const pb = s.physics.bodies.get(s.entities.find((e) => e.name === 'beam-5')!.id)!.body;
+            expect(pb.translation().y, `${v.name}: the pier beam tipped off into the gorge`).toBeLessThan(pierTop - 1);
+        }
+    });
+
     it('a loose beam laid from the pier over either span, anywhere across the pier, falls in (nothing in the gorge to bear its other end)', () => {
         // setup: one beam at a time, laid along the route with its near end 0.15 m onto the pier, at t
         // across the pier's width (the snapped trestle once held one at t 0.8 over the far span)
@@ -456,7 +620,7 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
         return { first, ok: u >= lo && u <= hi && pl.p.y > minY };
     }
 
-    it('a beaver alone can get to the pier and the far rim to build: rim → pier (sprint jump), along the near cantilever and a hop to the pier, along the pier beam and a jump to the far rim: 5 of 5 each', () => {
+    it('a beaver alone, getting about the gorge: never onto the 0.3 m pier by a sprint jump; along the near cantilever onto the pier beam laid on it, 5 of 5; from the pier beam to the far rim by a jump only from over the pier (off it, the loose beam tips)', () => {
         const pierLo = gu - GORGE.pierHalfU;
         const pierHi = gu + GORGE.pierHalfU;
         const rows: string[] = [];
@@ -482,18 +646,22 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
             [2, 0.15],
             [1.5, 0.2]
         ]) {
-            // setup: the near cantilever, nailed
+            // setup: the near cantilever, nailed, and the pier beam laid loose across the pier (its end
+            // at the cantilever's tip)
             const s = valleyAt(3);
+            const pb = s.entities.find((e) => e.name === 'beam-5')!;
+            const pc = routeToWorld(gu, T);
+            s.physics.place(pb.id, pose(pc.x, pierTop + BEAM_HALF.z + 0.02, pc.z, ALONG_U));
             cantilever(s, 'beam-6', near, 1, OUT, T, capTop, 3, NAIL_FROM);
             for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
-            // walking, not sprinting: a sprint from the cantilever's tip carries on past the pier
-            const r = hop(s, near - from, near + OUT, before, pierLo, pierHi, pierTop - 0.2, false);
+            // walking, not sprinting: a sprint from the cantilever's tip carries on past the pier beam
+            const r = hop(s, near - from, near + OUT, before, gu - PIER_OUT, gu + PIER_OUT, pierTop, false);
             rows.push(
-                `cantilever → pier, walked from ${from} m back, off ${before} m short of its tip: first touch ${(r.first - near).toFixed(2)} m out ${r.ok ? 'on the pier' : 'NOT'}`
+                `cantilever → pier beam, walked from ${from} m back, off ${before} m short of its tip: first touch ${(r.first - near).toFixed(2)} m out ${r.ok ? 'on the pier beam' : 'NOT'}`
             );
             if (r.ok) hopOn++;
         }
-        let onFar = 0;
+        const onFar: boolean[] = [];
         for (const [from, before] of [
             [-0.4, 0.3],
             [-0.4, 0.15],
@@ -516,11 +684,15 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
             rows.push(
                 `pier beam → far rim, from ${from} m, off ${before} m short of its end: first touch ${(r.first - far).toFixed(2)} m past the far edge ${r.ok ? 'on the far rim' : 'NOT'}`
             );
-            if (r.ok) onFar++;
+            onFar.push(r.ok);
         }
-        console.log(`building the gorge alone:\n  ${rows.join('\n  ')}`);
-        expect(jumpOn, 'rim → pier').toBe(5);
-        expect(hopOn, 'cantilever → pier').toBe(5);
-        expect(onFar, 'pier beam → far rim').toBe(5);
+        console.log(`getting about the gorge alone:\n  ${rows.join('\n  ')}`);
+        // (the pier is 0.3 m wide since the zero-nail stack was closed: a jump's first touch, 3.5 m out,
+        // never lands on its top)
+        expect(jumpOn, 'rim → pier, by a jump').toBe(0);
+        expect(hopOn, 'cantilever → pier beam').toBe(5);
+        // (measured: from over the pier, 0 m, it lands on the far rim; from 0.4 or 1.2 m back along the
+        // loose pier beam, the beam tips under the beaver first, as a loose beam on the narrow pier does)
+        expect(onFar, 'pier beam → far rim, from -0.4, -0.4, 0, 0, -1.2 m').toEqual([false, false, true, true, false]);
     });
 });

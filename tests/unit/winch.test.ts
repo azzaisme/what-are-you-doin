@@ -225,6 +225,11 @@ describe('the hand winch (#52)', () => {
         expect(hooked).toEqual([2, 7, -90, 20, 1]);
         expect(decodeWinchRope(hooked, 10, 4)).toEqual({ index: 7, local: { x: -0.9, y: 0.2, z: 0.01 } });
         expect(decodeWinchRope([1, 2], 10, 4)).toEqual({ hand: 2 });
+        // (a hook lying lowered where its winch keeps it at the start, #86: the works hoist's)
+        expect(
+            encodeWinchRope({ from: DRUM, body: -1, local: { x: 1, y: 2, z: 3 }, player: -1, rest: true }, idx)
+        ).toEqual([3]);
+        expect(decodeWinchRope([3], 10, 4)).toEqual({ rest: true });
         for (const bad of [
             [],
             null,
@@ -233,7 +238,8 @@ describe('the hand winch (#52)', () => {
             [2, 12, 0, 0, 0],
             [2, 1, 0, 0],
             [2, 1, 0, 1e6, 0],
-            [3],
+            [3, 1],
+            [4],
             [2, 1, NaN, 0, 0]
         ])
             expect(decodeWinchRope(bad, 10, 4)).toBeNull();

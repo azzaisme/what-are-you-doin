@@ -1,5 +1,371 @@
 # Progress log
 
+## The water cameras share the sun's shadows (2026-12-04, Epic 10, #24)
+
+The engine Water script renders the scene again from a reflection camera and, on High, from a refraction camera. PlayCanvas gave each of them its own sun shadow cascades, fitted to that camera, so the cascades were drawn two or three times a frame. `src/render/water-shadows.ts` now drops the water cameras from the shadow passes and has them sample the cascades of the camera they mirror. They render before that camera, so they sample its shadow map from the frame before.
+
+- It relies on engine internals (`renderer.culler.collectDirectionalShadowLights` and its `cameraDirShadowLights` map, `Light.getRenderData`, and the Water instance's camera fields). It is pinned to PlayCanvas 2.24.x. On another minor version, or with an internal missing, it logs once and keeps the engine default. **An engine upgrade must re-verify the hook** (ADR 0003, addendum). A unit test fails on a new minor version until that is done.
+- Sharing is off with more than one view. The shadow map, its palette and cascade distances belong to the light, which draws them again for each player's camera, so the water would sample whichever view drew last. In split screen the water reflects the sky and has no refraction anyway, and the quality setting no longer turns the planar water back on there (`applyWater` now respects split screen; that was a bug before this change).
+- For a frame that begins with the light having no shadow map (a cascade count, resolution or shadow type change destroys it), the water cameras draw their own, as in the engine default, rather than sample the blank map the engine's culler makes in its place. The hook reads the map before the culler's collect, which makes it again.
+- The hook installs once at a time, and `dispose()` removes it.
+- `?planarShadows=engine` is kept as a debugging escape hatch: it switches sharing off.
+
+**Measured** (base 9871c47 against this branch, Valley, 1280×720, SwiftShader; frame times are software GL, so only the ratio means anything):
+
+| Spot       | Draws: before → after | Water cameras' shadow draws before | Frame median (ms): before → after |
+| ---------- | --------------------- | ---------------------------------- | --------------------------------- |
+| High start | 2,320 → 1,166         | 1,154 (15.0 M triangles)           | 3,040 → 1,936                     |
+| High gorge | 1,557 → 785           | 772 (13.9 M)                       | 2,170 → 1,297                     |
+| High works | 1,410 → 680           | 730 (10.3 M)                       | 1,996 → 1,344                     |
+| Low start  | 1,083 → 762           | 323 (3.4 M)                        | 1,141 → 935                       |
+| Low gorge  | 620 → 439             | 181 (3.0 M)                        | 787 → 685                         |
+| Low works  | 616 → 403             | 213 (1.6 M)                        | 641 → 573                         |
+
+The water cameras' own draws and the main camera's draws are unchanged; the main camera's shadow draws are unchanged or up to 2 more (Low start 323 → 325).
+
+**Pixel gate** (`scripts/verify-pixels-24.json`, 10 frames, including a two-player split-screen Valley): 7 frames are byte-exact. One of them is the split-screen frame, which says nothing about sharing: in split screen the water has no planar cameras. Three differ, all on the water's reflection: lab-0 by 17 pixels (at most 2 levels), lab-1 by 160 pixels (at most 4) and valley-0 by 2 pixels (at most 2). None of those pixels is outside the water: captured with the water hidden (`--no-water`), the two builds match exactly. Crops are in `docs/screenshots/water-shadows/`. A rejected prototype that gave the water cameras no shadows at all changed tens of thousands of pixels, some outside the water.
+
+**Tests:** `tests/unit/water-shadows.test.ts` covers the mapping, the fallbacks and the real engine's internals. A browser test (smoke.spec.ts, "the water cameras draw no shadow pass") counts shadow passes per camera on the real renderer: 15 for each water camera with sharing off, 0 with it on, and 15 for the main camera; with sharing on, the water cameras get the main camera's shadow render data. In two-player split screen, after the quality is set to High, the water still reflects the sky; with the planar reflection forced on, the reflection camera draws its own 15 passes and keeps its own shadow data, beside 15 for each player's camera. After a shadow resolution change in one view, the water cameras draw their own 3 passes in the next frame and none in the frame after.
+
+## Steam desktop packaging evaluated: an Electron wrapper, if the owner wants Steam (2026-12-04, Epic 10, #106)
+
+**Docs only.** `docs/adr/0015-steam-desktop-packaging.md` (status: proposed) compares Electron, Tauri and NW.js for a Steam build of the unchanged web game. It recommends Electron: one bundled Chromium on Windows, macOS and SteamOS, the engine our browser tests run, where Tauri would put the game on WebKitGTK on the Deck.
+
+- The build is served from a custom protocol, because the voxel worker is a module worker and Chromium won't run those from `file://`.
+- Input goes through the Gamepad API and a Steam Input default configuration.
+- Online play is unchanged: desktop and itch.io players can meet.
+- Steamworks comes second: the overlay is fragile from Electron, while Steam lobbies and relays would fix ADR 0012's NAT gap.
+
+**Measured:** only the web build's size, 15 MB (5.4 MB gzipped), which Electron grows to over 100 MB per platform. **Not measured:** any desktop or Steam Deck frame time; the ADR lists the Deck measurement to do first. **For the owner:** whether to go to Steam at all ($100 Steam Direct fee per app, recoupable).
+
+## The Works after its audit: steps the bucket can't climb, and the hook at the skid's end (2026-12-04, Epic 9, #86)
+
+The independent audit of the works winch found one real hole, and I fixed it. It also found two
+easy player mistakes and two weak spots in the tests.
+
+- **The hole: the bucket could go up the operator's steps without the winch.**
+    - The old steps' risers were 0.27 m, under the 0.32 m a beaver steps up without hopping.
+    - The auditor sprinted at them holding the full bucket and reached the upper yard in 370 ticks
+      with 2.24 L, and the flag counted it.
+    - **Fix:** two treads instead of three. Every riser is now **0.469 m**: from the yard onto the
+      first tread, from tread to tread, and from the last tread onto the coping. Each one needs a
+      hop, and no beaver hops with the bucket.
+    - **New guard test:** 84 runs holding the bucket. They come at the steps from −30° to +30°,
+      weaving (none, mild, strong), sprinting or walking, with and without jump presses. The
+      highest any of them got was **0.039 m** over the yard floor. None even got onto the first
+      tread, whose top is at 0.595 m.
+    - With the old step heights put back, the guard fails on its first run: the beaver got to
+      0.93 m holding the bucket.
+    - An empty-handed beaver still hops up the steps. A bucket let go over either tread still tips
+      off, empty.
+- **Hooking the skid in its middle:** the hauled skid used to lean at 57°, steeper than a beaver
+  climbs (50°), with no way to fix it short of restarting.
+    - The hook now always goes in at the skid's nearer end, wherever you aim along it.
+    - Aimed at the middle by input, it goes in 1.4 m out at the wall-side end, and the ramp comes to
+      rest at 33.9°, the same as a hook at the end.
+    - With that rule taken out, the middle-hooked skid never gets its end over the wall.
+- **Two test gaps:**
+    - _A beaver carrying one winch's hook grabs at another winch:_ the grab must go to the hook
+      they carry. In the Valley the two winches are further apart than a hook's 25 m rope reaches,
+      so this can't happen there. The test uses a copy of the Valley with a second winch set down in
+      the lower yard. The other winch hands out no second hook and isn't cranked. With the routing
+      broken, the test fails.
+    - _Restart level puts the hook back down:_ hooked and half cranked, then restarted, the hook
+      lies lowered again, no rope is out, and the skid is back where it lay. A beaver takes the
+      hook there again by input.
+    - The auditor's other surviving mutation was in `Winch.reset()`. Nothing ever called it: a
+      restart builds the winches afresh. I removed it. Breaking the restart's own path fails the new
+      test.
+- **Things the audit measured that players should know:**
+    - Two beavers gripping the skid together _can_ drag it: 3.5 m in 3 s. One can't.
+    - The ramp's angle is only the same every time when the skid is hooked at its wall-side end.
+      After a far-end hook or an early pawl lift, re-hooking the wall-side end and cranking again
+      gives 34°.
+    - Both are the auditor's numbers. I didn't add tests for them.
+- **The pace, measured again by input** (the old crate stair took 2,386 ticks):
+    - Alone: 3,704 ticks (1.55×; was 3,767). The steps take 431 ticks instead of 490.
+    - As a pair: 3,246 ticks (1.36×).
+    - Cranking: 290 ticks either way.
+- **Merged epics-part-3 at 4e1fa80 (#167):**
+    - #167's new "set down on one crate stack, it can't be taken from the other" test now builds
+      its own crate stacks, because the Valley has no crates any more. Its checks are unchanged.
+      With the ground check switched off in lab-sim, it fails ("taken from the other stack").
+    - The friction census is recounted: six crates fewer, and the skid, the hoist's seven pieces
+      and two steps more.
+
+## The Works: a winch hauls a loading skid up the wall as a ramp (2026-12-03, Epic 9, #86)
+
+The Old Industrial Works now has its own tool: a hoist on a frame over the retaining wall's lip. The
+owner picked this as the area's only way up for the bucket, so the six crates are gone.
+
+- **How it plays:**
+    - A loading skid lies in the lower yard: 130 kg, 3.2 × 1.2 m. One beaver can't drag it: pulled by
+      one grip for 3 s, it moved 0.000 m.
+    - The hoist's hook lies lowered in the lower yard, by the skid. Take it there and hook the skid's
+      end. Up on the wall, crank: the end rides up the wall's face.
+    - The hoist cranks to a stop, with the skid's end just over the lip. Lift the pawl (Q): the rope
+      runs free and the skid rests on the coping on its own, a 34° ramp. In 5 s at rest it moved less
+      than 1 cm.
+    - Beavers carry the bucket up the ramp. The character climbs slopes up to 50°.
+    - The ratchet holds while you stop cranking and walk away. At the stop, cranking on winds in
+      nothing more.
+- **The operator's way up:** three iron steps beside the hoist's lane, each a hop of 0.45 m.
+    - An empty-handed beaver hops up them.
+    - No beaver can hop while carrying the bucket, so it can't go up them.
+    - Their treads slope out at 35°. A bucket let go over any tread tips off it, upside down on the
+      yard floor and empty, so the old "set it down and lift it from the top" trick is gone.
+- **What I tried first, measured:**
+    - A low drum set back from the edge: the skid's end jammed under the coping's 0.1 m overhang at
+      the gearing's full 3.9 kN.
+    - Leaving the skid hanging on the rope: it swayed under a walking beaver, who drifted off its side.
+    - A skid 0.7 m wide was too narrow for a beaver 0.6 m across.
+    - The faster crank with no stop: how far the end overshot the lip varied, and the ramp rested
+      anywhere from 35° to 42°. At 42° a beaver with the bucket couldn't get up in time. The stop
+      makes it 34° every time.
+- **The pace (the owner's ruling):** the first version took about 3× as long as the crates had, so
+  the hook now starts lowered (no climb up first to fetch it), and the hoist cranks at 1.0 m/s
+  instead of the hand winch's 0.25. Times, by input, from the stage start, carrying the bucket to the
+  flag:
+
+| route                                                                 | ticks, first version   | ticks now   | litres at the flag |
+| --------------------------------------------------------------------- | ---------------------- | ----------- | ------------------ |
+| the old crate stair, alone (before the crates went: the fairness bar) | 2,386                  |             | 9.90               |
+| the winch, alone                                                      | 7,445 (1,168 cranking) | 3,767 (290) | 10.00              |
+| the winch, as a pair (one below, one cranking, at the same time)      | 6,525                  | 3,244       | 10.00              |
+
+- **Now 1.58× the crate time alone and 1.36× as a pair.** Alone, the ticks go on carrying the bucket
+  over to the Works and setting it down (1,066), hooking (410), the steps (490), cranking with the
+  walk to the crank (525), down the ramp and picking it up (387), up the ramp (566), and to the flag
+  (323). The tests set ceilings 25% over: 4,700 and 4,050 ticks, and 360 for the crank itself.
+- **Code:**
+    - Levels can now have several winches (`LevelDef.winches`). The Valley has the Timber Yard's and
+      the works hoist. A beaver carries one hook at a time.
+    - A winch can have a taller drum (`drumHeight`), a hook lying lowered at the start (`hookRest`),
+      its own crank speed (`windSpeed`) and a stop (`minLength`).
+    - **Online (NET_PROTOCOL 5):** the host sends every winch's rope, as a list in the level's order,
+      whenever one changes. A lowered hook goes as its own short form. Guests draw both ropes. A
+      guest of protocol 4 isn't seated. The host's state stays inside the room's 4 KiB with both
+      ropes out, each hooked into the dolly (the widest index on the wire): 4,043 UTF-8 bytes at the
+      very worst (every entity moving, 160 nails, eight players).
+    - Played online by input both ways round, a guest cranking or a guest hooking: 290 ticks of
+      cranking either way. The guest sees the works hook lying lowered, then hooked into the skid
+      while the yard rope stays on its drum, then back on the drum once the pawl is lifted.
+- **Don't stand on the skid while it's hauled:** a beaver standing on it rides up with it, and its
+  weight pins the skid's end under the coping's lip. Stepping off frees it.
+- **Tests** (`tests/unit/works-winch.test.ts`, the players' routes as per-tick scripts, so a pair
+  acts at the same time):
+    - the skid's weight;
+    - the haul by input, its peak tension (1,718 N), the ratchet, the stop and the ramp at rest;
+    - the hook lowered at the start (none at the drum meanwhile);
+    - the bucket refused by the hook;
+    - the steps both ways, by input;
+    - the solo and pair routes;
+    - determinism.
+- **Changed tests:**
+    - `valley-water-flags`: its Works test now carries the bucket up the ramp (all 10 L reach the
+      flag).
+    - Its objective test now checks the new text and no mention of crates.
+    - Its crate-stack handover test now adds its two crate stacks in its set-up, because the Valley
+      no longer places crates.
+    - The friction census: the six crates (0.7) gone; the skid, the hoist's seven pieces and the
+      three steps (0.8) added.
+- **Mutations, each failing its row:**
+    - only the first winch built;
+    - only the first rope sent to guests;
+    - the default low drum;
+    - a 25 kg skid;
+    - flat treads;
+    - the hook not lowered;
+    - no stop;
+    - the hand winch's slow crank.
+- **render-units (Epic 10):** its Valley walk failed once on this branch, 6 units over the start
+  count against its 5. It isn't the skid: the base without this change fails the same walk 3 times
+  in 4 on this machine (+6, +6, +3, +7), and the skid holds no dynamic units at either end of the
+  walk. Left to #165, which reworks that test.
+
+## Regions holding only particles are not meshed (2026-12-04, Epic 10, #161)
+
+**What changed.** `VoxelWorld` keeps, per chunk, how many of its dyn cells the particles win (`Chunk.splitCount`, updated where `resolve()` adds a cell to `splitCells` or takes one out). `VoxelService.meshDirty` skips meshing a dirty 1.6 m region whose chunks hold no other dyn cell (`regionHasUnsplit`): the particle unit draws those cells, so the region's mesh would be empty. A region the renderer never had is skipped; one it has gets an empty unit without meshing, and is hidden and freed as before.
+
+**Measured.** The Valley at High, 640 × 360, SwiftShader, settled (about 90 s after the page is ready), two 30 s windows each (40 voxel frames), a7f13fc against this change, with uncommitted timers in the world lane's worker. Per voxel frame:
+
+|                          | Regions meshed | Region meshing (ms) | World worker frame (ms) |
+| ------------------------ | -------------: | ------------------: | ----------------------: |
+| Start, a7f13fc           |     13.2, 13.5 |          3.89, 3.83 |              24.6, 22.1 |
+| Start, this change       |       5.3, 5.3 |          2.76, 2.64 |              22.4, 21.3 |
+| Snow squall, a7f13fc     |     60.4, 60.5 |           10.3, 9.6 |              23.4, 21.7 |
+| Snow squall, this change |       2.0, 2.1 |            1.9, 1.7 |              16.4, 15.8 |
+
+Triangles and dynamic units are the same in each pair. The frame times are from software rendering in this container: the ratio is what they show.
+
+- **Pixels:** byte for byte, shadows off and on, in all 9 frames of `scripts/verify-pixels-161.json`: the #109 scenes and a windy Valley frame in first person among the leaves (1,581 particle pixels against a build without particles).
+- **The counts stay right:** `VoxelWorld.checkSplit()` recomputes the split cells and every chunk's count from scratch. `tests/unit/particle-unit.test.ts` checks them after every frame through a stand tree felled, regrown and leaning under leaves, the bucket swinging through them and then removed, a long gap between voxel frames (Voxels: Off and on again), and the Valley's tiles let go and built again under 800 leaves. A level reset makes a new worker service (`voxel-worker.ts`, `init`), so its counts start at zero.
+- **Not done, measured:** the particle unit re-meshes every particle region each time. Re-meshing only the regions whose particles changed would mesh 8.1 of 30.9 regions a frame at the start (1.35 of 5.47 ms) and 59.9 of 60 in the snow squall (9.16 of 9.17 ms): a saving where leaves lie still, none in wind.
+
+## Epic 5: the character's own step-up, the same at every walking speed (2026-12-04, #54)
+
+Rapier's autostep alone lifted nothing at a stroll: on a level floor, a 0.19 m step was climbed
+only from moveZ 0.6 up, and 0.25 m or more at no speed. `PhysicsWorld.moveCharacter` now steps up
+itself (`stepUp`): the capsule is swept up, on and down onto the step's top, which must be a face it
+can stand on under its middle; its feet go up in one tick (the camera smooths it) and are held at the
+top while it walks on over the edge.
+
+- **The limits:** `CHARACTER.stepHeight` 0.32 m empty-handed, `CHARACTER.stepHeightBucket` 0.26 m
+  with the bucket (LabSim passes it), at every walking speed from a quarter of a walk up.
+- **Rapier's autostep stays on**, set each tick to the tick's limit (running with the bucket, 0.07 m
+  under it): without it, the controller stops dead against a dynamic body met at a slant (the ute, a
+  staked log) instead of sliding along it.
+- **A step taken away while it is stepped onto** (gone, or moved 5 cm) ends the step: the beaver
+  comes down at once (it had hung 0.17 m up for 42 ticks). Its feet go up no higher than the sweep
+  up cleared (a low roof). "Nailed" timber is any in at least one joint: two beams nailed only to
+  each other are footing, as a span nailed into a pier beam is.
+- **Rules from the suite:** no step-up below a quarter of a walk (a beaver shuffling into place to
+  nail popped onto a loose plank's 3 cm edge and down 220 times, and the yard gate's beam was nailed
+  with a 5.5 cm gap); no ground snap while the feet are held at a step's top (they sank 4.8 cm); and
+  onto ground, stone and nailed timber only (stepped onto cleanly, the gorge's three loose beams
+  carried the bucket 2 of 5 at 0.7 m; loose pieces are left to the controller as before).
+
+**The highest step walked up** (`step-up.test.ts`, a floor built 5 m over the yard):
+
+|                         | before          | now                     |
+| ----------------------- | --------------- | ----------------------- |
+| empty-handed, moveZ 0.3 | none (not 0.10) | **0.32**                |
+| empty-handed, sprinting | 0.39            | 0.39 (reported)         |
+| the bucket, moveZ 0.5   | 0.16            | **0.26**                |
+| the bucket, moveZ 1.0   | 0.24            | **0.26**                |
+| the bucket, sprinting   | 0.39            | **0.26** (0.27 refused) |
+
+Rapier's autostep at the bucket's limit itself let a sprint carry it up 0.33 m, onto a beam's end
+over the road by the gorge's cap (0.317 m), which the level means to refuse; 0.07 m under, 0.26.
+That margin applies only faster than a walk: at a walk it changed the yard's bucket throw, the
+goose's worst peck and the gorge's other layouts. Empty-handed it stays at the limit: 0.07 m under, the forestry gate's and the solo stringer's runs
+changed. The gorge's beam end, nailed onto the cap: the bucket sprinting is refused, empty-handed a
+walk gets on.
+
+**The crevasse cantilever with the bucket** (`crevasse-step.test.ts`, by input): built alone, the
+bucket walked onto it at moveZ 0.5 from two builder starts: the step met 0.178 m both times, on it,
+0.00 L lost. Epic 10's steeper build (0.204 m as met) is a follow-up, once its `crevasseByInput`
+merges.
+
+## Epic 5: the gorge's loose-timber shortcuts closed (2026-12-04, #54)
+
+Measuring whether one beaver could build the gorge turned up a crossing with no nails, which #167's
+controls and audits had missed: three loose beams, one across the pier and one from each rim resting
+on its ends. The pier is narrower now. (It took no nails for a while; the owner reversed that, see
+below: it takes nails like any stone.)
+
+### The level (`GORGE`, `src/levels/valley.ts`)
+
+- **The pier is 0.3 m wide along the road** (`pierHalfU` 0.15; it was 1.2 m), still 2.6 m across.
+  Each rim is 3.85 m from it: more than a beam reaches, and beyond a jump (nothing to land on).
+- **The pier and its cap take nails** like any stone. The owner's ruling ("It's a bridge building
+  game"): no surface refuses nails just to steer the build; the coming surge (#88) washes away what
+  isn't nailed. `StaticPiece.anchor`, added to refuse them, is removed (nothing else used it).
+
+### Measured (`foot-crossings.test.ts`, the five variations, the bucket carried by input)
+
+**The three loose beams** (outer tips 0.2–0.7 m onto the pier beam's ends; 0.7 is the most a beam can
+overlap and still bear on its cap), crossings out of 5 per overlap:
+
+| Pier (along the road) | 0.2     | 0.3     | 0.4                   | 0.5     | 0.6     | 0.7     |
+| --------------------- | ------- | ------- | --------------------- | ------- | ------- | ------- |
+| 1.2 m (before)        | 5/5     |         | over (1 run, as laid) |         |         |         |
+| 0.8 m                 | 0/5     | 0/5     | 5/5                   |         |         |         |
+| 0.6 m                 | 0/5     | 0/5     | 0/5                   | 0/5     | 4/5     | 2/5     |
+| **0.3 m**             | **0/5** | **0/5** | **0/5**               | **0/5** | **0/5** | **0/5** |
+
+(The far span's weight on the other end steadies a loose pier beam; only a narrow pier closes every
+overlap.)
+
+**At 0.3 m, asserted:**
+
+| Build                                                                                          | Nails | Over                                                        |
+| ---------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------- |
+| three loose beams, 0.6 and 0.7 m onto the pier beam                                            | 0     | 0/5 each                                                    |
+| a loose pier beam, one span resting on its end                                                 | 0     | it tips off under the span's weight alone, 5/5              |
+| a nail into the pier beam over the pier, by input from on it                                   | 1     | offered ("F to nail"), driven, holds (0.04 cm in 3 s on it) |
+| **the pier beam nailed to the pier once**, the spans loose, 0.3 m onto its ends                | 1     | **5/5**                                                     |
+| **the cantilevers** (3 + 3 into the rim caps), the pier beam loose                             | 6     | **5/5**                                                     |
+| **the lever:** the near span nailed down into the pier beam, 0.6 m onto it, the far span loose | 3     | **5/5**                                                     |
+| the lever's control: the same, no nails                                                        | 0     | 0/5                                                         |
+
+**Reported, not judged:** the near span nailed into the pier beam at 0.3 m onto it, 0/5; both spans
+nailed, 4/5 at 0.3 m and 3/5 at 0.6 m; the pier beam nailed to the pier once, the spans 0.6 m onto
+its ends 4/5, 0.7 m 1/5.
+
+- **Three layouts:** the cantilevers (the designed lesson; they set the nail worst case); the lever, a
+  span nailed into the pier beam so that the two balance on the pier with the span's far end on its
+  rim; and the pier beam nailed to the pier, the spans resting on its ends. Each fails without its
+  nails. Closed: the three loose beams.
+- **Mutations:** with the pier refusing nails again (`anchor: false`), the nail-holds test fails ("no
+  nail: can't nail into that"), and so does the one-nail row; with the pier back at 1.2 m, the stack crosses 4/5 at 0.6 and 0.7 m, and a lone span no longer tips the pier beam.
+- **Nails:** the worst case is unchanged, **46** of 160 (the gorge's cantilevers 6). The lever takes 3,
+  the pier beam nailed to the pier 1.
+
+### A beaver alone at the gorge
+
+- **Getting about (asserted, the same five variations as before):** never onto the 0.3 m pier by a
+  sprint jump (first touch 3.48–3.56 m out, 0/5); along the near cantilever onto a pier beam laid on
+  the pier, 5/5; from the pier beam to the far rim by a jump only from over the pier (2 of the 5
+  starts; from 0.4 or 1.2 m off it the loose beam tips under the beaver first).
+- **Building it (measured, by input from the stage start; not a test):**
+    1. **The near cantilever:** a beam from the pile, held 1.0 m from its end, carried out over the
+       near rim and lowered onto its cap while still held (lowering draws it 0.45 m in, so it is pushed
+       0.4 m further first), then nailed 3 times into the cap within 5 ticks, inside a new joint's
+       0.25 s settling: 2.4 m out, and it holds.
+    2. **The pier beam:** carried out along the cantilever and lowered across the pier. It rests on the
+       pier and on the cantilever's tip (0.19–0.25 m onto it), and the beaver doesn't fall. Nailed down
+       into the cantilever's tip (2 nails, beam to beam), it then carries the beaver out to its far end.
+    3. **The far span: blocked** in all five tries (the far beam held 0.4 to 1.2 m from its end). To rest
+       on both the pier beam's end and the far cap, the beam's back end must come down where the beaver
+       stands, and lowering draws it 0.45–0.5 m towards the beaver, whose body pushes it 0.09–0.16 m
+       sideways off the 0.2 m pier beam; let go, it falls in.
+- So one beaver can build the near half of the gorge alone, but not, by any way tried, the far span.
+
+### Tests changed
+
+- **`foot-crossings`:** the getting-about test, restated for the 0.3 m pier as measured (above); new:
+  the lever and its control and the stack (asserted) with the reported rows, the lone span tipping
+  the pier beam, and the refused nail (by input).
+- **`valley-water-flags`:**
+    - the gorge can't be jumped without a bridge any more (as the crevasse);
+    - the hand-over across a span checks the near span (the far one is its mirror; no beaver holds the
+      bucket standing on the 0.3 m pier);
+    - the set-down test places its beavers on the pier and the far rim by setup (no jump gets there).
+
+## A big celebration at the goal: the orbit, the petals, the beavers' cheer and a stats card (2026-12-04, Epic 10, #105b, NET_PROTOCOL 5)
+
+When the flower drinks (or any level's goal is reached), the run is celebrated. Everything is timed
+from game time since the goal (`src/sim/celebration.ts`), so split-screen views and online guests
+play the same moment.
+
+- **At once:** a longer fanfare (synthesised like every sound) and a burst of petals from the goal.
+- **From half a second:** every beaver raises its arms and hops, for ten seconds. Animation only
+  (the drawn body and its arms): play and physics are untouched, and the snapshots carry it.
+- **From one second:** each view leaves first person for a slow orbit of the goal (8° a second, six
+  seconds; in split screen each view from its own side). Leaves and petals shower down from round
+  the goal until five seconds. At most 200 particles in all.
+- **At three seconds, the card** (`src/ui/victory.ts`): the time, the water the flower had, falls,
+  bucket rescues, nails driven and stages, then "Everyone helped": a line for each player who
+  played, in player order, by P-number (the game has no player names yet). Never ranked. Keep
+  exploring, Play again (the host restarts; a guest waits for the host) or Choose level.
+- **Skipping:** any key, click or pad button after the first second goes straight to the card.
+- **Reduced motion** (the camera feel setting off, which a device set to reduce motion starts
+  with): no orbit and no petals; the card still comes.
+- **Online:** the host's state carries the goal tick and the run's summary (`vic`, a short list of
+  integers, each field bounded; at its largest with eight players the worst-case state is still
+  inside 4 KiB). A guest who joins after the goal gets the card at once.
+
+The flower is part of the summit's static voxels, so it doesn't change shape; the petals are its
+bloom.
+
+**What it costs** (software GL, the Valley's summit, measured in `tests/e2e/victory.spec.ts`
+once the near world has settled): the mean frame goes from 314.6 to 327.6 ms (+4 %) during the
+orbit and petals, and draw calls from 256 to 414. The orbit alone (particles off) is 256 to 309: it
+looks at the summit from round about, so other ground comes into view. The petals add the rest
+(about 105): voxel particles are drawn in the dynamic chunks they fall through, not in one unit.
+With reduced motion nothing is added (256 draw calls, 321.5 then 325.5 ms).
+
 ## Particles in a render unit of their own, and out of the ground (2026-12-03, Epic 10, #161)
 
 **What changed.** Two commits, each revertable on its own.

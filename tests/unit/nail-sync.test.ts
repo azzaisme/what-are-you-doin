@@ -170,9 +170,9 @@ class Online {
     }
 }
 
-describe('nails on the wire (NET_PROTOCOL 4)', () => {
-    it('is protocol 4', () => {
-        expect(NET_PROTOCOL).toBe(4);
+describe('nails on the wire (NET_PROTOCOL 4, and on: 5 adds the winch rope list, #86)', () => {
+    it('is protocol 4 or later', () => {
+        expect(NET_PROTOCOL).toBeGreaterThanOrEqual(4);
         expect(NAIL.maxTotal).toBe(160);
     });
 

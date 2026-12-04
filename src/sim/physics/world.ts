@@ -211,7 +211,19 @@ export const CHARACTER = {
     /** On ice (#86): the grip (how fast the move follows the wish) and the slide downhill (x g sin slope). */
     accelIce: 1.5,
     iceSlide: 0.35,
+    /**
+     * The highest step (m, its top above the ground the beaver stands on) walked up empty-handed, at
+     * any walking speed (from STEP_MIN_WISH): our own step-up (PhysicsWorld.moveCharacter). Rapier's
+     * autostep alone lifted nothing at a stroll and only some low edges at a run.
+     */
     stepHeight: 0.32,
+    /**
+     * The highest step walked up with the bucket in hand (Epic 5), at any walking speed. Over the step
+     * onto the crevasse cantilever's back end (0.175 or 0.204 m as a beaver meets it, by which lip row
+     * it pivots on), and under the works' operator's steps (risers of 0.45 and more).
+     */
+    stepHeightBucket: 0.26,
+    /** How far past a step's edge the middle of a beaver must find its top to step up onto it (m). */
     stepMinWidth: 0.12,
     snap: 0.3,
     maxClimb: (50 * Math.PI) / 180,
@@ -237,6 +249,32 @@ const FOOT = new RAPIER.Ball(CHARACTER.radius + 0.02);
  * against its side (normal1.y: 0 a wall, 1 a floor; 0.7 is 45 degrees).
  */
 const SHOVE_MAX_UP = 0.7;
+
+/** The gap (m) the character controller keeps between the capsule and what it touches. */
+const CHARACTER_SKIN = 0.02;
+/** A step lower than this (m) is walked up by the controller itself, as a slope: no step-up. */
+const STEP_MIN_RISE = 0.03;
+/**
+ * The slowest walk (m/s) that steps up: a quarter of CHARACTER.walk, under moveZ 0.3. A beaver
+ * shuffling into place (lining up a nail, a few cm/s, back and forth) stays where it is: it had
+ * popped up onto a loose plank's 3 cm edge and down again 220 times, rocking it.
+ */
+const STEP_MIN_WISH = 0.25 * CHARACTER.walk;
+/** How far under its feet (m) a character stepping up looks for the ground it measures from. */
+const STEP_GROUND_REACH = 0.1;
+/**
+ * Running with the bucket (faster than a walk), Rapier's autostep is set this far (m) under the
+ * bucket's limit: at the limit, a sprint carried the bucket up 0.33 m; 0.07 under, 0.26 at most
+ * (step-up.test.ts). At a walk it stays at the limit: under it, the yard's carry to the creek ended
+ * 1 mm elsewhere and the bucket thrown from there fell short (timber-yard.test.ts), and the goose's
+ * worst peck recorded a fall (goose.test.ts). Empty-handed it stays at the limit too (lower, the
+ * forestry gate's and the solo stringer's runs changed).
+ */
+const AUTOSTEP_BUCKET_MARGIN = 0.07;
+/** What a character is stepping onto, moved this far (m) since, is no longer its step. */
+const STEP_ONTO_SHIFT = 0.05;
+/** How far (m) the top under a stepping character's middle may lie from where its foot meets it. */
+const STEP_TOP_MATCH = 0.03;
 /** All of a character, a little wider: what it brushes against. */
 const BODY = new RAPIER.Capsule(CHARACTER.half + 0.05, CHARACTER.radius + 0.05);
 const _v = { x: 0, y: 0, z: 0 };
@@ -291,6 +329,16 @@ export class Rig {
     swingBlend = 1;
     grabError = 0;
     grabForce = 0;
+    /**
+     * Stepping up (see PhysicsWorld.moveCharacter): the height (m) its feet are held at while it
+     * walks on over the step's edge, or NaN; the way it is stepping (unit, level); and how far it
+     * has still to go before its middle is over the step's top; and what it is stepping onto (a
+     * collider, and where it was): gone or moved, the step ends there.
+     */
+    stepY = NaN;
+    stepDir = { x: 0, z: 0 };
+    stepLeft = 0;
+    stepOnto = { handle: -1, x: 0, y: 0, z: 0 };
     readonly body: RAPIER.RigidBody;
     readonly collider: RAPIER.Collider;
     readonly controller: RAPIER.KinematicCharacterController;
@@ -746,9 +794,8 @@ export class PhysicsWorld {
             // no contact forces with props: the controller pushes them with bounded impulses instead
             .setSolverGroups(groups(LAYER.player, 0));
         const collider = this.world.createCollider(cd, body);
-        const k = this.world.createCharacterController(0.02);
-        // dynamic bodies count as steps: you walk up onto beams and planks you have laid down
-        k.enableAutostep(C.stepHeight, C.stepMinWidth, true);
+        const k = this.world.createCharacterController(CHARACTER_SKIN);
+        // (Rapier's autostep is set each tick in moveCharacter, to that tick's limit)
         k.enableSnapToGround(C.snap);
         k.setMaxSlopeClimbAngle(C.maxClimb);
         k.setMinSlopeSlideAngle(C.minSlide);
@@ -775,13 +822,15 @@ export class PhysicsWorld {
         r.body.setTranslation({ x, y, z }, true);
         r.body.setNextKinematicTranslation({ x, y, z });
         Object.assign(r.state, { x, y, z, vx: 0, vy: 0, vz: 0, grounded: false });
+        r.stepY = NaN;
     }
 
     /**
      * Moves a character for one tick from a desired horizontal velocity (world space) and a jump
      * request. Gravity, step-up and sliding are handled here; the controller never enters statics.
+     * `maxStep` is the highest step it walks up (CHARACTER.stepHeight; lower with the bucket).
      */
-    moveCharacter(wishX: number, wishZ: number, jump: boolean, p = 0): void {
+    moveCharacter(wishX: number, wishZ: number, jump: boolean, p = 0, maxStep: number = CHARACTER.stepHeight): void {
         const r = this.rigs[p];
         if (!r) return;
         const k = r.controller;
@@ -806,13 +855,45 @@ export class PhysicsWorld {
             s.vy = C.jump;
             s.grounded = false;
         }
-        s.vy -= GRAVITY * dt;
+        const t = body.translation();
+        // stepping up (see stepUp): its feet held at the step's top while it walks on over the edge,
+        // for as long as it keeps walking that way
+        const wish = Math.hypot(wishX, wishZ);
+        if (
+            !Number.isNaN(r.stepY) &&
+            (!s.grounded ||
+                wish < 0.05 ||
+                (wishX * r.stepDir.x + wishZ * r.stepDir.z) / wish < 0.5 ||
+                !this.stepStillThere(r))
+        )
+            r.stepY = NaN;
+        const stepping = !Number.isNaN(r.stepY);
+        if (stepping) s.vy = 0;
+        else s.vy -= GRAVITY * dt;
         if (s.grounded && s.vy < -1) s.vy = -1; // keep pressing into the ground, never accumulate
+        // Rapier's autostep stays on, at the tick's limit (the bucket's too). It is not what makes
+        // the step the same at every speed (stepUp is: alone, it lifted nothing at a stroll), but
+        // without it the controller stops dead against a dynamic body met at a slant (the ute, a
+        // staked log) instead of sliding along it. At a sprint, momentum takes it over the limit
+        // (measured: empty-handed 0.39 m; step-up.test.ts)
+        // (running with the bucket, AUTOSTEP_BUCKET_MARGIN under its limit: at the limit itself, a sprint took
+        // it up 0.33 m, onto a beam's end over the ground at the gorge's cap, 0.27 m, a step the
+        // level means it to be refused)
+        k.enableAutostep(
+            maxStep < C.stepHeight && wish > C.walk ? maxStep - AUTOSTEP_BUCKET_MARGIN : maxStep,
+            C.stepMinWidth,
+            true
+        );
+        // (and no snapping to the ground while its feet are held at a step's top: the snap pulled
+        // them back down to the ground it stepped up from)
+        if (stepping) k.disableSnapToGround();
+        else k.enableSnapToGround(C.snap);
         const heldHandle = r.held ? r.held.body.handle : -1;
         const under = this.underFoot(r);
+        const want = { x: s.vx * dt, y: stepping ? Math.max(0, r.stepY - t.y) : s.vy * dt, z: s.vz * dt };
         k.computeColliderMovement(
             r.collider,
-            { x: s.vx * dt, y: s.vy * dt, z: s.vz * dt },
+            want,
             RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
             groups(LAYER.player, LAYER.static | LAYER.prop | LAYER.kinematic | LAYER.player),
             // never collide with (or climb onto) what you are holding: no grab/body feedback loop
@@ -840,12 +921,32 @@ export class PhysicsWorld {
             u.pb.body.setAngvel(u.w, false);
         }
         const m = k.computedMovement();
-        const t = body.translation();
+        let my = m.y;
+        let grounded = k.computedGrounded();
+        const wantH = Math.hypot(want.x, want.z);
+        if (stepping) {
+            // walked on along the step (or stopped by something: then it comes down where it is)
+            const on = m.x * r.stepDir.x + m.z * r.stepDir.z;
+            r.stepLeft -= on;
+            if (on < 0.5 * wantH || r.stepLeft <= 0) r.stepY = NaN;
+            grounded = true;
+        } else if (s.grounded && s.vy <= 0 && wish >= STEP_MIN_WISH && Math.hypot(m.x, m.z) < 0.5 * wantH) {
+            // walked into something: a step it can go up?
+            const rise = this.stepUp(r, t, wishX / wish, wishZ / wish, maxStep, heldHandle);
+            // (stepUp left in r.stepOnto what it stepped onto)
+            if (rise > 0) {
+                my = Math.max(my, rise);
+                r.stepY = t.y + rise;
+                r.stepDir = { x: wishX / wish, z: wishZ / wish };
+                r.stepLeft = C.radius + C.stepMinWidth;
+                s.vy = 0;
+                grounded = true;
+            }
+        }
         const nx = t.x + m.x;
-        const ny = t.y + m.y;
+        const ny = t.y + my;
         const nz = t.z + m.z;
         body.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
-        const grounded = k.computedGrounded();
         if (grounded && s.vy < 0) s.vy = 0;
         if (!grounded && s.vy > 0 && m.y < s.vy * dt * 0.5) s.vy = 0; // bumped the head
         // horizontal velocity follows what actually happened (walls stop you, no stored push)
@@ -856,6 +957,100 @@ export class PhysicsWorld {
         s.x = nx;
         s.y = ny;
         s.z = nz;
+    }
+
+    /**
+     * Our own step-up, the same at every speed. A grounded character at `t` (its feet), walking
+     * along (dx, dz) (unit, level) and stopped by something: is that a step it can go up? The
+     * capsule is swept up (as high as `maxStep` and the room overhead allow), then on, far enough to
+     * bring its middle `stepMinWidth` past a step's edge, then down onto the step's top, which must
+     * be ground it can stand on (no steeper than maxClimb), and not a loose piece. Returns the step's height over the
+     * ground under it now (`maxStep` or less), which its feet go up by, or 0: no step.
+     *
+     * The rise is all done in one tick (the camera smooths it); its feet are then held at the step's
+     * top while it walks on over the edge (Rig.stepY): the capsule's round foot would otherwise roll
+     * back off the edge, which is why Rapier's autostep lifted nothing at a stroll.
+     */
+    private stepUp(r: Rig, t: Vec3Like, dx: number, dz: number, maxStep: number, heldHandle: number): number {
+        const C = CHARACTER;
+        const shape = r.collider.shape;
+        const rot = { x: 0, y: 0, z: 0, w: 1 };
+        const mid = C.half + C.radius;
+        const cast = (from: Vec3Like, dir: Vec3Like, far: number) =>
+            this.world.castShape(
+                { x: from.x, y: from.y + mid, z: from.z },
+                rot,
+                dir,
+                shape,
+                0,
+                far,
+                true,
+                RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+                groups(LAYER.player, LAYER.static | LAYER.prop | LAYER.kinematic | LAYER.player),
+                r.collider,
+                undefined,
+                heldHandle < 0 ? undefined : (c: RAPIER.Collider) => c.parent()?.handle !== heldHandle
+            );
+        // the gap under its feet now (the controller keeps one): steps are measured from the ground
+        // (none found close under it: it is not on the ground, and steps up nothing)
+        const below = cast(t, { x: 0, y: -1, z: 0 }, STEP_GROUND_REACH);
+        if (!below) return 0;
+        const gap = below.time_of_impact;
+        // up, as far as the step it may take (and the room overhead)
+        const upHit = cast(t, { x: 0, y: 1, z: 0 }, maxStep - gap + CHARACTER_SKIN);
+        const up = upHit ? upHit.time_of_impact : maxStep - gap + CHARACTER_SKIN;
+        if (up < STEP_MIN_RISE) return 0;
+        // on, at that height: nothing in the way (a step too high is a wall here too)
+        const on = C.radius + C.stepMinWidth;
+        const raised = { x: t.x, y: t.y + up, z: t.z };
+        if (cast(raised, { x: dx, y: 0, z: dz }, on)) return 0;
+        // down onto the top
+        const over = { x: t.x + dx * on, y: raised.y, z: t.z + dz * on };
+        const top = cast(over, { x: 0, y: -1, z: 0 }, up + gap);
+        // (onto ground, stone and nailed timber only: a loose piece, a plank lying about, a loose
+        // beam's end, the bucket, is left to the controller as before, to tip or be shoved. Stepped
+        // onto cleanly, three loose beams laid across the gorge's pier carried the bucket over)
+        // ("nailed": in at least one joint. Two beams nailed only to each other are footing too, as
+        // a span nailed into a pier beam is)
+        if (!top) return 0;
+        const onto = this.byCollider.get(top.collider.handle);
+        if (onto && onto.kind === 'dynamic' && !onto.nailed) return 0;
+        // and the top is under its middle, a face it can stand on, not an edge its round foot
+        // caught on from short of the step (a swept capsule's contact normal on an edge reads as
+        // nearly level from there)
+        const feet = raised.y - top.time_of_impact;
+        const mid0 = this.world.castRayAndGetNormal(
+            new RAPIER.Ray({ x: over.x, y: raised.y, z: over.z }, { x: 0, y: -1, z: 0 }),
+            up + gap,
+            true,
+            RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+            groups(LAYER.player, LAYER.static | LAYER.prop | LAYER.kinematic | LAYER.player),
+            r.collider,
+            undefined,
+            heldHandle < 0 ? undefined : (c: RAPIER.Collider) => c.parent()?.handle !== heldHandle
+        );
+        if (
+            !mid0 ||
+            mid0.normal.y < Math.cos(C.maxClimb) ||
+            Math.abs(raised.y - mid0.timeOfImpact - feet) > STEP_TOP_MATCH
+        )
+            return 0;
+        // the step's height over the ground; its feet go up by that, to the same gap above its top
+        const h = up - top.time_of_impact + gap;
+        if (h < STEP_MIN_RISE || h > maxStep) return 0;
+        const ct = top.collider.translation();
+        r.stepOnto = { handle: top.collider.handle, x: ct.x, y: ct.y, z: ct.z };
+        // (its feet up by the step's height, but no higher than the sweep up cleared: under a low
+        // roof, a step whose top lies within the gap would have put the capsule into the roof)
+        return Math.min(h, up);
+    }
+
+    /** Whether what a stepping character stepped onto is still there, where it was (within 5 cm). */
+    private stepStillThere(r: Rig): boolean {
+        const c = this.world.getCollider(r.stepOnto.handle);
+        if (!c || !c.isEnabled() || (c.parent() && !c.parent()!.isEnabled())) return false;
+        const p = c.translation();
+        return Math.hypot(p.x - r.stepOnto.x, p.y - r.stepOnto.y, p.z - r.stepOnto.z) < STEP_ONTO_SHIFT;
     }
 
     /**

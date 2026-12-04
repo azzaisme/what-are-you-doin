@@ -83,6 +83,7 @@ describe('per-item cell sizes', () => {
             'extra-plank': 'base',
             'held-plank': 'base',
             'long-plank': 'base',
+            skid: 'base',
             beam: 'base',
             windsock: 'base',
             'stand-marker': 'base',

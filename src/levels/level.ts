@@ -207,8 +207,11 @@ export interface LevelDef {
     rules?: LevelRules;
     /** Logging and sawing (Epic 6): a stand of trees that can be felled, and a sawmill. */
     forestry?: ForestryDef;
-    /** A hand winch staked into the ground (Epic 5, #52: a solo aid; src/sim/winch.ts). */
-    winch?: WinchSpot;
+    /**
+     * Hand winches staked into the ground (Epic 5, #52: a solo aid; src/sim/winch.ts), each with its
+     * own rope: the Timber Yard's by the sawmill, the works' at the top of its wall (#86).
+     */
+    winches?: WinchSpot[];
     /** Whether the Epic 1 scripted-props comparison mode applies. */
     scriptedProps: boolean;
     /** The data this level was made from (data levels and designer levels), sent to the worker. */

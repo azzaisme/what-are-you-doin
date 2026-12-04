@@ -6,7 +6,7 @@
  *   2 Shallow Creek        bridge the collapsed footbridge (2.6 m)
  *   3 Forest Road          carry long beams from the log dump over the washed-out culvert (2.7 m)
  *   4 Gorge                two spans to an old stone pier in the middle (2 x 2.2 m)
- *   5 Old Industrial Works stack crates to get up the 1.5 m retaining wall
+ *   5 Old Industrial Works hoist a loading skid up the 1.5 m retaining wall as a ramp (#86)
  *   6 Mountain Approach    bridge the crevasse across the switchback road (2.6 m)
  *   7 Flower Summit        set the bucket down by the flower
  *
@@ -24,7 +24,7 @@
  * Pure module (no engine).
  */
 
-import { BEAM_HALF } from '../assets/props.ts';
+import { BEAM_HALF, SKID_HALF } from '../assets/props.ts';
 import { BARRIER_HALF } from '../assets/road-closure.ts';
 import type { RoadClosureSpec } from '../sim/hazard-road.ts';
 import { crossingFrame } from '../sim/hazards.ts';
@@ -99,6 +99,7 @@ import {
     yardSurfaceMaterial
 } from './timber-yard.ts';
 import { waterButt } from './water-butt.ts';
+import { hoistPieces } from './winch.ts';
 
 // ------------------------------------------------------------------------------- the route frame
 
@@ -260,18 +261,24 @@ export function culvertCills(): { u: number; t: number; hu: number; ht: number; 
 }
 
 /**
- * The gorge, with the old stone pier in the middle of the crossing (#54): 3.4 m from each rim to
- * the pier, so a 3.2 m beam laid rim to pier is 0.1 m short at each end (as at the culvert), within
- * a sprint jump.
+ * The gorge, with the old stone pier in the middle of the crossing (#54): 3.85 m from each rim to
+ * the pier, more than a 3.2 m beam reaches, and beyond a sprint jump (nothing to land on: the pier is
+ * a 0.3 m wall top).
  * Each rim has a stone cap `capDeep` back from its edge: a cantilever 2.4 m out (to meet a beam laid
- * across the pier, 1.0 m out over each span) rests its whole 0.8 m back end on it, 1.2 m in from the
- * cap's back (a beaver with the bucket, who can't jump, steps
- * up onto the cap and then onto the beam: a beam end hanging over the ground is one step too high).
+ * across the pier, 1.45 m out over each span) rests its whole 0.8 m back end on it, 1.2 m in from the
+ * cap's back (a beaver with the bucket, who can't jump, steps up onto the cap and then onto the beam:
+ * a beam end hanging over the ground is one step too high).
+ * The pier is narrow, so that loose timber can't cross: three loose beams (one across the pier, one
+ * from each rim resting on its ends) carried a beaver over the 1.2 m pier, and a loose beam on the
+ * 0.3 m one tips under a span resting on it. The pier and its cap take nails like any stone (it's a
+ * bridge-building game: no surface refuses nails to steer the build). The crossings that work are
+ * built: the rims' nailed cantilevers, a span nailed into the pier beam, or the pier beam nailed to
+ * the pier.
  */
 export const GORGE = {
     u: 85,
     hw: 4.0,
-    pierHalfU: 0.6,
+    pierHalfU: 0.15,
     pierHalfT: 1.3,
     capDeep: 2.0,
     /** The half-width scenery is scattered clear of (its width before #54), so it stands where it stood. */
@@ -280,6 +287,52 @@ export const GORGE = {
 const gorgeU = (t: number) => GORGE.u + 1.2 * Math.sin(0.06 * t);
 /** The works' retaining wall: the lower yard at 3.8 m, the upper at 5.3 m. */
 export const WALL = { u: 118, low: 3.8, high: 5.3 };
+/** Where the works' loading skid lies at the start (#86): its middle, in the lower yard. */
+export const WORKS_SKID = { u: 111.5, t: 4 };
+/** How far out past the wall's face the works hoist's drum hangs (m, along the road). */
+const WORKS_DRUM_OUT = -0.4;
+/** The hoist frame: its posts this far behind the drum, and either side of the skid's line (m). */
+const WORKS_HOIST_BACK = 0.9;
+const WORKS_HOIST_HALF = 1.0;
+/** The hoist operator's steps (#86): beside the hoist's lane, past the lowered hook, hops up the wall's face. */
+export const WORKS_STEPS_T = 7.6;
+const WORKS_STEP_DEPTH = 0.22;
+const WORKS_STEP_HALF_THICK = 0.04;
+/** Their treads slope out from the wall (rad): more than a bucket's friction holds, less than a beaver's climb. */
+const WORKS_STEP_SLOPE = (35 * Math.PI) / 180;
+/** The coping's top over the lower yard (m): the last step up is onto it. */
+const WORKS_COPING_TOP = WALL.high + 0.16 - WALL.low;
+/** How many treads: with the coping, one more riser than treads. */
+const WORKS_STEP_COUNT = 2;
+/** A tread's top, from its back (high, at the wall) to its front (low): its fall (m). */
+const WORKS_STEP_FALL = WORKS_STEP_DEPTH * Math.sin(WORKS_STEP_SLOPE);
+/**
+ * Every riser (m): from the yard onto the first tread's front, from a tread's back onto the next one's
+ * front, and from the last tread's back onto the coping: all the same, and well over a beaver's step
+ * (CHARACTER.stepHeight, 0.32 m), so each is a hop, and no beaver hops with the bucket.
+ */
+export const WORKS_STEP_RISER = (WORKS_COPING_TOP - WORKS_STEP_COUNT * WORKS_STEP_FALL) / (WORKS_STEP_COUNT + 1);
+/**
+ * The treads: their middles (route u), the box's middle height, and their top's heights at the front
+ * (low, away from the wall) and the back (high, at the wall).
+ */
+export const WORKS_STEPS = Array.from({ length: WORKS_STEP_COUNT }, (_, k) => {
+    const front = WALL.low + (k + 1) * WORKS_STEP_RISER + k * WORKS_STEP_FALL;
+    return {
+        u: WALL.u - 0.2 - 0.3 * (WORKS_STEP_COUNT - 1 - k),
+        y: front + WORKS_STEP_FALL / 2 - WORKS_STEP_HALF_THICK * Math.cos(WORKS_STEP_SLOPE),
+        front,
+        back: front + WORKS_STEP_FALL
+    };
+});
+/** The works winch's drum height (m): a hoist frame over the lip, so the rope lifts the skid's end. */
+const WORKS_DRUM_HEIGHT = 2.0;
+/** Where the works hoist's hook lies lowered at the start (#86): in the lower yard, by the skid's end. */
+export const WORKS_HOOK_REST = { u: WALL.u - 3.6, t: 5.2 };
+/** The works hoist cranks faster than the yard's hand winch (m/s; WINCH.windSpeed is 0.25). */
+const WORKS_WIND_SPEED = 1.0;
+/** The works hoist's stop (m of rope): wound in to it, the skid's end stands just over the wall's lip. */
+const WORKS_ROPE_STOP = 1.8;
 /**
  * The crevasse across the mountain road (#54): 4.4 m, beyond a sprint jump (its first touch measured
  * 4.04-4.11 m past the sharp edge), crossed on two nailed cantilevers meeting mid-gap.
@@ -734,8 +787,8 @@ function valleyPieces(): StaticPiece[] {
     // ---- 4: the gorge, its stone pier and a waterfall from the works' outfall
     const gu = GORGE.u;
     const rim = WALL.low;
-    P.push(
-        piece(
+    P.push({
+        ...piece(
             'gorge-pier',
             boxS(GORGE.pierHalfT, (rim - CREEK_BED_Y) / 2, GORGE.pierHalfU),
             gu,
@@ -744,12 +797,12 @@ function valleyPieces(): StaticPiece[] {
             stone(11),
             { priority: 3 }
         )
-    );
-    P.push(
-        piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
+    });
+    P.push({
+        ...piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
             priority: 3
         })
-    );
+    });
     for (const side of [-1, 1]) {
         const eu = gu + side * (GORGE.hw + GORGE.capDeep / 2);
         P.push(
@@ -811,6 +864,26 @@ function valleyPieces(): StaticPiece[] {
     // ---- 5: the old industrial works
     // the retaining wall's concrete coping along the road, and a fallen ramp's rubble (low)
     P.push(piece('wall-coping', boxS(13, 0.08, 0.3), WALL.u + 0.2, WALL.high + 0.08, 0, concrete, { priority: 3 }));
+    // the works winch (#86), set back from the wall's lip in the upper yard, its rope down to the skid
+    P.push(...hoistPieces(WORKS_WINCH, WORKS_HOIST_BACK, WORKS_HOIST_HALF));
+    // the hoist operator's iron steps up the wall (#86), off to the side: a beaver hops them
+    // empty-handed (each is a hop, and no beaver hops with the bucket); their treads slope out, so a
+    // bucket set on one slides off (no lifting it from the top, as the old crate stair allowed)
+    for (const [k, step] of WORKS_STEPS.entries())
+        P.push(
+            piece(
+                `works-step-${k}`,
+                boxS(0.35, WORKS_STEP_HALF_THICK, WORKS_STEP_DEPTH / 2),
+                step.u,
+                step.y,
+                WORKS_STEPS_T,
+                solid(M.Steel, 1),
+                {
+                    pitch: WORKS_STEP_SLOPE,
+                    priority: 3
+                }
+            )
+        );
     for (const [ru, rtt, s] of [
         [WALL.u - 0.9, -3.2, 0.25],
         [WALL.u - 1.5, 2.4, 0.2],
@@ -1521,6 +1594,27 @@ const VALLEY_WINCH: WinchSpot = (() => {
     return { x: w.x, z: w.z, y: YARD_WINCH.y, yaw: YARD_WINCH.yaw + ROUTE_YAW };
 })();
 
+/**
+ * The works winch (#86): on the upper yard, set back from the retaining wall's lip in line with the
+ * loading skid below, its drum's axle across the road. Cranked, it hauls the skid's end up the wall
+ * and over the coping, and the skid leans there as a ramp.
+ */
+export const WORKS_WINCH: WinchSpot = (() => {
+    const w = routeToWorld(WALL.u - WORKS_DRUM_OUT, WORKS_SKID.t);
+    const r = routeToWorld(WORKS_HOOK_REST.u, WORKS_HOOK_REST.t);
+    return {
+        x: w.x,
+        z: w.z,
+        y: WALL.high,
+        yaw: ROUTE_YAW,
+        drumHeight: WORKS_DRUM_HEIGHT,
+        // (the owner's pace ruling: the hook starts lowered into the lower yard, and it cranks faster)
+        hookRest: { x: r.x, y: WALL.low + 0.05, z: r.z },
+        windSpeed: WORKS_WIND_SPEED,
+        minLength: WORKS_ROPE_STOP
+    };
+})();
+
 /** The Timber Yard's logging stand and sawmill, where the yard is (area 1). */
 const VALLEY_FORESTRY: ForestryDef = (() => {
     const y = YARD_FORESTRY;
@@ -1650,7 +1744,7 @@ export const VALLEY_ROAD_CLOSURE: RoadClosureSpec = (() => {
 })();
 
 /** How many of each prop the Valley uses (sim/lab-entities.ts sizes its pools from these). */
-export const VALLEY_PROPS = { planks: 12, beams: 12, crates: 6, culvertPlanks: CULVERT_PLANKS };
+export const VALLEY_PROPS = { planks: 12, beams: 12, crates: 0, culvertPlanks: CULVERT_PLANKS };
 
 function valleyProps(): PropPlacement[] {
     const P: PropPlacement[] = yardProps().map((p) => ({ name: p.name, pose: fromYard(p.pose) }));
@@ -1681,10 +1775,8 @@ function valleyProps(): PropPlacement[] {
         P.push({ name: `extra-plank-${5 + n}`, pose: atUT(gu - 3, gt + 0.4, 0.06 + n * 0.105, 0, FLAT) });
     // the road closure's barrier (hidden until the closure sets it across the road)
     P.push({ name: 'barrier', pose: VALLEY_ROAD_CLOSURE.barrier });
-    // the works: six crates in the lower yard
-    const [cu, ct] = STAGING[2];
-    for (let n = 0; n < 6; n++)
-        P.push({ name: `crate-${n}`, pose: atUT(cu + (n % 3) * 0.7, ct + Math.floor(n / 3) * 0.8, 0.26, n * 0.3) });
+    // the works' loading skid (#86), flat in the lower yard, along the road, for the works winch
+    P.push({ name: 'skid', pose: atUT(WORKS_SKID.u, WORKS_SKID.t, SKID_HALF.y + 0.01, Math.PI / 2) });
     // the mountain: three beams and three planks
     const [mu, mt] = STAGING[3];
     for (let n = 0; n < 3; n++) P.push({ name: `beam-${9 + n}`, pose: atUT(mu - 0.45 + n * 0.45, mt, 0.08, 0, FLAT) });
@@ -1777,7 +1869,7 @@ export const VALLEY_STAGES: LevelStage[] = [
     },
     {
         name: 'Old Industrial Works',
-        objective: 'Stack crates up the wall: set the bucket on one, lift it from the top',
+        objective: 'Winch the skid up the wall, carry the bucket up the ramp',
         goal: square(CHECKPOINTS[4].u, CHECKPOINTS[4].t, 3),
         start: restart(96, 1),
         bucket: bucketAt(96, 1.8),
@@ -2025,7 +2117,7 @@ export const valleyLevel: LevelDef = {
     },
     props: valleyProps(),
     forestry: VALLEY_FORESTRY,
-    winch: VALLEY_WINCH,
+    winches: [VALLEY_WINCH, WORKS_WINCH],
     hazards: { ...VALLEY_HAZARDS, roadClosure: VALLEY_ROAD_CLOSURE },
     rules: {
         objective: 'Bring water to the flower on the summit',

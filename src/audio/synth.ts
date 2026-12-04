@@ -332,6 +332,32 @@ function chime(sr: number, notes: number[]): Float32Array {
     return fadeEnds(normalize(out, 0.7), sr);
 }
 
+/**
+ * The celebration's fanfare (#105b): a rising arpeggio, a held major chord that swells and shimmers
+ * (a little vibrato, an octave on top), and a last bright note; about 3 s.
+ */
+function bigFanfare(sr: number): Float32Array {
+    const n = len(3.2, sr);
+    const out = new Float32Array(n);
+    const voice = (f: number, start: number, dur: number, gain: number, vib = 0) => {
+        const at = Math.round(start * sr);
+        let ph = 0;
+        for (let i = 0; at + i < n && i < dur * sr; i++) {
+            const t = i / sr;
+            // a quick attack, a swell over the note, and a soft release at its end
+            const e =
+                Math.min(1, t / 0.01) * Math.min(1, (dur - t) / 0.25) * (0.7 + 0.3 * Math.sin((Math.PI * t) / dur));
+            ph += (2 * Math.PI * f * (1 + vib * Math.sin(2 * Math.PI * 5.5 * t))) / sr;
+            out[at + i] += (Math.sin(ph) + 0.35 * Math.sin(2 * ph) + 0.12 * Math.sin(3 * ph)) * e * gain;
+        }
+    };
+    [523, 659, 784, 1047].forEach((f, k) => voice(f, k * 0.12, 0.35, 0.8));
+    for (const f of [523, 659, 784, 1047]) voice(f, 0.5, 2.1, 0.45, 0.004);
+    voice(2093, 0.9, 1.5, 0.12, 0.006);
+    voice(1319, 2.55, 0.6, 0.6);
+    return fadeEnds(normalize(out, 0.75), sr);
+}
+
 /** Timber under load: a groaning creak (for joints and bridges, Epic 5). */
 function creak(sr: number, seed: number): Float32Array {
     const r = rng(seed);
@@ -514,6 +540,7 @@ export const SOUND_NAMES = [
     'bird-2',
     'ding',
     'fanfare',
+    'celebration',
     'creak-0',
     'creak-1',
     'creak-2',
@@ -590,6 +617,9 @@ export function synthesize(name: SoundName, sr = SYNTH_RATE): SynthSound {
                 break;
             case 'fanfare':
                 samples = chime(sr, [523, 659, 784, 1047]);
+                break;
+            case 'celebration':
+                samples = bigFanfare(sr);
                 break;
             case 'snap':
                 samples = snap(sr, 91);

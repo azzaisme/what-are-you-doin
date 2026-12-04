@@ -13,10 +13,13 @@
 import { AppBase, AppOptions, Layer, NullGraphicsDevice, RenderComponentSystem } from 'playcanvas';
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { TREE_STATE, TREE_SWAY } from '../../src/assets/forestry.ts';
+import { YARD_FORESTRY } from '../../src/levels/timber-yard.ts';
+import { roadT, routeToWorld, valleyLevel } from '../../src/levels/valley.ts';
 import { DYNAMIC_EMPTY_MS, VoxelRenderer } from '../../src/render/voxel-renderer.ts';
 import { createLabEntities } from '../../src/sim/lab-entities.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
-import { DYNAMIC_REGION } from '../../src/voxels/dirty.ts';
+import { DYNAMIC_REGION, STATIC_REGION } from '../../src/voxels/dirty.ts';
 import { GRID_SIZE } from '../../src/voxels/grid.ts';
 import { M, voxel } from '../../src/voxels/palette.ts';
 import { VoxelWorld } from '../../src/voxels/world.ts';
@@ -364,5 +367,194 @@ describe('a particle inside the static world is dropped, the ground draws it (#1
         expect(drawn, 'leaves were drawn').toBeGreaterThan(100);
         expect(svc.world.splitOverrideChanges, 'no leaf took a ground cell').toBe(0);
         expect(rebuilt, 'static units re-meshed').toBe(0);
+    });
+});
+
+describe('regions holding only particles are not meshed (#161)', { timeout: 300_000 }, () => {
+    it('particles drifting through the air past 25 regions mesh no region; the particle unit draws them', () => {
+        const { svc, step, live } = rig(true);
+        step(0, false);
+        const cloud = (f: number) => {
+            const list: number[] = [];
+            for (let n = 0; n < 60; n++)
+                list.push(
+                    -6 + f * 0.4 + (n % 10) * 0.37,
+                    1.2 + Math.floor(n / 10) * 0.29,
+                    -3 + ((n * 7) % 11) * 0.31,
+                    LEAF[n & 1]
+                );
+            return { pts: new Float32Array(list), count: list.length / 4 };
+        };
+        const before = svc.dynamicMeshed;
+        const seen = new Set<number>();
+        for (let f = 0; f < 30; f++) {
+            step(f, true, BX, cloud);
+            expect(live.get(PARTICLE_UNIT_KEY), `frame ${f}: the particle unit is drawn`).toBeDefined();
+            for (const key of (svc as unknown as { particleRegions: Set<number> }).particleRegions) seen.add(key);
+        }
+        expect(seen.size, 'regions the particles passed through').toBeGreaterThan(25);
+        expect(svc.dynamicMeshed - before, 'regions meshed').toBe(0);
+    });
+});
+
+describe('the per-chunk particle counts stay right (#161)', { timeout: 600_000 }, () => {
+    const drawable = createLabEntities().entities.filter((e) => e.asset.parts.length > 0);
+    const at = (s: Float64Array, name: string, x: number, y: number, z: number, shown = 1) => {
+        const o = drawable.findIndex((e) => e.name === name) * STATE_STRIDE;
+        s[o] = shown;
+        s[o + 1] = x;
+        s[o + 2] = y;
+        s[o + 3] = z;
+        s[o + 7] = 1;
+        return o;
+    };
+    /** A cloud of n particles round (x, y, z), spread `r` m, moved along by frame f. */
+    const cloud = (x: number, y: number, z: number, r: number, f: number, n = 400) => {
+        const list: number[] = [];
+        for (let i = 0; i < n; i++) {
+            const a = i * 2.399 + f * 0.13;
+            const d = r * Math.sqrt((i + 0.5) / n);
+            list.push(
+                x + d * Math.cos(a),
+                y + ((i * 37) % 100) / 100 - 0.5 + Math.sin(f * 0.3 + i) * 0.2,
+                z + d * Math.sin(a),
+                LEAF[i & 1]
+            );
+        }
+        return new Float32Array(list);
+    };
+
+    it('the Timber Yard: leaves through a stand tree felled, regrown and leaning, the bucket through them, then gone', () => {
+        const svc = new VoxelService();
+        svc.build(1, 'yard');
+        const w = svc.world;
+        const s = new Float64Array(drawable.length * STATE_STRIDE);
+        const t = YARD_FORESTRY.trees[2];
+        const g = YARD_FORESTRY.ground(t.x, t.z);
+        const tree = at(s, 'tree-2', t.x, g, t.z);
+        const problems: string[] = [];
+        let f = 0;
+        let most = 0;
+        const run = (frames: number, what: (f: number) => void, pts: (f: number) => Float32Array | null) => {
+            for (let k = 0; k < frames; k++, f++) {
+                what(f);
+                const p = pts(f);
+                svc.frame(f, f / 30, 'coverage50', false, s, p ?? undefined, p ? p.length / 4 : 0);
+                most = Math.max(most, w.splitCells.size);
+                for (const e of w.checkSplit()) problems.push(`frame ${f}: ${e}`);
+            }
+        };
+        // leaves round the crown and down into the ground, the bucket swinging through them
+        const leaves = (f: number) => cloud(t.x, g + 1 + (f % 20) * 0.2, t.z, 2.5, f);
+        const swing = (f: number) => at(s, 'bucket', t.x - 2 + (f % 16) * 0.25, g + 1.5, t.z + 0.3);
+        run(20, swing, leaves);
+        // felled: the crown leaves the static world (leaves that were in it are drawn now)
+        run(
+            10,
+            (f) => {
+                swing(f);
+                s[tree + 8 + TREE_STATE] = 1;
+            },
+            leaves
+        );
+        // regrown: the crown comes back under the leaves
+        run(
+            10,
+            (f) => {
+                swing(f);
+                s[tree + 8 + TREE_STATE] = 0;
+            },
+            leaves
+        );
+        // leaning: the static tree goes, its marker draws it tilted
+        run(
+            10,
+            (f) => {
+                swing(f);
+                s[tree + 8 + TREE_SWAY] = 0.6;
+            },
+            leaves
+        );
+        // a long gap (Voxels: Off, then on again: no voxel frames, then everything has moved at once)
+        run(
+            1,
+            () => {
+                s[tree + 8 + TREE_SWAY] = 0;
+                at(s, 'bucket', t.x + 3, g + 0.4, t.z - 1);
+            },
+            (f) => cloud(t.x + 4, g + 0.5, t.z - 2, 3, f + 500)
+        );
+        // the bucket removed, then the particles gone
+        run(
+            5,
+            () => at(s, 'bucket', 0, 0, 0, 0),
+            (f) => cloud(t.x + 4, g + 0.5, t.z - 2, 3, f)
+        );
+        run(
+            3,
+            () => undefined,
+            () => null
+        );
+        expect(most, 'particle cells at the most').toBeGreaterThan(200);
+        expect(problems).toEqual([]);
+        expect(w.splitCells.size).toBe(0);
+        expect(w.chunks.every((c) => c.splitCount === 0)).toBe(true);
+    });
+
+    it('the Valley: leaves over streamed tiles as they are let go and built again', () => {
+        const svc = new VoxelService(new Set([bucket.id]));
+        svc.build(1, 'valley');
+        const w = svc.world;
+        const p = routeToWorld(30, roadT(30));
+        const near = new Float32Array([p.x, p.z]);
+        const far = new Float32Array([p.x + 120, p.z]);
+        const radius = valleyLevel.stream!.lowRadius!;
+        const none = new Float64Array(drawable.length * STATE_STRIDE);
+        const problems: string[] = [];
+        let most = 0;
+        let f = 0;
+        // the near tiles round the start, then leaves on and in the ground there
+        const frame = (focus: Float32Array, pts: Float32Array | null) => {
+            svc.frame(
+                f,
+                f / 30,
+                'coverage50',
+                false,
+                none,
+                pts ?? undefined,
+                pts ? pts.length / 4 : 0,
+                focus,
+                undefined,
+                0,
+                radius
+            );
+            f++;
+            most = Math.max(most, w.splitCells.size);
+            for (const e of w.checkSplit()) problems.push(`frame ${f}: ${e}`);
+        };
+        for (let k = 0; k < 150; k++) frame(near, null);
+        const tiles = svc.builtTiles.length;
+        // find the ground height under the start: the leaves sit on it and sink into it
+        let gy = 40;
+        while (
+            gy > -10 &&
+            w.staticAt(Math.floor(p.x / GRID_SIZE), Math.floor(gy / GRID_SIZE), Math.floor(p.z / GRID_SIZE)) === 0
+        )
+            gy -= GRID_SIZE;
+        const leaves = (k: number) => cloud(p.x, gy + 0.2, p.z, 6, k, 800);
+        for (let k = 0; k < 20; k++) frame(near, leaves(k));
+        // the cameras leave: those tiles are let go under the leaves (the ground under them goes)
+        for (let k = 0; k < 250; k++) frame(far, leaves(20 + k));
+        const tileM = STATIC_REGION.x * GRID_SIZE;
+        const [ti, tk] = [Math.floor(p.x / tileM), Math.floor(p.z / tileM)];
+        const gone = !svc.builtTiles.some((t) => t.ti === ti && t.tk === tk);
+        // and come back: built again under them
+        for (let k = 0; k < 250; k++) frame(near, leaves(300 + k));
+        frame(near, null);
+        expect(tiles, 'near tiles built').toBeGreaterThan(10);
+        expect(gone, 'the start tile was let go').toBe(true);
+        expect(most, 'particle cells at the most').toBeGreaterThan(300);
+        expect(problems).toEqual([]);
+        expect(w.splitCells.size).toBe(0);
     });
 });

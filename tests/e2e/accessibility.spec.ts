@@ -23,6 +23,7 @@ type Lab = {
         grounded: boolean;
     };
     teleport(x: number, z: number, yaw?: number): void;
+    reachGoal(): void;
     setPlayers(n: number): void;
     teleport2(x: number, z: number, yaw: number): void;
     look2(yaw: number, pitch: number): void;
@@ -234,6 +235,18 @@ test('text size 160 %: every HUD and menu text is 1.6× and stays on screen, pho
         // (large text on a phone: the panel covers its chip; it has its own Close button)
         await page.locator('.levels-panel button', { hasText: 'Close' }).click();
         await expect(page.locator('.levels-panel')).toBeHidden();
+        // the stats card at the goal (#105b): readable at 160 %, focus on its first button
+        if (await lab(page, (l) => l.paused())) await lab(page, (l) => l.action('pause'));
+        await lab(page, (l) => l.reachGoal());
+        await expect(page.locator('.victory')).toBeVisible({ timeout: 60_000 });
+        await check(`${w}x${h} stats card`);
+        expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.textContent)).toBe(
+            'Keep exploring'
+        );
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.victory')).toHaveCount(0);
+        // (the next screen shape gets its own goal)
+        await lab(page, (l) => l.action('reset'));
         // split screen: player 2 looks down at a beam at their feet (their prompt shows), and each
         // player's label is in their own half
         await lab(page, (l) => l.setPlayers(2));

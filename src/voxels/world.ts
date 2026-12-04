@@ -53,6 +53,8 @@ export class Chunk {
     dyn: Uint16Array | null = null;
     staticCount = 0;
     dynCount = 0;
+    /** Of the dyn cells, those the split object wins (VoxelWorld.splitCells in this chunk). */
+    splitCount = 0;
     /** Cells where a dynamic value overrides a static value. */
     overrideCount = 0;
     /** Set when the dynamic layer in or next to this chunk changed. */
@@ -746,6 +748,7 @@ export class VoxelWorld {
             if (split !== this.splitCells.has(key)) {
                 if (split) this.splitCells.add(key);
                 else this.splitCells.delete(key);
+                c.splitCount += split ? 1 : -1;
                 this.splitChanged = true;
                 if (c.dyn && c.dyn[li] === winner) this.markDynDirtyAround(c, li);
             }
@@ -802,6 +805,46 @@ export class VoxelWorld {
                 }
             }
         }
+    }
+
+    /**
+     * Recomputes the split cells from scratch (each cell's winner, as resolve() picks it) and
+     * compares them, and every chunk's splitCount, with what resolve() kept; returns what differs
+     * (tests: the counts stay right through any sequence of changes).
+     */
+    checkSplit(): string[] {
+        const problems: string[] = [];
+        const want = new Set<number>();
+        if (this.splitId >= 0) {
+            const e = this.objects.get(this.splitId);
+            if (e)
+                for (const key of e.cells.keys()) {
+                    let winnerId = -1;
+                    let masked = false;
+                    for (const o of this.order) {
+                        if (!o.cells.has(key)) continue;
+                        if (o.mask) {
+                            masked = true;
+                            continue;
+                        }
+                        winnerId = o.id;
+                        break;
+                    }
+                    if (winnerId === this.splitId && !masked && (e.cells.get(key)! & 0xffff) !== 0) want.add(key);
+                }
+        }
+        for (const key of want) if (!this.splitCells.has(key)) problems.push(`cell ${key} missing from splitCells`);
+        for (const key of this.splitCells)
+            if (!want.has(key)) problems.push(`cell ${key} in splitCells but not won by the split object`);
+        const counts = new Map<number, number>();
+        for (const key of want) counts.set(key >>> 12, (counts.get(key >>> 12) ?? 0) + 1);
+        for (const c of this.chunks) {
+            const n = this.byCoord.get(packChunkCoord(c.cx, c.cy, c.cz)) === c ? (counts.get(c.id) ?? 0) : 0;
+            if (c.splitCount !== n) problems.push(`chunk ${c.id}: splitCount ${c.splitCount}, from scratch ${n}`);
+            if (c.splitCount > c.dynCount)
+                problems.push(`chunk ${c.id}: splitCount ${c.splitCount} > dynCount ${c.dynCount}`);
+        }
+        return problems;
     }
 
     /** The objects (masks left out) with cells in each chunk, by chunk id (tests). */
