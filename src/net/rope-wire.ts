@@ -43,6 +43,8 @@ export interface RopeWire {
 
 /** A rope as a guest has it (metres, the world for ground ends). */
 export interface RopeMark {
+    /** Which rope (for a renderer's per-rope state): its wire id on a guest, its key on the host. */
+    key?: string;
     a: number;
     b: number;
     la: Vec3;
@@ -130,4 +132,17 @@ export function ropeEndOk(e: number, entityCount: number): boolean {
 export function ropePoint(e: number, v: [number, number, number]): Vec3 {
     const u = e === ROPE_END_GROUND ? GROUND_UNIT : ropeEndKind(e) === 'entity' ? MM : 0;
     return { x: v[0] * u, y: v[1] * u, z: v[2] * u };
+}
+
+/** The host's ropes as a guest would have them (the host draws what it would send). */
+export function ropeMarks(wires: readonly RopeWire[]): RopeMark[] {
+    return wires.map((w) => ({
+        key: w.key,
+        a: w.a,
+        b: w.b,
+        la: ropePoint(w.a, w.la),
+        lb: ropePoint(w.b, w.lb),
+        length: w.length * MM,
+        strain: w.strain
+    }));
 }

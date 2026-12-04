@@ -51,6 +51,8 @@ import { viewDistance } from './levels/view-distance.ts';
 import { degradedTransport, parseConditions } from './net/netsim.ts';
 import type { P2PTransport } from './net/p2p.ts';
 import { forgetGame, gameToRejoin, rejoinToken, rememberGame } from './net/rejoin.ts';
+import { ropeMarks, ropeWires } from './net/rope-wire.ts';
+import type { RopeMark } from './net/rope-wire.ts';
 import { GuestSession, HostSession, NET_PROTOCOL, listGames } from './net/session.ts';
 import type { GameAd } from './net/session.ts';
 import { localTransport, roomTransport } from './net/transport.ts';
@@ -59,6 +61,7 @@ import { PLAYTEST_STORAGE_KEY, PlaytestLog } from './playtest/telemetry.ts';
 import { FogDome } from './render/fog-dome.ts';
 import { NailMarkers } from './render/nail-markers.ts';
 import { ReferenceRenderer } from './render/reference.ts';
+import { RopeLines } from './render/rope-lines.ts';
 import { MAX_VIEWS, QUALITY, createLabScene } from './render/scene.ts';
 import type { Quality } from './render/scene.ts';
 import { SmoothRenderer } from './render/smooth-renderer.ts';
@@ -352,6 +355,8 @@ function applyVoxels(on: boolean): void {
 const nailMarkers = new NailMarkers(app, scene.worldLayer, scene.viewLayers);
 /** One drawn rope per winch of the level (#86: the Valley has two). */
 const winchRopes = (level.winches ?? []).map(() => new WinchRope(app, scene.worldLayer));
+/** The players' ropes (#176): the host's own, or what it sent a guest. */
+const ropeLines = new RopeLines(app, scene.worldLayer);
 const fpInput = new FirstPersonInput(canvas);
 // remappable controls (#98): one table shared by the keyboard, the pads and the settings menu
 const bindings = loadBindings(settingsStorage);
@@ -999,6 +1004,7 @@ class LabDirector extends Script {
         reference.update(renderTime);
         updateNails(renderTime);
         updateWinchRope(renderTime);
+        updatePlayerRopes(renderTime);
         if (state.colliders) drawColliders();
         if (state.structure) drawStructure();
         // gusts stir the water
@@ -1994,6 +2000,20 @@ function updateWinchRope(time: number): void {
             w.hookRest ?? null
         );
     });
+}
+
+/** The players' ropes (#176): the host's own as it would send them, or what it sent a guest. */
+function updatePlayerRopes(time: number): void {
+    let marks: RopeMark[];
+    if (guestSession) marks = guestSession.ropes;
+    else {
+        const index = new Map(sim.entities.map((e, i) => [e.id, i]));
+        marks =
+            sim.ropes && sim.ropeTool
+                ? ropeMarks(ropeWires(sim.ropes, sim.ropeTool, (id) => index.get(id) ?? -1, 0))
+                : [];
+    }
+    ropeLines.update(marks, sim.ring, time, (n) => (n < sim.avatars.length ? sim.avatars[n].slot : -1));
 }
 
 /** The ute's yaw last render frame, per local view (NaN when that view's player isn't in it). */

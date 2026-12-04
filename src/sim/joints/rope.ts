@@ -466,103 +466,27 @@ export class RopeSystem {
 
     /**
      * Settles every knot to static equilibrium: the ropes' springs (as they will pull this step) and
-     * the ropes' weight lumped at the knots. Newton on each group of knots, from where they were.
+     * the ropes' weight lumped at the knots (settleKnots). Returns the Newton iterations it took.
      */
     private solveKnots(springs: Map<number, Spring>): void {
         if (this.knotList.size === 0) return;
-        const done = new Set<number>();
-        for (const k of this.knotList.keys()) {
-            if (done.has(k)) continue;
-            const g = this.group(k);
-            for (const j of g) done.add(j);
-            this.solveGroup(g, springs);
+        const pos = new Map<number, Vec3>();
+        for (const k of this.knotList.values()) pos.set(k.id, k.p);
+        const segs: KnotSeg[] = [];
+        for (const r of this.list.values()) {
+            const ka = knotOf(r.a);
+            const kb = knotOf(r.b);
+            if (ka < 0 && kb < 0) continue;
+            segs.push({
+                ka,
+                kb,
+                pa: ka >= 0 ? null : this.endAt(r.a, r.la),
+                pb: kb >= 0 ? null : this.endAt(r.b, r.lb),
+                length: r.length,
+                k: springs.get(r.id)!.k
+            });
         }
-    }
-
-    private solveGroup(g: number[], springs: Map<number, Spring>): void {
-        const n = g.length;
-        const N = 3 * n;
-        const index = new Map(g.map((k, i) => [k, i]));
-        const ropes = new Set<number>();
-        for (const k of g) for (const id of this.knotList.get(k)!.ropes) ropes.add(id);
-        const weight = new Float64Array(n);
-        for (const id of ropes) {
-            const r = this.list.get(id)!;
-            const w = 0.5 * r.length * ROPE.linearMass * GRAVITY;
-            for (const e of [r.a, r.b]) {
-                const i = index.get(knotOf(e));
-                if (i !== undefined) weight[i] += w;
-            }
-        }
-        // body and ground ends do not move during the solve
-        const fixed = new Map<number, [Vec3 | null, Vec3 | null]>();
-        for (const id of ropes) {
-            const r = this.list.get(id)!;
-            fixed.set(id, [
-                knotOf(r.a) >= 0 ? null : this.endAt(r.a, r.la),
-                knotOf(r.b) >= 0 ? null : this.endAt(r.b, r.lb)
-            ]);
-        }
-        const J = new Float64Array(N * N);
-        const f = new Float64Array(N);
-        const K = new Float64Array(9);
-        for (let it = 0; it < 12; it++) {
-            J.fill(0);
-            f.fill(0);
-            for (let i = 0; i < n; i++) {
-                f[3 * i + 1] = -weight[i];
-                // a little stiffness everywhere: a knot all of whose ropes are slack still moves
-                // (toward where its weight takes it) instead of the system going singular
-                for (let c = 0; c < 3; c++) J[(3 * i + c) * N + 3 * i + c] = 1;
-            }
-            for (const id of ropes) {
-                const r = this.list.get(id)!;
-                const [fa, fb] = fixed.get(id)!;
-                const ia = index.get(knotOf(r.a)) ?? -1;
-                const ib = index.get(knotOf(r.b)) ?? -1;
-                const p = fa ?? this.knotList.get(knotOf(r.a))!.p;
-                const q = fb ?? this.knotList.get(knotOf(r.b))!.p;
-                const dx = q.x - p.x;
-                const dy = q.y - p.y;
-                const dz = q.z - p.z;
-                const d = Math.hypot(dx, dy, dz);
-                const k = springs.get(id)!.k;
-                if (d <= r.length || d < 1e-9 || k <= 0) continue;
-                const T = k * (d - r.length);
-                const u = [dx / d, dy / d, dz / d];
-                const a = k * (1 - r.length / d);
-                const b = (k * r.length) / d;
-                for (let x = 0; x < 3; x++)
-                    for (let y = 0; y < 3; y++) K[x * 3 + y] = (x === y ? a : 0) + b * u[x] * u[y];
-                for (let x = 0; x < 3; x++) {
-                    if (ia >= 0) f[3 * ia + x] += T * u[x];
-                    if (ib >= 0) f[3 * ib + x] -= T * u[x];
-                    for (let y = 0; y < 3; y++) {
-                        const kv = K[x * 3 + y];
-                        if (ia >= 0) J[(3 * ia + x) * N + 3 * ia + y] += kv;
-                        if (ib >= 0) J[(3 * ib + x) * N + 3 * ib + y] += kv;
-                        if (ia >= 0 && ib >= 0) {
-                            J[(3 * ia + x) * N + 3 * ib + y] -= kv;
-                            J[(3 * ib + x) * N + 3 * ia + y] -= kv;
-                        }
-                    }
-                }
-            }
-            let worst = 0;
-            for (let i = 0; i < N; i++) worst = Math.max(worst, Math.abs(f[i]));
-            if (worst < KNOT_TOLERANCE) break;
-            this.knotIterations++;
-            const dx = solveDense(J, f, N);
-            let most = 0;
-            for (let i = 0; i < n; i++) most = Math.max(most, Math.hypot(dx[3 * i], dx[3 * i + 1], dx[3 * i + 2]));
-            const sc = most > KNOT_STEP ? KNOT_STEP / most : 1;
-            for (let i = 0; i < n; i++) {
-                const p = this.knotList.get(g[i])!.p;
-                p.x += dx[3 * i] * sc;
-                p.y += dx[3 * i + 1] * sc;
-                p.z += dx[3 * i + 2] * sc;
-            }
-        }
+        this.knotIterations += settleKnots(pos, segs);
     }
 
     private world(id: number, l: Vec3): Vec3 {
@@ -592,6 +516,131 @@ interface Spring {
 const KNOT_TOLERANCE = 0.5;
 /** Most a knot moves in one Newton iteration (m): a slack knot falls toward its ropes' reach. */
 const KNOT_STEP = 0.25;
+
+/** A rope as the knot solve sees it: each end a knot (ka, kb >= 0) or a fixed point (pa, pb). */
+export interface KnotSeg {
+    ka: number;
+    kb: number;
+    pa: Vec3 | null;
+    pb: Vec3 | null;
+    /** Unstretched length (m). */
+    length: number;
+    /** Stiffness (N/m; 0 pulls nothing). */
+    k: number;
+}
+
+/**
+ * Settles knots (`pos`: knot id -> where it is, moved in place) to static equilibrium under taut
+ * ropes' springs and the ropes' own weight lumped at the knots: Newton on each group of knots
+ * joined by ropes, from where they are (a warm start: settled, it takes none). The host runs it on
+ * its ropes before each step; a guest on the ropes it was sent, to draw them. Returns the
+ * iterations taken.
+ */
+export function settleKnots(pos: Map<number, Vec3>, segs: readonly KnotSeg[]): number {
+    // groups: knots joined by ropes between knots
+    const parent = new Map<number, number>();
+    const find = (k: number): number => {
+        let r = k;
+        while (parent.get(r) !== r) r = parent.get(r)!;
+        parent.set(k, r);
+        return r;
+    };
+    for (const k of pos.keys()) parent.set(k, k);
+    for (const s of segs)
+        if (s.ka >= 0 && s.kb >= 0 && pos.has(s.ka) && pos.has(s.kb)) parent.set(find(s.ka), find(s.kb));
+    const groups = new Map<number, number[]>();
+    for (const k of pos.keys()) {
+        const r = find(k);
+        const g = groups.get(r);
+        if (g) g.push(k);
+        else groups.set(r, [k]);
+    }
+    const byGroup = new Map<number, KnotSeg[]>();
+    for (const s of segs) {
+        const k = s.ka >= 0 && pos.has(s.ka) ? s.ka : s.kb >= 0 && pos.has(s.kb) ? s.kb : -1;
+        if (k < 0) continue;
+        const r = find(k);
+        const l = byGroup.get(r);
+        if (l) l.push(s);
+        else byGroup.set(r, [s]);
+    }
+    let iterations = 0;
+    for (const [r, g] of groups) iterations += settleGroup(pos, g, byGroup.get(r) ?? []);
+    return iterations;
+}
+
+function settleGroup(pos: Map<number, Vec3>, g: number[], segs: readonly KnotSeg[]): number {
+    const n = g.length;
+    const N = 3 * n;
+    const index = new Map(g.map((k, i) => [k, i]));
+    const weight = new Float64Array(n);
+    for (const s of segs) {
+        const w = 0.5 * s.length * ROPE.linearMass * GRAVITY;
+        const ia = index.get(s.ka);
+        const ib = index.get(s.kb);
+        if (ia !== undefined) weight[ia] += w;
+        if (ib !== undefined) weight[ib] += w;
+    }
+    const J = new Float64Array(N * N);
+    const f = new Float64Array(N);
+    const K = new Float64Array(9);
+    let iterations = 0;
+    for (let it = 0; it < 12; it++) {
+        J.fill(0);
+        f.fill(0);
+        for (let i = 0; i < n; i++) {
+            f[3 * i + 1] = -weight[i];
+            // a little stiffness everywhere: a knot all of whose ropes are slack still moves
+            // (toward where its weight takes it) instead of the system going singular
+            for (let c = 0; c < 3; c++) J[(3 * i + c) * N + 3 * i + c] = 1;
+        }
+        for (const s of segs) {
+            const ia = index.get(s.ka) ?? -1;
+            const ib = index.get(s.kb) ?? -1;
+            const p = s.pa ?? pos.get(s.ka);
+            const q = s.pb ?? pos.get(s.kb);
+            if (!p || !q) continue;
+            const dx = q.x - p.x;
+            const dy = q.y - p.y;
+            const dz = q.z - p.z;
+            const d = Math.hypot(dx, dy, dz);
+            if (d <= s.length || d < 1e-9 || s.k <= 0) continue;
+            const T = s.k * (d - s.length);
+            const u = [dx / d, dy / d, dz / d];
+            const a = s.k * (1 - s.length / d);
+            const b = (s.k * s.length) / d;
+            for (let x = 0; x < 3; x++) for (let y = 0; y < 3; y++) K[x * 3 + y] = (x === y ? a : 0) + b * u[x] * u[y];
+            for (let x = 0; x < 3; x++) {
+                if (ia >= 0) f[3 * ia + x] += T * u[x];
+                if (ib >= 0) f[3 * ib + x] -= T * u[x];
+                for (let y = 0; y < 3; y++) {
+                    const kv = K[x * 3 + y];
+                    if (ia >= 0) J[(3 * ia + x) * N + 3 * ia + y] += kv;
+                    if (ib >= 0) J[(3 * ib + x) * N + 3 * ib + y] += kv;
+                    if (ia >= 0 && ib >= 0) {
+                        J[(3 * ia + x) * N + 3 * ib + y] -= kv;
+                        J[(3 * ib + x) * N + 3 * ia + y] -= kv;
+                    }
+                }
+            }
+        }
+        let worst = 0;
+        for (let i = 0; i < N; i++) worst = Math.max(worst, Math.abs(f[i]));
+        if (worst < KNOT_TOLERANCE) break;
+        iterations++;
+        const dx = solveDense(J, f, N);
+        let most = 0;
+        for (let i = 0; i < n; i++) most = Math.max(most, Math.hypot(dx[3 * i], dx[3 * i + 1], dx[3 * i + 2]));
+        const sc = most > KNOT_STEP ? KNOT_STEP / most : 1;
+        for (let i = 0; i < n; i++) {
+            const p = pos.get(g[i])!;
+            p.x += dx[3 * i] * sc;
+            p.y += dx[3 * i + 1] * sc;
+            p.z += dx[3 * i + 2] * sc;
+        }
+    }
+    return iterations;
+}
 
 /** Solves J x = f (J is N x N, row-major; Gaussian elimination with partial pivoting). */
 function solveDense(J: Float64Array, f: Float64Array, N: number): Float64Array {

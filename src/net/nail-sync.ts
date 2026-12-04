@@ -702,6 +702,7 @@ export class NailSyncDecoder {
             ropes.push({
                 id,
                 m: {
+                    key: `${id}`,
                     a,
                     b,
                     la: ropePoint(a, i16x3(o + 6)),
