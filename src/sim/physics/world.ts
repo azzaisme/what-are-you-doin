@@ -940,7 +940,7 @@ export class PhysicsWorld {
      * along (dx, dz) (unit, level) and stopped by something: is that a step it can go up? The
      * capsule is swept up (as high as `maxStep` and the room overhead allow), then on, far enough to
      * bring its middle `stepMinWidth` past a step's edge, then down onto the step's top, which must
-     * be ground it can stand on (no steeper than maxClimb). Returns the step's height over the
+     * be ground it can stand on (no steeper than maxClimb), and not a loose piece. Returns the step's height over the
      * ground under it now (`maxStep` or less), which its feet go up by, or 0: no step.
      *
      * The rise is all done in one tick (the camera smooths it); its feet are then held at the step's
@@ -983,7 +983,12 @@ export class PhysicsWorld {
         // down onto the top
         const over = { x: t.x + dx * on, y: raised.y, z: t.z + dz * on };
         const top = cast(over, { x: 0, y: -1, z: 0 }, up + gap);
+        // (onto ground, stone and nailed timber only: a loose piece, a plank lying about, a loose
+        // beam's end, the bucket, is left to the controller as before, to tip or be shoved. Stepped
+        // onto cleanly, three loose beams laid across the gorge's pier carried the bucket over)
         if (!top) return 0;
+        const onto = this.byCollider.get(top.collider.handle);
+        if (onto && onto.kind === 'dynamic' && !onto.nailed) return 0;
         // and the top is under its middle, a face it can stand on, not an edge its round foot
         // caught on from short of the step (a swept capsule's contact normal on an edge reads as
         // nearly level from there)
