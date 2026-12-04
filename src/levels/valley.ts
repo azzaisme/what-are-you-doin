@@ -271,7 +271,7 @@ export function culvertCills(): { u: number; t: number; hu: number; ht: number; 
 export const GORGE = {
     u: 85,
     hw: 4.0,
-    pierHalfU: 0.6,
+    pierHalfU: 0.15,
     pierHalfT: 1.3,
     capDeep: 2.0,
     /** The half-width scenery is scattered clear of (its width before #54), so it stands where it stood. */
@@ -734,8 +734,8 @@ function valleyPieces(): StaticPiece[] {
     // ---- 4: the gorge, its stone pier and a waterfall from the works' outfall
     const gu = GORGE.u;
     const rim = WALL.low;
-    P.push(
-        piece(
+    P.push({
+        ...piece(
             'gorge-pier',
             boxS(GORGE.pierHalfT, (rim - CREEK_BED_Y) / 2, GORGE.pierHalfU),
             gu,
@@ -743,13 +743,15 @@ function valleyPieces(): StaticPiece[] {
             0,
             stone(11),
             { priority: 3 }
-        )
-    );
-    P.push(
-        piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
+        ),
+        anchor: false
+    });
+    P.push({
+        ...piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
             priority: 3
-        })
-    );
+        }),
+        anchor: false
+    });
     for (const side of [-1, 1]) {
         const eu = gu + side * (GORGE.hw + GORGE.capDeep / 2);
         P.push(
