@@ -469,10 +469,16 @@ bucket. The creek is unchanged: it is the Timber Yard's loose-beam lesson, and t
 
 - **Deflection:** a beaver with the bucket 1.9 m out on the gorge's 2.4 m cantilever: down 6.1 mm, it
   holds. The nails must go at the back end: 3 nails just behind the edge let it go.
-- **Building the gorge alone (no bucket), 5/5 each:**
+- **Getting about the gorge alone (no bucket, no timber carried), 5/5 each:**
     - rim → pier by a sprint jump;
     - along the nailed near cantilever, then a walking hop to the pier;
     - along the pier beam, then a jump to the far rim.
+    - These test only moving about. Whether one beaver can also carry the pier beam and the far
+      cantilever over is not measured. The far cantilever's nails go in at its back end, so its builder
+      stands on the far rim.
+- **The crevasse can be built alone from the near side** (the audit of #167 measured it): a beaver
+  carried a beam out along the nailed near cantilever and laid it on the far rim 5/5, then crossed
+  with the bucket 3/5. That build is 3 nails.
 - **A beaver who falls into the crevasse** comes back by the checkpoint path, at its last safe footing
   behind the rim. The bucket's recovery is #154's.
 
@@ -495,9 +501,10 @@ Two causes, each fixed in its own commit:
       joints-sleep, bridge-gate (#151) and the D1 and D2 rows. The one number that moved: the gorge
       cantilever's deflection, 6.4 to 6.1 mm.
     - A bridge asleep before the load: bridge-gate's new row (proper and underbuilt left until every
-      nailed piece sleeps, then the loaded ute) gives the same results as before: proper across at
-      peak 0.04; underbuilt creak@385, break@484, break@486, in the creek. joints-sleep's log dropped
-      on a sleeping bridge is unchanged too (peak 0.130).
+      nailed piece sleeps, at least two steps after building, then the loaded ute) gives the same
+      results with the old code and the new: proper asleep after 0.50 s, across at peak 0.04;
+      underbuilt asleep after 2.12 s, peak 4.21, creak@512, break@609, break@644, in the creek.
+      joints-sleep's log dropped on a sleeping bridge is unchanged too (peak 0.130).
     - Without the change, the cantilever tests fail and the guard reads 1.94.
     - Making the moment's margin scale with the piece's length was tried first; it isn't needed (the
       tests pass without it), and it would loosen every joint's steadiness, so it was left out.
@@ -511,8 +518,26 @@ With both, the guard reads 0.00.
 
 ### Nails
 
-The required worst case is **46** of the level's 160 (#164): the culvert's nailed deck 34, the
-crevasse 6, the gorge 6. The culvert's loose 15-plank deck takes 8 instead.
+The required worst case for #54's three crossings is **46** of the level's 160 (#164): the culvert's
+nailed deck 34, the crevasse 6, the gorge 6. The culvert's loose 15-plank deck takes 8 instead. With
+the creek's bridge to the gate's plan (12), a full Valley run takes 58 at most. (Epic 10's 66–82 was
+estimated before these designs: it took the gorge at 16 and the crevasse at 8–12.)
+
+### Found by #167's audit, fixed
+
+- **The snapped trestle floated in the widened gorge** (left at its place for the old width), and a
+  loose beam laid from the pier at t 0.8 rested on it and carried a beaver with the bucket over the far
+  span. It now hangs nearly upright against the far wall, its top just under the rim, set out from
+  `GORGE.hw`. Hung slantwise from the rim, as before, it still caught one.
+    - A guard: a loose beam laid from the pier over either span, at seven places across the pier
+      (t -1.2 to 1.2), falls in, every one (its middle ends near the gorge's floor, y 0.2-0.6).
+- **The crevasse's four hi-vis posts** stood inside the widened crevasse, on its floor. They are set
+  out from its edges now (0.7 m back, as they were).
+- **The set-down rule had lost its only test** (a bucket nobody holds can't be taken across a gap,
+  `HANDOVER_TEXT`). No crossing leaves a resting bucket within reach from across since #54 (the
+  culvert's headwall seats, 2.4 m apart, put it 2.91 m from the eye). The test is at the works' two
+  crate stacks now: set down on one, within reach of a beaver on the other, nothing to stand on
+  between: refused, with the hint. With the rule switched off, it fails.
 
 ### Tests changed for the new widths (no assert loosened; each new number measured)
 
@@ -621,8 +646,9 @@ failed.
 
 ### Findings
 
-- **The level's nail cap (`NAIL.maxTotal`).** It was 64 when D1 was built: the nailed deck took 34
-  of it, and a full Valley run with proper builds at every crossing needs about 66–82.
+- **The level's nail cap (`NAIL.maxTotal`).** It was 64 when D1 was built, and the nailed deck took
+  34 of it. (The 66–82 for a full run, in Epic 10's section, was estimated before D2's designs; as
+  built, a full run is 58: see D2's Nails.)
     - Ruled: Epic 10 made nail marks ack-listed and raised the cap to 160 (#164). D1 landed after it.
 - **The wheels are raycasts:** a wheel over a gap between planks loses its support. Decks must be
   closely boarded. With 8 spaced planks the ute dragged on its chassis.

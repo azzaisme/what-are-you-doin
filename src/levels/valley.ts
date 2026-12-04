@@ -281,8 +281,8 @@ const gorgeU = (t: number) => GORGE.u + 1.2 * Math.sin(0.06 * t);
 /** The works' retaining wall: the lower yard at 3.8 m, the upper at 5.3 m. */
 export const WALL = { u: 118, low: 3.8, high: 5.3 };
 /**
- * The crevasse across the mountain road (#54): 4.4 m, beyond a sprint jump (measured 3.9 m from a
- * sharp edge), crossed on two nailed cantilevers meeting mid-gap.
+ * The crevasse across the mountain road (#54): 4.4 m, beyond a sprint jump (its first touch measured
+ * 4.04-4.11 m past the sharp edge), crossed on two nailed cantilevers meeting mid-gap.
  */
 export const CREVASSE = {
     u: 170,
@@ -763,8 +763,15 @@ function valleyPieces(): StaticPiece[] {
         P.push(
             piece('pile-bearer', boxS(0.08, 0.25, GORGE_PILE.half), GORGE_PILE.u, GORGE_PILE.top - 0.25, t, darkTimber)
         );
-    // the old trestle's remains hanging off the far rim
-    P.push(piece('trestle-snapped', boxS(0.1, 0.1, 1.3), gu + 2.3, rim - 1.0, 0.8, darkTimber, { pitch: 0.9 }));
+    // the old trestle's remains hanging off the far rim, nearly upright against its wall, the top just
+    // under the rim (set out from GORGE.hw: left where it was for the old width, it hung in mid-air in
+    // the widened gorge, and a loose beam laid from the pier rested on it; hung slantwise from the
+    // rim, it still caught one 0.35 m short of the wall)
+    P.push(
+        piece('trestle-snapped', boxS(0.1, 0.1, 1.3), gu + GORGE.hw - 0.14, rim - 1.4, 0.8, darkTimber, {
+            pitch: 1.45
+        })
+    );
     P.push(piece('trestle-leg', boxS(0.09, 2.0, 0.09), gu - 1.6, 0.5, -1.5, darkTimber, { roll: 0.35 }));
     // the outfall: a concrete pipe end in the far wall, and the water falling from it
     const { u: wu, t: wt } = waterfallSpot();
@@ -926,28 +933,22 @@ function valleyPieces(): StaticPiece[] {
     // ---- 6: the mountain road and the crevasse
     const vu = CREVASSE.u;
     const vt = roadT(vu);
-    for (const side of [-1, 1]) {
-        P.push(
-            piece(
-                'crevasse-post',
-                boxS(0.06, 0.55, 0.06),
-                vu - side * 1.9,
-                groundUT(vu - side * 1.9, vt - 1.9) + 0.55,
-                vt - 1.9,
-                solid(M.HiVis, 0)
-            )
-        );
-        P.push(
-            piece(
-                'crevasse-post',
-                boxS(0.06, 0.55, 0.06),
-                vu - side * 1.9,
-                groundUT(vu - side * 1.9, vt + 1.9) + 0.55,
-                vt + 1.9,
-                solid(M.HiVis, 0)
-            )
-        );
-    }
+    // hi-vis posts at the crevasse's corners, 0.7 m back from its edges (set out from CREVASSE.hw: at
+    // the old 1.9 m they stood inside the widened crevasse, on its floor)
+    for (const side of [-1, 1])
+        for (const dt of [-1.9, 1.9]) {
+            const pu = crevasseU(vt + dt) - side * (CREVASSE.hw + 0.7);
+            P.push(
+                piece(
+                    'crevasse-post',
+                    boxS(0.06, 0.55, 0.06),
+                    pu,
+                    groundUT(pu, vt + dt) + 0.55,
+                    vt + dt,
+                    solid(M.HiVis, 0)
+                )
+            );
+        }
     // the road's edge posts on the way up
     for (let u = 146; u < 190; u += 6) {
         if (Math.abs(u - vu) < 4) continue;

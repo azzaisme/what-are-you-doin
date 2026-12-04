@@ -339,14 +339,18 @@ describe('the gate: an underbuilt bridge fails every time, a proper one holds ev
     }, 900_000);
 });
 
-/** Steps until every jointed piece is asleep (up to 20 s); how long that took (s), or -1. */
+/**
+ * Steps until every jointed piece is asleep (up to 20 s); how long that took (s), or -1. At least two
+ * steps first: a just-built bridge's pieces can read asleep before the world has stepped with its
+ * props taken away.
+ */
 function sleepAll(s: LabSim): number {
     const ids = new Set<number>();
     for (const c of s.joints.graph.connections())
         for (const id of [c.a, c.b]) if (s.physics.bodies.has(id)) ids.add(id);
     const bodies = [...ids].map((id) => s.physics.bodies.get(id)!.body);
     for (let k = 0; k < 60 * 20; k++) {
-        if (bodies.length && bodies.every((b) => b.isSleeping())) return k / 60;
+        if (k >= 2 && bodies.length && bodies.every((b) => b.isSleeping())) return k / 60;
         s.step(neutralCommand(s.tick + 1));
     }
     return -1;

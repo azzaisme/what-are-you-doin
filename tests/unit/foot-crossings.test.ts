@@ -120,8 +120,8 @@ describe('the crevasse: beyond a jump, crossed on two nailed cantilevers (#54)',
     const OUT = CREVASSE.hw;
 
     it('a sprint jump with no bucket never clears it (run-ups of 4 and 8 m, taking off 0.1 to 0.35 m short of the edge): 0 of 6', () => {
-        // (measured when it was set, 2026-12-03: first touch 3.87 to 3.90 m past a sharp edge; the gap
-        // is 4.4 m. A guard: a later change of width or lip that reopens the jump fails here.)
+        // (measured: first touch 4.04 to 4.11 m past the sharp edge, 0.29 m short of the far one; the
+        // gap is 4.4 m. A guard: a later change of width or lip that reopens the jump fails here.)
         const s = valleyAt(5);
         const rim = top;
         let cleared = 0;
@@ -351,6 +351,25 @@ describe('the gorge: a beam on the pier, a nailed cantilever from each rim (#54)
         expect(2 * CREVASSE.hw).toBeGreaterThan(2 * BEAM_HALF.x + 1);
         expect(GORGE.hw - GORGE.pierHalfU - 2 * BEAM_HALF.x).toBeGreaterThan(0.2 - 1e-9);
         expect(GORGE.capDeep - (2 * BEAM_HALF.x - OUT)).toBeGreaterThan(1.2 - 1e-9);
+    });
+
+    it('a loose beam laid from the pier over either span, anywhere across the pier, falls in (nothing in the gorge to bear its other end)', () => {
+        // setup: one beam at a time, laid along the route with its near end 0.15 m onto the pier, at t
+        // across the pier's width (the snapped trestle once held one at t 0.8 over the far span)
+        const out: string[] = [];
+        for (const dir of [-1, 1])
+            for (const t of [-1.2, -0.8, -0.4, 0, 0.4, 0.8, 1.2]) {
+                const s = valleyAt(3);
+                const g = GORGE.u + 1.2 * Math.sin(0.06 * t);
+                const c = routeToWorld(g + dir * (GORGE.pierHalfU - 0.15 + BEAM_HALF.x), t);
+                const e = s.entities.find((x) => x.name === 'beam-5')!;
+                s.physics.place(e.id, pose(c.x, pierTop + BEAM_HALF.z + 0.02, c.z, ALONG_U));
+                for (let k = 0; k < 120; k++) s.step(neutralCommand(s.tick + 1));
+                const y = s.physics.bodies.get(e.id)!.body.translation().y;
+                out.push(`${dir < 0 ? 'near' : 'far'} span, t ${t}: its middle at y ${y.toFixed(2)}`);
+                expect(y, `${dir < 0 ? 'near' : 'far'} span, t ${t}: fell in`).toBeLessThan(capTop - 0.5);
+            }
+        console.log(`loose beams from the pier (rim ${capTop.toFixed(2)}):\n  ${out.join('\n  ')}`);
     });
 
     it('a beaver with the bucket at the near cantilever’s tip (2.4 m out, 3 nails at its back end): it holds, a few mm down', () => {

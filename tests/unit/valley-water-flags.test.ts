@@ -1131,6 +1131,36 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
         expect(hints(s)).toEqual([]);
     }, 240_000);
 
+    it('set down on one crate stack, it can’t be taken from the other (within reach, nothing to stand on between): the hint says why', () => {
+        // (the rule for a bucket nobody holds: ground from your feet to where it is. Since #54 no
+        // crossing's gap leaves a resting bucket within a beaver's reach from across it (the culvert's
+        // headwall seats, 2.4 m apart, put it 2.91 m from the eye); two crate stacks 1.5 m apart do)
+        const s = at(4);
+        const [, b] = crew(s, 2);
+        const crate = (n: number, u: number, level: number) => {
+            const w = routeToWorld(u, -6);
+            const e = s.entities.find((x) => x.name === `crate-${n}`)!;
+            s.physics.place(e.id, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z));
+        };
+        crate(0, 110, 0);
+        crate(1, 110, 1);
+        crate(2, 111.5, 0);
+        crate(3, 111.5, 1);
+        for (let i = 0; i < 60; i++) s.step(neutralCommand(s.tick));
+        // setup: the bucket on top of the first stack (as if set down there), B on the other
+        const bw = routeToWorld(110, -6);
+        s.physics.place(s.bucket.id, pose(bw.x, WALL.low + 1.05, bw.z));
+        for (let i = 0; i < 60; i++) s.step(neutralCommand(s.tick));
+        expect(s.bucket.pose.p.y, 'resting on the stack').toBeGreaterThan(WALL.low + 0.95);
+        stand(b, 111.5, -6, false, WALL.low + 1.05);
+        expect(s.players[1].y, 'B on its stack').toBeGreaterThan(WALL.low + 0.95);
+        const bb = s.bucket.pose.p;
+        b.lookAt(bb.x, bb.y + 0.15, bb.z);
+        expect(s.interaction(1).target, 'within reach').toBe('bucket');
+        expect(take(b), 'taken from the other stack').toBe(false);
+        expect(hints(s)).toContain(HANDOVER_TEXT);
+    }, 120_000);
+
     it('outside the gorge too: within 1.9 m but with nothing to stand on between, refused (two crate stacks)', () => {
         // (two beavers on two stacks of two crates in the works' lower yard, 1.5 m apart: the yard
         // floor is 1 m under their feet between them)
