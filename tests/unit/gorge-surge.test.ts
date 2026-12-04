@@ -25,10 +25,10 @@ import { SIM_HZ } from '../../src/sim/clock.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
 import { SURGE, SURGE_ACTIVE_TEXT, SURGE_PHASE, SURGE_TELL_TEXT } from '../../src/sim/hazard-surge.ts';
 import { HAZARD, packHazardNet, readHazardNet } from '../../src/sim/hazards.ts';
-import { LabSim } from '../../src/sim/lab-sim.ts';
+import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { washUpLots } from '../../src/sim/washup.ts';
-import { pose } from '../../src/voxels/math.ts';
+import { pose, quatRotate, vec3 } from '../../src/voxels/math.ts';
 
 import { hammerAt } from './bridge-helpers.ts';
 import { ALONG_U, cantilever } from './crossing-helpers.ts';
@@ -135,6 +135,112 @@ function stack(s: LabSim, ov: number, spanNails: number, pierNails: number): num
 
 /** The lever as it was before the pier took nails: the near span nailed in, the pier beam and far span loose. */
 const lever = (s: LabSim) => stack(s, 0.6, 1, 0);
+
+/** A beam's two ends (world), the one further up the road first. */
+function endsOf(s: LabSim, name: string) {
+    const b = s.physics.bodies.get(idOf(s, name))!.body;
+    const t = b.translation();
+    const ax = quatRotate(b.rotation(), BEAM_HALF.x, 0, 0, vec3());
+    const e = [
+        { x: t.x + ax.x, y: t.y + ax.y, z: t.z + ax.z },
+        { x: t.x - ax.x, y: t.y - ax.y, z: t.z - ax.z }
+    ];
+    return routeU(e[0].x, e[0].z) > routeU(e[1].x, e[1].z) ? { tip: e[0], back: e[1] } : { tip: e[1], back: e[0] };
+}
+
+/**
+ * By input: to a beam washed up on the near bank (lying along t), take it near its road-side end,
+ * lift it, turn up the road (it swings round ahead), and step sideways onto the road's line.
+ */
+function fetchSpan(s: LabSim, pl: Player, name: string): void {
+    const b = s.physics.bodies.get(idOf(s, name))!.body.translation();
+    const u = routeU(b.x, b.z);
+    const end = routeT(b.x, b.z) + BEAM_HALF.x;
+    const by = routeToWorld(u, end + 0.45);
+    pl.pitch = 0;
+    expect(pl.walkTo(by.x, by.z, 0.12, 2400, 0.6), `to the ${name} on the bank`).toBe(true);
+    const g = routeToWorld(u, end - 0.25);
+    pl.lookAt(g.x, b.y + BEAM_HALF.z, g.z, 20);
+    pl.step({ grab: true });
+    pl.step({}, 10);
+    expect(s.physics.heldIdOf(0), `took the ${name}`).toBe(idOf(s, name));
+    for (let i = 0; i < 40; i++) {
+        pl.pitch += (-0.15 - pl.pitch) / 10;
+        pl.step();
+    }
+    const y0 = pl.yaw;
+    const d = Math.atan2(Math.sin(ROUTE_YAW - y0), Math.cos(ROUTE_YAW - y0));
+    for (let i = 1; i <= 120; i++) {
+        pl.yaw = y0 + (d * i) / 120;
+        pl.step();
+    }
+    for (let i = 0; i < 600 && Math.abs(routeT(s.player.x, s.player.z)) > 0.03; i++)
+        pl.step({ moveX: Math.max(-0.5, Math.min(0.5, -routeT(s.player.x, s.player.z) * 2)) });
+    pl.step({}, 30);
+    expect(s.physics.heldIdOf(0), `still holding the ${name}`).toBe(idOf(s, name));
+}
+
+/**
+ * By input: carrying a span (fetchSpan), up to the near rim until its far end is 0.3 m onto the pier
+ * beam's end; square it on the road's line, lower it to just over the pier beam, and let go: its
+ * back end comes down on the cap.
+ */
+function layNearSpan(s: LabSim, pl: Player, name: string): void {
+    const tipU = () => routeU(endsOf(s, name).tip.x, endsOf(s, name).tip.z);
+    for (let i = 0; i < 900 && tipU() < gu - BEAM_HALF.x + 0.3; i++)
+        pl.step({ moveZ: 0.7, moveX: Math.max(-0.3, Math.min(0.3, -routeT(s.player.x, s.player.z) * 2)) });
+    pl.step({}, 30);
+    const line = () => {
+        const e = endsOf(s, name);
+        return { tip: routeT(e.tip.x, e.tip.z), back: routeT(e.back.x, e.back.z) };
+    };
+    const steer = () => {
+        const { tip, back } = line();
+        pl.yaw += Math.max(-0.004, Math.min(0.004, (tip - back) * 0.02));
+        return { moveX: Math.max(-0.2, Math.min(0.2, -((tip + back) / 2) * 3)) };
+    };
+    for (let i = 0; i < 400; i++) {
+        const { tip, back } = line();
+        if (Math.abs(tip) < 0.02 && Math.abs(back) < 0.02) break;
+        pl.step(steer());
+    }
+    for (let i = 0; i < 300 && Math.max(endsOf(s, name).tip.y, endsOf(s, name).back.y) - WALL.low > 0.45; i++) {
+        pl.pitch -= 0.004;
+        pl.step(steer());
+    }
+    pl.step({}, 30);
+    pl.step({ grab: true });
+    pl.step({}, 90);
+    expect(s.physics.heldIdOf(0), 'let go').toBe(-1);
+}
+
+/**
+ * By input: the bucket (set-up: set down on the road 3.5 m short of the near rim) picked up and carried
+ * along the road's line over the gorge to the far side. Whether it got over, held.
+ */
+function carryOver(s: LabSim): { over: boolean; furthest: number } {
+    const bw = routeToWorld(near - 3.5, T + 0.4);
+    s.physics.place(s.bucket.id, pose(bw.x, WALL.low + 0.1, bw.z));
+    for (let k = 0; k < 30; k++) s.step(neutralCommand(s.tick + 1));
+    const st = routeToWorld(near - 4.6, T);
+    s.placePlayer(st.x, st.z, ROUTE_YAW);
+    const pl = new Player(s);
+    pl.yaw = ROUTE_YAW;
+    pl.step({}, 20);
+    expect(pl.grabBucket(), 'picked up the bucket').toBe(true);
+    const ahead = routeToWorld(near + 1, T);
+    pl.lookAt(ahead.x, s.player.y + EYE_HEIGHT, ahead.z, 30);
+    let furthest = -Infinity;
+    for (const u of [near - 2.2, near - 0.3, near + OUT - 0.3, gu, far - OUT + 0.3, far + 0.3, far + 1.8]) {
+        const w = routeToWorld(u, T);
+        const ok = pl.walkTo(w.x, w.z, 0.3, 1500, 0.5);
+        furthest = Math.max(furthest, routeU(s.player.x, s.player.z));
+        if (!ok) break;
+    }
+    pl.step({}, 60);
+    const p = s.bucket.pose.p;
+    return { over: s.physics.heldIdOf(0) === s.bucket.id && routeU(p.x, p.z) > far && p.y > WALL.low - 0.5, furthest };
+}
 
 /**
  * By input, the beaver stands on the near rim (stepping in place: it only waits) while the surge comes
@@ -381,6 +487,44 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
             expect(Math.min(...spots.map((w) => Math.hypot(a.x - w.x, a.z - w.z))), 'on a washup spot').toBeLessThan(
                 0.6
             );
+    });
+
+    it('rebuilt after the surge: both spans fetched from the washup by input, the near one laid by input, the far one laid (declared set-up), and the bucket carried over by input', () => {
+        const { s, pl } = gorge();
+        expect(stack(s, 0.3, 0, 1)).toBe(1);
+        for (let k = 0; k < 60; k++) pl.step();
+        weather(s, pl);
+        expect(s.hazards.surge!.moved, 'both spans swept').toBe(2);
+        // by input: the near span from the bank, laid from the near cap onto the pier beam's end
+        fetchSpan(s, pl, 'beam-6');
+        layNearSpan(s, pl, 'beam-6');
+        const e6 = endsOf(s, 'beam-6');
+        console.log(
+            `gorge surge rebuilt: the near span laid by input, back end at u ${routeU(e6.back.x, e6.back.z).toFixed(2)} (${(e6.back.y - WALL.low).toFixed(2)} m up), tip at u ${routeU(e6.tip.x, e6.tip.z).toFixed(2)} (${(e6.tip.y - WALL.low).toFixed(2)} m up), ${(routeU(e6.tip.x, e6.tip.z) - (gu - BEAM_HALF.x)).toFixed(2)} m onto the pier beam`
+        );
+        expect(routeU(e6.back.x, e6.back.z), 'its back end on the near cap').toBeLessThan(near - 0.3);
+        expect(e6.back.y, 'resting on the cap').toBeGreaterThan(capTop);
+        expect(routeU(e6.tip.x, e6.tip.z) - (gu - BEAM_HALF.x), 'onto the pier beam').toBeGreaterThan(0.15);
+        expect(e6.tip.y, 'resting on the pier beam').toBeGreaterThan(pierTop + 2 * BEAM_HALF.z);
+        // by input: the far span fetched from the bank too (a solo beaver can't lay it: see the PR's
+        // known limit), and set down by the rim
+        const rim = routeToWorld(near - 3, T);
+        expect(pl.walkTo(rim.x, rim.z, 0.3, 1500, 0.6), 'back off the rim').toBe(true);
+        fetchSpan(s, pl, 'beam-7');
+        pl.step({ grab: true });
+        pl.step({}, 60);
+        // set-up (declared): the far span laid from the pier beam's far end onto the far cap
+        const top = Math.max(pierTop + 2 * BEAM_HALF.z, capTop) + BEAM_HALF.z + 0.03;
+        const c = routeToWorld(gu + (2 * BEAM_HALF.x - 0.3), T);
+        s.physics.place(idOf(s, 'beam-7'), pose(c.x, top, c.z, ALONG_U));
+        for (let k = 0; k < 90; k++) s.step(neutralCommand(s.tick + 1));
+        // by input: the bucket carried over
+        const r = carryOver(s);
+        console.log(
+            `gorge surge rebuilt: the bucket ${r.over ? 'over' : 'not over'}, furthest ${(r.furthest - near).toFixed(2)} m out; falls ${s.progress.falls}`
+        );
+        expect(r.over, 'the bucket over the rebuilt crossing').toBe(true);
+        expect(s.progress.falls).toBe(0);
     });
 
     it('nothing over the gap, nothing comes; and none in the director’s quiet start', () => {

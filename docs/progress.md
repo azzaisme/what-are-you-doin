@@ -19,13 +19,16 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
       spell after each, at most twice a run, and not once the bucket is over.
 - **Measured at the gorge** (bridges laid as Epic 5's tests lay them; the surge comes by itself):
 
-| bridge                                                                     | what the surge did                                                                                       | nails' peak load (1 = break) |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| a lone loose beam on the pier                                              | swept, left on the near bank                                                                             | –                            |
-| Epic 5's cantilevers, 3 nails each, the pier beam loose between their tips | all held                                                                                                 | 0.22 (0.08 before)           |
-| the same with 2 nails each                                                 | all held                                                                                                 | 0.38 (0.12 before)           |
-| the same with no nails                                                     | all three swept, left on the near bank                                                                   | –                            |
-| the lever: a span nailed into the loose pier beam, the other span loose    | all swept (the pier beam isn't fastened to anything); its nails held; the nailed pair washed up together | –                            |
+| bridge                                                                                   | what the surge did                                                                                                            | nails' peak load (1 = break) |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| a lone loose beam on the pier                                                            | swept, left on the near bank                                                                                                  | –                            |
+| Epic 5's cantilevers, 3 nails each, the pier beam loose between their tips               | all held                                                                                                                      | 0.22 (0.08 before)           |
+| the same with 2 nails each                                                               | all held                                                                                                                      | 0.38 (0.12 before)           |
+| the same with no nails                                                                   | all three swept, left on the near bank                                                                                        | –                            |
+| the lever: a span nailed into the loose pier beam, the other span loose                  | all swept (the pier beam isn't fastened to anything); no nail gave to the push (the 4.6 m fall into the gorge can break them) | –                            |
+| Epic 5's cantilevers all nailed, the pier beam nailed to the pier (#175)                 | all held, nothing moved more than 3 mm                                                                                        | 0.24                         |
+| the lever all nailed: the pier beam to the pier, both spans into it                      | all held, nothing moved more than 7 mm                                                                                        | 0.17                         |
+| the pier beam nailed once, the spans loose 0.3 m onto its ends (the layout that crosses) | both spans swept and washed up; the pier beam stayed                                                                          | –                            |
 
 - **A loose beam jammed between nailed work counts as held** (the Conductor's ruling: nails hold
   first). In Epic 5's layout the pier beam is wedged between the two cantilevers' tips, and the
@@ -43,18 +46,36 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
       still nailed, the beams 0.206 m apart (0.207 before).
     - With one nail per beam, one nail broke while the bridge tumbled in the current, before the
       washup. That's the flood's force, not the washup.
+- **Rebuilt after a surge, by input:** after the one-nail layout lost both spans, a beaver fetched
+  both from the washup and laid the near one from the cap 0.28 m onto the pier beam's end, all by
+  input. The far span was then laid as set-up, and the bucket was carried over by input with no
+  falls. The washup spots now lie side by side, 0.5 m apart across the beams; at first the swept
+  beams landed overlapping.
+- **Known limit: a solo beaver can't yet rebuild the one-nail layout after a surge.**
+    - With only the near span back, the pier beam tips on its narrow pier as the beaver walks out
+      (it fell at u 83), and standing still to nail broke the pier beam's single nail.
+    - Nailing the near span down first, at its back end into the cap and its tip into the pier beam,
+      lets an empty-handed beaver walk out. But a third nail at each end was refused (2 each), and
+      carrying the 36 kg far span out along it broke the nails, 5 down to 0.
+    - The solo gorge's far span was already out of reach (#54), so this doesn't newly block a solo
+      run. The Conductor has sent the "carrying timber over your own bridge breaks it" finding to
+      Epic 5 to investigate.
+    - A two-player rebuild isn't cheap here: the lone span tips before a second beaver can get out
+      onto the pier beam to help.
 - **Online:** the surge's phase rides in the hazard state the host already sends. An older host
   sends none, which reads as no surge, so the protocol stays at 6. A guest saw tell, push, recede,
   gone.
 - **Code:** a new module, `src/sim/hazard-surge.ts`. Small hooks in the director (`hazards.ts`), the
   Valley's hazard data, the rumble (`game-audio.ts`), and the spray (`particles.ts`, `main.ts`).
-- **Tests** (`tests/unit/gorge-surge.test.ts`, 9 rows; the beaver walks by input; the surge comes
+- **Tests** (`tests/unit/gorge-surge.test.ts`, 14 rows; the beaver walks by input; the surge comes
   by itself):
     - level data;
     - the lone beam swept and washed up;
     - the jammed pier beam held with 3 and with 2 nails, the nails at or under 0.5;
     - the no-nail layout swept;
-    - the lever;
+    - the lever, loose and all nailed; layout (1) all nailed; the one-nail layout's spans swept;
+    - the washup moving a nailed group together;
+    - the rebuild after a surge (above);
     - nothing comes with nothing over the gap, and none in the quiet start;
     - determinism;
     - online.
