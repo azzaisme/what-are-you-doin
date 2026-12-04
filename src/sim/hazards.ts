@@ -31,6 +31,7 @@ import { SurgeHazard } from './hazard-surge.ts';
 import type { SurgeSpec } from './hazard-surge.ts';
 import { TreeHazard } from './hazard-tree.ts';
 import type { TreeHazardHost } from './hazard-tree.ts';
+import { GROUND } from './joints/graph.ts';
 import type { SimEvent } from './lab-sim.ts';
 import { GRAB } from './physics/grab.ts';
 import { applyFlood, pressStanding } from './physics/water.ts';
@@ -175,6 +176,8 @@ export interface HazardHost {
     readonly closure?: ClosureEntities;
     /** The goose (#78). */
     readonly goose?: GooseEntity;
+    /** The nails (the gorge surge washes a nailed group up together, #88). */
+    readonly joints?: { graph: { connections(): Iterable<{ a: number; b: number }> } };
 }
 
 interface Quat4 {
@@ -381,6 +384,7 @@ export class HazardDirector {
                     seed: this.seed,
                     say: (t) => this.say(h, t),
                     outcome: (t) => this.outcome(tick, 'gorge surge', t),
+                    group: (id) => nailedGroup(h, id),
                     nameOf: (id) => h.entities.find((e) => e.id === id)?.name.replace(/^extra-|-\d+$/g, '') ?? 'piece'
                 },
                 this.canStart(h, tick)
@@ -900,6 +904,21 @@ export function crossingFrame(c: { yaw?: number }, p: { x: number; z: number }):
     const cs = Math.cos(a);
     const sn = Math.sin(a);
     return { x: cs * p.x - sn * p.z, z: sn * p.x + cs * p.z };
+}
+
+/** The pieces nailed together with `id` (itself first), and whether any is nailed to the ground. */
+function nailedGroup(h: HazardHost, id: number): { ids: number[]; anchored: boolean } {
+    const conns = h.joints ? [...h.joints.graph.connections()] : [];
+    const ids = [id];
+    let anchored = false;
+    for (let k = 0; k < ids.length; k++)
+        for (const c of conns) {
+            const o = c.a === ids[k] ? c.b : c.b === ids[k] ? c.a : null;
+            if (o === null) continue;
+            if (o === GROUND) anchored = true;
+            else if (!ids.includes(o)) ids.push(o);
+        }
+    return { ids, anchored };
 }
 
 /** Seeded 0..1 (deterministic: the same run gives the same gusts). */

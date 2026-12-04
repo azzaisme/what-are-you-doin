@@ -10,13 +10,14 @@
  * - **Tell (SURGE.tellS):** a rumble from the outfall and its spray building (guests: the phase in
  *   the hazard state), and a toast.
  * - **The surge (SURGE.pushS):** every unheld dynamic piece with any of it inside the channel
- *   (`zone`, below `top`) is pushed downstream with a little lift, at each of its sample points
+ *   (`zone`, below `top`) is pushed downstream and borne up, at each of its sample points
  *   inside, SURGE.accel and SURGE.lift per kilogram: more than a loose beam's friction holds. Nailed
  *   pieces take the same push; their nails hold it (a nail's force stays far under its break,
- *   measured in tests/unit/gorge-surge.test.ts). The beavers and the bucket are not pushed (nor is
+ *   measured in tests/unit/gorge-surge.test.ts). A loose piece jammed between nailed work is held
+ *   by it (the #88 ruling: nails hold first). The beavers and the bucket are not pushed (nor is
  *   anything held).
  * - **Washup:** when it has gone, timber it took into the gorge is left on the near bank downstream
- *   (`washup`, in order), so a surge costs time, never the run.
+ *   (`washup`, in order), a nailed group together as it lies, so a surge costs time, never the run.
  *
  * Host only, like the rest of the director: guests get its phase in the hazard state.
  */
@@ -59,12 +60,18 @@ export const SURGE = {
     cooldownS: 75,
     max: 2,
     /**
-     * The push downstream and the lift (m/s^2 on each kilogram inside): a beam's friction (0.75)
-     * holds 0.75 x (9.81 - 3) = 5.1 m/s^2, so a loose one slides at 1.9 m/s^2 more and is gone well
-     * within the push; on a 36 kg beam it is 255 N downstream, far under one nail's 4 kN.
+     * The push downstream and the lift (m/s^2 on each kilogram inside). The lift (the water bearing
+     * timber up) leaves a beam's friction (0.75) holding 0.75 x (9.81 - 6.5) = 2.5 m/s^2, so a loose
+     * one slides at 2.5 more and is gone well within the push: 180 N downstream on a 36 kg beam, far
+     * under one nail's 4 kN. Measured at the gorge (tests/unit/gorge-surge.test.ts), the nailed
+     * cantilevers' nails peak at 0.22 of their break with 3 nails each, 0.38 with 2.
+     * A loose beam jammed between nailed work (the pier beam between two nailed cantilevers' tips)
+     * is held by them: the #88 ruling, nails hold first. Pushing harder to free it costs the nails:
+     * at 9, 3-nail cantilevers peak at 0.35 and 2-nail ones at 1.02; at 12, 2-nail ones free it at
+     * 1.29; at 15, 3-nail ones free it at 0.84, and 2-nail ones break and are swept away.
      */
-    accel: 9,
-    lift: 3,
+    accel: 5,
+    lift: 6.5,
     /** Sample points along a piece's longest side (each takes its share of the mass). */
     samples: 8,
     /** Resting: slower than this (m/s). */
@@ -87,6 +94,11 @@ export interface SurgeContext {
     seed: number;
     /** Entity names (the washup toast). */
     nameOf: (id: number) => string;
+    /**
+     * The pieces nailed together with `id` (itself included), and whether any of them is nailed to
+     * the ground: a nailed group is washed up together, as it lies (default: alone, not anchored).
+     */
+    group?: (id: number) => { ids: number[]; anchored: boolean };
 }
 
 export const SURGE_TELL_TEXT =
@@ -235,25 +247,48 @@ export class SurgeHazard {
         }
     }
 
-    /** It has gone: timber it took down into the gorge is left on the near bank downstream. */
+    /**
+     * It has gone: timber it took down into the gorge is left on the near bank downstream, a nailed
+     * group together as it lies (moved, not turned: its nails stay as they were).
+     */
     private washUp(c: SurgeContext): void {
         const pw = c.physics;
         const names: string[] = [];
+        const done = new Set<number>();
         let n = 0;
         for (const id of [...this.touched].sort((x, y) => x - y)) {
-            const pb = pw.bodies.get(id);
-            if (!pb || pw.holders(id) > 0) continue;
-            if (pb.body.translation().y > this.spec.downY) continue;
+            if (done.has(id)) continue;
+            const g = c.group?.(id) ?? { ids: [id], anchored: false };
+            for (const m of g.ids) done.add(m);
+            const bodies = g.ids.map((m) => pw.bodies.get(m)).filter((b) => b !== undefined);
+            if (g.anchored || bodies.length === 0 || bodies.some((b) => pw.holders(b.id) > 0)) continue;
+            // down in the gorge: all of it below the line
+            if (bodies.some((b) => b.body.translation().y > this.spec.downY)) continue;
             const spot = this.spec.washup[n % this.spec.washup.length];
             const layer = Math.floor(n / this.spec.washup.length);
             n++;
-            pw.place(id, { p: { x: spot.x, y: spot.y + 0.25 * layer, z: spot.z }, q: { ...pb.spawn.q } });
-            names.push(c.nameOf(id));
+            const lead = bodies[0].body.translation();
+            const low = Math.min(...bodies.map((b) => b.body.translation().y));
+            const dx = spot.x - lead.x;
+            const dy = spot.y + 0.25 * layer - low;
+            const dz = spot.z - lead.z;
+            if (bodies.length === 1) {
+                const p = bodies[0].body.translation();
+                pw.place(bodies[0].id, { p: { x: p.x + dx, y: p.y + dy, z: p.z + dz }, q: { ...bodies[0].spawn.q } });
+            } else
+                // a nailed group: shifted as it lies (place() unfastens what it moves; these stay nailed)
+                for (const b of bodies) {
+                    const p = b.body.translation();
+                    b.body.setTranslation({ x: p.x + dx, y: p.y + dy, z: p.z + dz }, true);
+                    b.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+                    b.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+                }
+            names.push(bodies.length === 1 ? c.nameOf(bodies[0].id) : `${bodies.length} nailed pieces`);
         }
         this.touched.clear();
         this.moved += n;
         if (n > 0) {
-            const what = n === 1 ? `the ${names[0]}` : `${n} pieces of timber`;
+            const what = n === 1 ? `the ${names[0]}` : `${n} lots of timber`;
             c.say(`The surge left ${what} on the near bank, downstream of the crossing.`);
             c.outcome(`washed up ${n}`);
         } else c.outcome('held');
