@@ -700,6 +700,8 @@ let frameTimeHead = 0;
 let lastFrameStamp = performance.now();
 let renderTime = 0;
 let prevGustPhase = 0;
+/** When the gorge surge's spray was last thrown (render time, s). */
+let surgeSprayAt = -1;
 /** How far the camera is under the weather's area (eased, so its fog fades in and out at the edge). */
 let weatherUnder = 0;
 /**
@@ -1073,6 +1075,24 @@ class LabDirector extends Script {
                 );
         }
         prevGustPhase = hz.gust;
+        // the gorge surge (#88): spray building at the works' outfall in its tell, and thrown up over
+        // the crossing while it runs
+        const surgeFx = level.hazards?.surge?.fx;
+        if (surgeFx && (hz.surge ?? 0) !== 0 && Math.abs(renderTime - surgeSprayAt) > 0.2) {
+            surgeSprayAt = renderTime;
+            const o = surgeFx.outfall;
+            fx.spray(renderTime, o.x, o.y, o.z, hz.surge === 1 ? 6 : 12);
+            if (hz.surge === 2) {
+                const c = surgeFx.crossing;
+                fx.spray(
+                    renderTime,
+                    c.x + Math.sin(renderTime * 7) * 1.5,
+                    c.y,
+                    c.z + Math.cos(renderTime * 5) * 1.5,
+                    14
+                );
+            }
+        }
         // the weather (Epic 9): fog over its own area, rain or snow round the camera
         const wSpec = level.hazards?.weather;
         if (wSpec && level.stream) {

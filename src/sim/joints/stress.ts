@@ -34,6 +34,9 @@ import type { Connection, JointGraph } from './graph.ts';
 const FRICTION_PREFERENCE = 1000;
 /** A face edge closer to the nails than this (m) gives them no lever against a moment. */
 const MIN_REACH = 0.02;
+/** A folded contact counts as the pieces pressing there from this share of the strongest one. */
+const BEARING_SHARE = 0.1;
+
 /** Friction of the faces a joint presses together (timber on timber or stone, static). */
 export const FRICTION = 0.5;
 /** The time a connection's load is averaged over, for what it carries asleep (s). */
@@ -204,6 +207,11 @@ export class StressMeter {
      * recorded into it (cleared every step). Null, the default, records nothing.
      */
     debugContacts: StressContact[] | null = null;
+    /**
+     * This step's contacts folded into each connection (by id): where its pieces press on each
+     * other (world) and how hard (normal impulse). The prying edge must be one they touch at.
+     */
+    private readonly bearings = new Map<number, { x: number; y: number; z: number; jn: number }[]>();
 
     constructor(pw: PhysicsWorld, graph: JointGraph) {
         this.pw = pw;
@@ -329,10 +337,12 @@ export class StressMeter {
 
     after(): void {
         if (this.debugContacts) this.debugContacts.length = 0;
+        this.bearings.clear();
         // connections gone since: forget them
         for (const id of [...this.loads.keys()]) if (!this.graph.get(id)) this.loads.delete(id);
         for (const id of [...this.mean.keys()]) if (!this.graph.get(id)) this.mean.delete(id);
         for (const id of [...this.drift.keys()]) if (!this.graph.get(id)) this.drift.delete(id);
+
         // asleep, a connection carries what it carried on average as it came to rest (its last
         // step alone may be a settling wobble: a cantilever that slept on one read 11 % short)
         for (const c of this.graph.connections()) {
@@ -434,7 +444,13 @@ export class StressMeter {
                             const fx = sign * n.x * jn;
                             const fy = sign * n.y * jn;
                             const fz = sign * n.z * jn;
-                            const folded = own.length > 0 && this.nearest(own, qx, qy, qz) !== null;
+                            const into = own.length > 0 ? this.nearest(own, qx, qy, qz) : null;
+                            const folded = into !== null;
+                            if (into) {
+                                let list = this.bearings.get(into.id);
+                                if (!list) this.bearings.set(into.id, (list = []));
+                                list.push({ x: qx, y: qy, z: qz, jn });
+                            }
                             this.debugContacts?.push({
                                 x: qx,
                                 y: qy,
@@ -576,6 +592,30 @@ export class StressMeter {
                 a ? support(nearestCollider(a.colliders, P), P, ul) : 0,
                 other ? support(other, P, ul) : Infinity
             );
+            // where the pieces really press, timber to timber. In a loop of nailed pieces (a span
+            // nailed at both ends, one of them a lap into another beam) the solve can give the moment
+            // the opposite sign to the physics: it tipped a lap onto its tip edge, 4 cm from the nails
+            // (7.1 kN of withdrawal under one beaver), with the tip lifted 12 mm clear and the pieces
+            // bearing at the lap's other edge, 0.26 m away. Pressed together only the other way, they
+            // pry about the furthest point they press at there (ADR 0017). Not into stone: measured
+            // pivoting on the right side, and a wheel knocking an anchored beam's end for a tick, read
+            // as a bearing behind its nails, cracked the yard's underbuilt bridge at once (132 kN).
+            const pressed = c.b === GROUND ? undefined : this.bearings.get(c.id);
+            let far = 0;
+            if (pressed && pressed.length > 0) {
+                let most = 0;
+                for (const q of pressed) most = Math.max(most, q.jn);
+                let ahead = 0;
+                let behind = 0;
+                for (const q of pressed) {
+                    if (q.jn < BEARING_SHARE * most) continue;
+                    const s = (q.x - P[0]) * ul[0] + (q.y - P[1]) * ul[1] + (q.z - P[2]) * ul[2];
+                    ahead = Math.max(ahead, s);
+                    behind = Math.max(behind, -s);
+                }
+                if (ahead <= MIN_REACH && behind > MIN_REACH) far = behind;
+            }
+            if (far > 0) reach = Math.min(NAIL.faceReach, far);
         }
         let pull: number;
         let moment: number;

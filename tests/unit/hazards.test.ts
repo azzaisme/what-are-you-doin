@@ -18,10 +18,11 @@ import {
 import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { PlaytestLog } from '../../src/playtest/telemetry.ts';
-import { neutralCommand } from '../../src/sim/commands.ts';
+import { ACTION_NAIL, neutralCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
 import { TREE, TREE_TELL } from '../../src/sim/hazard-tree.ts';
 import { HAZARD, PHASE, gustExposure, packHazardNet, readHazardNet } from '../../src/sim/hazards.ts';
+import { GROUND } from '../../src/sim/joints/graph.ts';
 import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import { applyFlood, shapeSamples, shapeVolume } from '../../src/sim/physics/water.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
@@ -36,6 +37,8 @@ import {
     quatRotate,
     vec3
 } from '../../src/voxels/math.ts';
+
+import { Player } from './play.ts';
 
 beforeAll(() => initPhysics());
 
@@ -1352,6 +1355,74 @@ describe('hazard director: online, through real host and guest sessions', () => 
         gs.leave();
         hs.stop();
     }, 60_000);
+});
+
+describe('hazard director: the flood keeps the players’ nails (#88)', () => {
+    it('the bridge’s two beams and a plank nailed across them, by input: the flood takes them, and washes them up still nailed', () => {
+        const s = yard();
+        s.runTo(S(HAZARD.graceS) + 10);
+        // set-up: both beams across the gap side by side, a plank laid across them over the water
+        bridgeBeams(s);
+        s.runTo(s.tick + 30);
+        const [b0, b1, pk] = [byName(s, 'beam-0'), byName(s, 'beam-1'), byName(s, 'extra-plank-0')];
+        const deckZ = BRIDGE.zc + 0.6;
+        const beamTop = Math.max(b0.pose.p.y, b1.pose.p.y) + 0.075;
+        s.physics.place(pk.id, pose(BRIDGE_X, beamTop + 0.07, deckZ, quatFromYawPitchRoll(0, Math.PI / 2, 0)));
+        s.runTo(s.tick + 30);
+        // by input: a beaver walks out onto the beams and nails the plank down into each, twice
+        s.fpActive = true;
+        s.placePlayer(BRIDGE_X, BRIDGE.nearEdge + 1.2, 0);
+        const pl = new Player(s);
+        pl.step({}, 20);
+        expect(pl.walkTo(BRIDGE_X, deckZ + 0.6, 0.12, 1200, 0.4), 'out onto the beams').toBe(true);
+        pl.step({}, 20);
+        const nails = () => [...s.joints.graph.connections()].reduce((n, c) => n + c.nails.length, 0);
+        /** Nails between the plank and a beam. */
+        const into = (id: number) =>
+            [...s.joints.graph.connections()]
+                .filter((c) => c.a === id || c.b === id)
+                .reduce((n, c) => n + c.nails.length, 0);
+        // two nails into each beam, side by side along it
+        for (let k = 0; k < 16 && !(into(b0.id) >= 2 && into(b1.id) >= 2); k++) {
+            const top = pk.pose.p.y + 0.05;
+            const beam = into(b0.id) < 2 ? -0.105 : 0.105;
+            pl.lookAt(BRIDGE_X + beam, top, deckZ + 0.045 * (k % 2 ? 1 : -1), 15);
+            pl.step({ action: ACTION_NAIL });
+            pl.step({}, 10);
+        }
+        const conns = [...s.joints.graph.connections()];
+        expect(into(b0.id) >= 2 && into(b1.id) >= 2, 'the plank nailed into both beams, two nails each, by input').toBe(
+            true
+        );
+        expect(
+            conns.every((c) => c.b !== GROUND && c.a !== GROUND),
+            'to each other only'
+        ).toBe(true);
+        const n0 = nails();
+        // and back to the bank, out of the way
+        expect(pl.walkTo(BRIDGE_X + 1.5, BRIDGE.nearEdge + 2, 0.3, 1500, 0.5), 'back on the bank').toBe(true);
+        const gap = () => {
+            const a = s.physics.bodies.get(b0.id)!.body.translation();
+            const b = s.physics.bodies.get(b1.id)!.body.translation();
+            return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        };
+        const gap0 = gap();
+        // the flood
+        runUntil(s, () => s.hazards.floodPhase === PHASE.tell, TO_SIREN);
+        expect(s.hazards.floodPhase).toBe(PHASE.tell);
+        runUntil(s, () => s.hazards.floodPhase === PHASE.idle, FLOOD_TICKS);
+        s.runTo(s.tick + 30);
+        const a = s.physics.bodies.get(b0.id)!.body.translation();
+        const spots = timberYardLevel.hazards!.flood!.washup;
+        console.log(
+            `the flood and the bridge nailed together (${n0} nails): washed up ${s.hazards.floodMoved} pieces; beam-0 at (${a.x.toFixed(2)}, ${a.y.toFixed(2)}, ${a.z.toFixed(2)}); the beams ${gap0.toFixed(3)} m apart before, ${gap().toFixed(3)} after; ${nails()} nails`
+        );
+        expect(s.hazards.floodMoved, 'it took all three').toBe(3);
+        expect(nails(), 'still nailed').toBe(n0);
+        expect(Math.abs(gap() - gap0), 'as they were nailed').toBeLessThan(0.05);
+        expect(Math.min(...spots.map((w) => Math.hypot(a.x - w.x, a.z - w.z))), 'on the bank').toBeLessThan(2);
+        expect(a.y, 'out of the water').toBeGreaterThan(CREEK_WATER_Y + 0.2);
+    }, 120_000);
 });
 
 describe('hazard director: the level stays winnable', () => {
