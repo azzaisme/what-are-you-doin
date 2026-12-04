@@ -14,6 +14,7 @@
 - **The mountain fog starts at u 149 now (it was 138)**, past the far bank of Epic 11's planned ravine (about u 129.5–145.5), so a fog bank never hides the rope tie-offs.
     - The fog walk test starts at u 149.5 and still walks to u 166 by the edge posts. Its in-fog check point moved from u 150 to 156.
     - The first icy pitch (u 150–162) is still under the fog, as before.
+    - The browser weather spec's fog stop moved from u 148 to 149.5, just inside the zone. At 148 its two full-fog tests waited for fog that never came, and timed out.
 - **Tests:** `tests/unit/gorge-surge.test.ts`'s rebuild row now does the whole rebuild by input, with nothing laid as set-up but the bridge before the surge. `valley-weather.test.ts` follows the fog's new start. Both pass in both tiers.
 
 ## The gorge surges: the works' outfall sweeps loose timber off the crossing (2026-12-04, Epic 9, #88)
