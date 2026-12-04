@@ -12,9 +12,11 @@ within the headroom). The works' hall and tanks moved to make room.
   six independent bays, each nailed to a cross plank hung from its tips, its far ends on crossed
   hangers; two main cables rock to rock; the hangers taken up after the props go.
 - **Measured, by input:** solo with the bucket 5 of 5 (deck at most 0.40 m below the rim, at most
-  4.85 kN of tension, nothing breaks); duo 3 of 3 as a reported row (the owner decides whether two may
-  cross at once); timber alone and one cable cut both fail, as they should; Epic 5's meter peaks at
-  0.54 crossing it.
+  4.85 kN of tension, nothing breaks); duo 3 of 3 as a reported row; timber alone and one cable cut
+  both fail, as they should; Epic 5's meter peaks at 0.54 crossing it.
+- **One beaver at a time (the owner's call):** in co-op, the first time a second beaver steps onto
+  the rope deck while another is on it, a hint says "The rope bridge takes one beaver at a time: wait
+  for the other to cross." It shows once a run, and never solo.
 - **Known case:** nailing the walkway into one ladder tears it while settling (38 of 54 nails): the
   meter is right, and the bays stay lashed apart.
 

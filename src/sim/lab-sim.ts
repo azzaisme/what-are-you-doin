@@ -131,6 +131,8 @@ export const HANDOVER_TEXT = 'Can’t take the bucket across a gap or from far o
 export const HEAVY_JUMP_TEXT = 'Too heavy to jump with the bucket: build the crossing to get it over.';
 /** The toast the first time a beaver steps on ice (#86). */
 export const ICE_TEXT = 'Ice on the road: you slide on it. Lay planks over it for a grip.';
+/** Said in co-op the first time two beavers stand on a rope-hung deck at once (#176: one at a time, the owner's call). */
+export const ROPE_BRIDGE_TEXT = 'The rope bridge takes one beaver at a time: wait for the other to cross.';
 /** The rope tool's how-to, told the first time a rope is tied on in a run (#176). */
 export const ROPE_HOWTO =
     'Rope tied on. Walk it out and tie the other end: tap to tie it tight, hold for slack. Drop lets it go.';
@@ -410,6 +412,7 @@ export class LabSim {
         // (tick starts again at 0: a hint given before the reset must not hold the next one back)
         this.looseHintTick = -Infinity;
         this.iceTold = false;
+        this.ropeBridgeTold = false;
         this.lostTicks = this.stuckTicks = this.goalTicks = this.plankDownTicks = 0;
         this.water.reset();
         // the first snapshot already shows a full bucket
@@ -651,6 +654,10 @@ export class LabSim {
         }
         for (let i = 0; i < this.players.length; i++) {
             if (this.playerActive(i)) this.stepPlayer(i, cmds[i]);
+        }
+        if (!this.ropeBridgeTold && this.playerCount > 1 && this.onRopeDeck() > 1) {
+            this.ropeBridgeTold = true;
+            this.events.push({ tick: this.tick, kind: 'hint', text: ROPE_BRIDGE_TEXT });
         }
 
         if (this.physicsProps) {
@@ -1539,6 +1546,33 @@ export class LabSim {
     private looseHintTick = -Infinity;
     /** The ice's toast has been shown this run (#86). */
     private iceTold = false;
+    /** The rope bridge's one-at-a-time hint has been shown this run (#176). */
+    private ropeBridgeTold = false;
+
+    /**
+     * How many beavers stand on a rope-hung deck (#176): a body nailed into a group that a player's
+     * rope is tied to (a bay of the ravine's walkway, its cross plank hung from the cables).
+     */
+    private onRopeDeck(): number {
+        const pw = this.physics;
+        const under: number[][] = [];
+        for (let i = 0; i < this.players.length; i++) {
+            const on = this.playerActive(i) ? pw.feetOn(i) : [];
+            if (on.length) under.push(on);
+        }
+        if (under.length < 2) return 0;
+        const tied = new Set<number>();
+        for (const r of this.ropes.ropes())
+            if (r.owner === PLAYER_ROPE) {
+                if (r.a >= 0) tied.add(r.a);
+                if (r.b >= 0) tied.add(r.b);
+            }
+        if (!tied.size) return 0;
+        let n = 0;
+        for (const ids of under)
+            if (ids.some((id) => [...this.joints.graph.group(id).bodies].some((b) => tied.has(b)))) n++;
+        return n;
+    }
 
     /**
      * Driving onto a beam that is nailed down nowhere (Epic 5): one line saying a bare beam bridge

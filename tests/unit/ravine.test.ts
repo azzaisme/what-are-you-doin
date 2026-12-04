@@ -22,7 +22,7 @@ import type { PlayerCommand } from '../../src/sim/commands.ts';
 import { GROUND } from '../../src/sim/joints/graph.ts';
 import { ROPE } from '../../src/sim/joints/rope.ts';
 import { EXTRA_BEAMS } from '../../src/sim/lab-entities.ts';
-import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
+import { EYE_HEIGHT, LabSim, ROPE_BRIDGE_TEXT } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { PLAYER_ROPE } from '../../src/sim/rope-tool.ts';
 import { pose } from '../../src/voxels/math.ts';
@@ -128,8 +128,35 @@ function carrySolo(s: LabSim, br: RavineBridge, v: Variant, pl: Player = new Pla
         over: held && routeU(p.x, p.z) > FAR_RIM + 0.5 && p.y > hAt(FAR_RIM + 1, br.t) - 0.5,
         furthest,
         falls: s.progress.falls,
+        hints: told(s),
         ...w
     };
+}
+
+/** How many times the rope bridge's one-at-a-time hint was given (#176). */
+const told = (s: LabSim) => s.events.filter((e) => e.kind === 'hint' && e.text === ROPE_BRIDGE_TEXT).length;
+
+/**
+ * By input, for two at once: each tick, beaver `i` steers along the deck's line at a point a metre
+ * ahead (up to `toU`) and walks there at 0.6; the other stands. Returns once it is within 0.3 m.
+ */
+function walkOne(s: LabSim, br: RavineBridge, i: number, toU: number, each?: () => void): boolean {
+    for (let n = 0; n < 60 * 60; n++) {
+        const q = s.players[i];
+        const qu = routeU(q.x, q.z);
+        if (Math.abs(qu - toU) < 0.3) return true;
+        const au = qu < toU ? Math.min(qu + 1, toU + 0.3) : Math.max(qu - 1, toU - 0.3);
+        const target = along(au, deckLineAt(s, br, au));
+        const yaw = Math.atan2(-(target.x - q.x), -(target.z - q.z));
+        const cmds = [0, 1].map((j) =>
+            j === i
+                ? { ...neutralCommand(s.tick + 1, yaw, 0), moveZ: 0.6 }
+                : neutralCommand(s.tick + 1, s.players[j].yaw, 0)
+        );
+        s.step(cmds[0], cmds[1]);
+        each?.();
+    }
+    return false;
 }
 
 describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { timeout: 1_800_000 }, () => {
@@ -218,6 +245,7 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
         // (all five run before any is judged, so a run reports them all)
         for (const { v, r } of results) {
             expect(r.over, v.name).toBe(true);
+            expect(r.hints, `${v.name}: no one-at-a-time hint alone`).toBe(0);
             expect(r.snaps, v.name).toBe(0);
             expect(r.breaks, v.name).toBe(0);
             expect(r.tension, v.name).toBeLessThan(0.6 * ROPE.strength);
@@ -261,6 +289,7 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
             second: boolean;
             snaps: number;
             tension: number;
+            hints: number;
         }[] = [];
         for (const v of VARIANTS.slice(0, 3)) {
             const s = stage6();
@@ -316,7 +345,7 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
             rows.push(
                 `${v.name}: bucket ${over ? 'over' : 'NOT over'}, the second beaver ${second ? 'over' : 'NOT over'}, both on the bridge at once ${both}, deck low ${(hAt(NEAR_RIM - 1, 0) - w.low).toFixed(2)} m under the rim, most tension ${w.tension.toFixed(0)} N, ${snaps} snapped, ${breaks} nails broke, ${s.progress.falls} falls`
             );
-            results.push({ name: v.name, both, over, second, snaps, tension: w.tension });
+            results.push({ name: v.name, both, over, second, snaps, tension: w.tension, hints: told(s) });
         }
         console.log(`duo over the ravine:\n  ${rows.join('\n  ')}`);
         // (all three run before any is judged, so a run reports them all)
@@ -324,9 +353,40 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
         console.log(`duo over the ravine, both beavers and the bucket: ${both} of ${results.length}`);
         for (const r of results) {
             expect(r.both, r.name).toBe(true);
+            expect(r.hints, `${r.name}: the one-at-a-time hint, once`).toBe(1);
             expect(r.snaps, r.name).toBe(0);
             expect(r.tension, r.name).toBeLessThan(0.6 * ROPE.strength);
         }
+    });
+
+    it('one at a time (the owner’s call): in co-op, the second beaver stepping onto the rope deck is told so, once; not before, not again', () => {
+        const s = stage6();
+        const br = ravineBridge(s);
+        s.setPlayerCount(2);
+        const a = along(NEAR_RIM - 3, br.t + 0.6);
+        const b = along(NEAR_RIM - 3, br.t - 0.6);
+        s.placePlayer(a.x, a.z, ROUTE_YAW, 0);
+        s.placePlayer(b.x, b.z, ROUTE_YAW, 1);
+        for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
+        expect(told(s), 'both on the road').toBe(0);
+        // the first walks out to mid-deck and stops; the second waits on the road
+        expect(walkOne(s, br, 0, RAVINE.u), 'the first to mid-deck').toBe(true);
+        for (let k = 0; k < 120; k++) s.step(neutralCommand(s.tick + 1));
+        const u0 = routeU(s.players[0].x, s.players[0].z);
+        expect(u0 > NEAR_RIM + 2 && u0 < FAR_RIM - 2, `the first on the deck (u ${u0.toFixed(1)})`).toBe(true);
+        expect(told(s), 'one on the deck, one on the road').toBe(0);
+        // the second steps onto the deck (past the near cantilever, onto a hung bay)
+        let at = -1;
+        expect(
+            walkOne(s, br, 1, NEAR_RIM + 3, () => {
+                if (at < 0 && told(s) > 0) at = routeU(s.players[1].x, s.players[1].z);
+            }),
+            'the second onto the deck'
+        ).toBe(true);
+        for (let k = 0; k < 240; k++) s.step(neutralCommand(s.tick + 1));
+        console.log(`one at a time: told as the second beaver reached u ${at.toFixed(2)} (near rim ${NEAR_RIM})`);
+        expect(told(s), 'told once').toBe(1);
+        expect(at, 'told as it stepped onto the deck, past the rim').toBeGreaterThan(NEAR_RIM);
     });
 
     it('a bucket tossed into it by input comes back to the stage start (#152)', () => {

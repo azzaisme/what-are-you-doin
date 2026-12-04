@@ -815,6 +815,32 @@ export class PhysicsWorld {
         return this.rigs[p];
     }
 
+    /**
+     * The dynamic bodies a grounded character's feet are on, by id (none in the air): its feet's
+     * ball, as underFoot's, so a beaver over the seam between two deck planks is on both (the ray
+     * `Rig.standing` is found by drops through it).
+     */
+    feetOn(p = 0): number[] {
+        const r = this.rigs[p];
+        const out: number[] = [];
+        if (!r || !r.state.grounded || !r.body.isEnabled()) return out;
+        const t = r.body.translation();
+        this.world.intersectionsWithShape(
+            { x: t.x, y: t.y, z: t.z },
+            { x: 0, y: 0, z: 0, w: 1 },
+            FOOT,
+            (col) => {
+                const pb = this.byCollider.get(col.handle);
+                if (pb && pb.kind === 'dynamic' && pb.enabled && !out.includes(pb.id)) out.push(pb.id);
+                return true;
+            },
+            RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+            groups(ALL, LAYER.prop),
+            r.collider
+        );
+        return out;
+    }
+
     setCharacterEnabled(enabled: boolean, p = 0): void {
         const r = this.rigs[p];
         if (!r) return;
