@@ -451,9 +451,10 @@ export class GameAudio implements SfxSink {
         this.prevFlood = hz.flood;
         this.prevGust = hz.gust;
         const rumble = this.loops.get('rumble');
-        if (rumble)
-            rumble.target =
-                hz.flood === PHASE.tell ? 0.55 : hz.flood === PHASE.active ? 0.85 : hz.flood === PHASE.recede ? 0.3 : 0;
+        // (the flood's, and the gorge surge's from the works' outfall, #88: the same phases)
+        const loud = (ph: number) =>
+            ph === PHASE.tell ? 0.55 : ph === PHASE.active ? 0.85 : ph === PHASE.recede ? 0.3 : 0;
+        if (rumble) rumble.target = Math.max(loud(hz.flood), loud(hz.surge ?? PHASE.idle));
         // the creek: from the nearest point of the water, louder in flood
         const river = this.loops.get('river');
         if (river) {
