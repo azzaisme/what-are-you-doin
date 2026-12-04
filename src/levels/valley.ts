@@ -368,7 +368,7 @@ export const RAVINE = {
      * road, the -t ones where the ramps' path passes them).
      */
     line: 1.1,
-    rocks: { back: 2, half: 3.6, r: 0.45, top: 3.6 },
+    rocks: { back: 2, half: 2.9, r: 0.45, top: 3.6 },
     ramps: { top: -3, bottom: -13, half: 0.55, thick: 0.15 }
 };
 const ravineU = () => RAVINE.u;
