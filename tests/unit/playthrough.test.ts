@@ -1,0 +1,534 @@
+/**
+ * Release playthroughs (#105): each level played solo from first step to last in one simulation,
+ * by player commands (look, walk, jump, grab, let go), the way the tests in play.ts play. The only
+ * placing is where a player starts (the spawn).
+ *
+ * - The tutorial: from the spawn, all eight steps.
+ * - The timber yard: from the spawn, both beams carried over the creek, then the bucket. (The deck,
+ *   nails and the ute over it are played by input in yard-bridge.test.ts.)
+ * - The Valley: from the spawn, the one bucket carried through all seven stages to the flower, with
+ *   the game's hazards on. Every beam over every crossing is fetched from its pile and laid by
+ *   input (`layBeam` in valley-play.ts, its gaps from the terrain); the rain is waited out and the
+ *   creek's flood beaten by having the bucket ready before the bridge is finished.
+ *   TODO(#105a part 2): the works is still the crate stair placed, until Epic 9's winch-only works.
+ * - Set PLAYTHROUGH_TRACE=1 to log each step of the Valley run.
+ *
+ * docs/releasing.md lists every release check.
+ */
+
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { BEAM_HALF, LONG_PLANK_HALF } from '../../src/assets/props.ts';
+import { dataHeight } from '../../src/levels/data.ts';
+import { tutorialLevel } from '../../src/levels/index.ts';
+import { BRIDGE, BRIDGE_X, BUCKET_STUMP, YARD_GOAL, YARD_Y, timberYardLevel } from '../../src/levels/timber-yard.ts';
+import { TUTORIAL_DATA } from '../../src/levels/tutorial.ts';
+import {
+    CHECKPOINTS,
+    CREVASSE,
+    DITCH,
+    GORGE,
+    SUMMIT_U,
+    VALLEY_STAGES,
+    WALL,
+    roadT,
+    routeToWorld,
+    routeU,
+    valleyLevel,
+    yardToWorld
+} from '../../src/levels/valley.ts';
+import { neutralCommand } from '../../src/sim/commands.ts';
+import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
+import type { SimEntity } from '../../src/sim/lab-sim.ts';
+import { initPhysics } from '../../src/sim/physics/world.ts';
+import { WATER } from '../../src/sim/water.ts';
+import { pose } from '../../src/voxels/math.ts';
+
+import { Player } from './play.ts';
+import { gapsAt, layBeam, ut, walkUpRoad } from './valley-play.ts';
+import type { LaidBeam } from './valley-play.ts';
+
+beforeAll(() => initPhysics());
+
+/**
+ * Time ceilings (seconds of game time) and water, set from measured runs. Each ceiling is the
+ * measured time plus a quarter, rounded up to 5 s. In the Valley each stage may lose at most its
+ * measured loss plus 0.5 L, counted from the litres in the bucket when it was picked up for that
+ * stage; at the summit at most 0.5 L of what was carried is not poured. The tutorial and the yard,
+ * one carry each from a full bucket, keep at least the litres measured less 1.5 L. The route is
+ * changing (Epic 5's culvert, gorge and crevasse; Epic 9's winch-only Works), so these are
+ * re-measured when it does.
+ */
+const MEASURED = {
+    tutorial: { s: 98, litres: 7.96 },
+    yard: { s: 55, litres: 10 },
+    /** The Valley, stage by stage: game time and litres lost from pickup to flag (the summit: poured). */
+    valley: [
+        { s: 33, lost: 1.21 }, // spilt as it is lifted off the stump and walked down to the flag
+        { s: 88, lost: 0 },
+        { s: 208, lost: 0 },
+        { s: 226, lost: 0 },
+        { s: 57, lost: 0 },
+        { s: 191, lost: 1.23 },
+        { s: 42, lost: 0 }
+    ]
+};
+const LOSS_MARGIN = 0.5;
+const ceiling = (s: number) => Math.ceil((s * 1.25) / 5) * 5;
+const floor = (litres: number) => litres - 1.5;
+
+/**
+ * Carries what the player holds until it hangs over (x, z), steering with small steps (a held
+ * thing swings if you hurry it); returns how far off it ended.
+ */
+function carryOver(p: Player, e: SimEntity, x: number, z: number, maxTicks = 1200): number {
+    for (let i = 0; i < maxTicks; i++) {
+        const b = e.pose.p;
+        const ex = x - b.x;
+        const ez = z - b.z;
+        if (Math.hypot(ex, ez) < 0.12) break;
+        const fx = -Math.sin(p.yaw);
+        const fz = -Math.cos(p.yaw);
+        const rx = Math.cos(p.yaw);
+        const rz = -Math.sin(p.yaw);
+        const clamp = (v: number) => Math.max(-0.35, Math.min(0.35, v));
+        p.step({ moveX: clamp((ex * rx + ez * rz) * 0.8), moveZ: clamp((ex * fx + ez * fz) * 0.8) });
+    }
+    p.step({}, 20);
+    return Math.hypot(x - e.pose.p.x, z - e.pose.p.z);
+}
+
+describe('release playthroughs, solo, by input', () => {
+    it('the tutorial: from the spawn, all eight steps by input alone', () => {
+        const s = new LabSim({ level: tutorialLevel });
+        s.step(neutralCommand(0));
+        s.fpActive = true;
+        // where a player starts (the only placing in this run)
+        s.placePlayer(TUTORIAL_DATA.spawn.x, TUTORIAL_DATA.spawn.z, TUTORIAL_DATA.spawn.yaw);
+        const p = new Player(s);
+        p.step({}, 20);
+        const step = () => s.progress.step;
+        const height = dataHeight(TUTORIAL_DATA);
+        const named = (n: string) => s.entities.find((e) => e.name === n)!;
+
+        // 1 look around
+        p.lookAt(5, 1.5, 10.5, 40);
+        p.lookAt(0, 1.2, 0, 40);
+        expect(step(), 'looked around').toBe(1);
+        // 2 walk to the sign
+        expect(p.walkTo(0, 5.5)).toBe(true);
+        expect(step(), 'at the sign').toBe(2);
+        // 3 over the log (z 3): run at it and jump
+        p.yaw = 0;
+        for (let i = 0; i < 240 && p.p.z > 1.5; i++) p.step({ moveZ: 1, jump: p.p.z < 4 && p.p.grounded });
+        expect(p.p.z, 'over the log').toBeLessThan(2.5);
+        expect(step(), 'jumped').toBe(3);
+        // 4 grab the crate
+        const crate = s.cube;
+        expect(p.walkTo(crate.pose.p.x, crate.pose.p.z + 1.4)).toBe(true);
+        p.lookAt(crate.pose.p.x, crate.pose.p.y, crate.pose.p.z);
+        p.step({ grab: true });
+        p.step({}, 10);
+        expect(s.physics.heldId, 'holding the crate').toBe(crate.id);
+        expect(step(), 'grabbed').toBe(4);
+        // 5 onto the pad, let go
+        p.lookAt(-2.35, 0.3, -0.75, 40);
+        const off5 = carryOver(p, crate, -2.35, -0.75);
+        p.step({ grab: true });
+        p.step({}, 120);
+        expect(step(), `crate on the pad (carried to ${off5.toFixed(2)} m)`).toBe(5);
+        // 6 the ball into the bin
+        const ball = s.sphere;
+        expect(p.walkTo(ball.pose.p.x + 1.2, ball.pose.p.z)).toBe(true);
+        p.lookAt(ball.pose.p.x, ball.pose.p.y, ball.pose.p.z);
+        p.step({ grab: true });
+        p.step({}, 10);
+        expect(s.physics.heldId, 'holding the ball').toBe(ball.id);
+        p.lookAt(-2.3, 0.6, -5.8, 40);
+        const off6 = carryOver(p, ball, -2.3, -5.8);
+        p.step({ grab: true });
+        p.step({}, 150);
+        expect(step(), `ball in the bin (carried to ${off6.toFixed(2)} m)`).toBe(6);
+        // 7 the plank across the ditch, then over it
+        const plank = named('long-plank');
+        const pk = plank.pose.p;
+        expect(p.walkTo(pk.x, pk.z + LONG_PLANK_HALF.x + 0.4)).toBe(true);
+        p.lookAt(pk.x, pk.y + 0.05, pk.z, 20);
+        p.step({ grab: true });
+        p.step({}, 30);
+        expect(s.physics.heldId, 'holding the plank').toBe(plank.id);
+        const ditch = TUTORIAL_DATA.features.find((f) => f.type === 'ditch') as { z1: number; width: number };
+        const lipNear = ditch.z1 + ditch.width / 2 + 0.25;
+        const lipFar = ditch.z1 - ditch.width / 2 - 0.25;
+        p.lookAt(pk.x, height(0, lipNear + 1), lipFar - 3, 30);
+        for (let i = 0; i < 900 && p.p.z > lipNear + 0.7 + 0.3; i++) p.step({ moveZ: 0.3 });
+        p.step({}, 30);
+        p.step({ grab: true });
+        p.step({}, 120);
+        p.pitch = 0;
+        expect(p.walkTo(plank.pose.p.x, lipFar - 1.5, 0.3, 900, 0.5)).toBe(true);
+        expect(step(), 'over the ditch').toBe(7);
+        // 8 back over for the bucket, and carry it to the flag
+        expect(p.walkTo(plank.pose.p.x, lipNear + 1, 0.3, 900, 0.5)).toBe(true);
+        const bk = s.bucket.pose.p;
+        expect(p.walkTo(bk.x, bk.z + 1)).toBe(true);
+        expect(p.grabBucket(), 'holding the bucket').toBe(true);
+        p.pitch = -0.35;
+        expect(p.walkTo(plank.pose.p.x, lipNear + 1, 0.3, 900, 0.5)).toBe(true);
+        expect(p.walkTo(plank.pose.p.x, lipFar - 1.5, 0.3, 900, 0.5)).toBe(true);
+        expect(p.walkTo(0.8, -16)).toBe(true);
+        p.step({ grab: true });
+        p.step({}, 120);
+        expect(step(), 'the bucket at the flag').toBe(8);
+        expect(s.events.at(-1)?.text).toContain('Tutorial complete');
+        expect(s.progress.falls).toBe(0);
+        expect(s.tick / 60, 'the tutorial: game time').toBeLessThan(ceiling(MEASURED.tutorial.s));
+        expect(s.water.volume, 'the tutorial: litres at the flag').toBeGreaterThan(floor(MEASURED.tutorial.litres));
+        console.info(
+            `the tutorial from the spawn: done in ${(s.tick / 60).toFixed(0)} s of game time, ${s.water.volume.toFixed(2)} L in the bucket`
+        );
+    }, 120_000);
+
+    it('the timber yard: from the spawn, both beams over the creek and the bucket to the flag, by input alone', () => {
+        const s = new LabSim({ level: timberYardLevel });
+        s.step(neutralCommand(0));
+        s.fpActive = true;
+        const p = new Player(s);
+        p.step({}, 60);
+        const spawn = { x: s.player.x, z: s.player.z };
+        const byName = (n: string) => s.entities.find((e) => e.name === n)!;
+        /** Turns the view to (yaw, pitch) over k steps, as a mouse would. */
+        const ease = (yaw: number, pitch: number, k: number) => {
+            // the short way round (the view's yaw winds up as you walk about)
+            const y0 = yaw + Math.atan2(Math.sin(p.yaw - yaw), Math.cos(p.yaw - yaw));
+            const p0 = p.pitch;
+            for (let i = 1; i <= k; i++) {
+                p.yaw = y0 + ((yaw - y0) * i) / k;
+                p.pitch = p0 + ((pitch - p0) * i) / k;
+                p.step();
+            }
+        };
+        for (const [name, x] of [
+            ['beam-0', BRIDGE_X - 0.12],
+            ['beam-1', BRIDGE_X + 0.12]
+        ] as const) {
+            const beam = byName(name);
+            // walk to just off the beam's +x end, face it (-x), and take it by that end on your shoulder
+            expect(p.walkTo(beam.pose.p.x + 2.4, beam.pose.p.z, 0.06, 3000, 0.5), `to ${name}`).toBe(true);
+            p.lookAt(beam.pose.p.x + 1.45, beam.pose.p.y, beam.pose.p.z, 40);
+            p.step({}, 5);
+            p.step({ grab: true });
+            expect(s.physics.heldId, `holding ${name}`).toBe(beam.id);
+            ease(p.yaw, -0.25, 40);
+            p.step({}, 30);
+            // turn to the creek: the beam turns with you and points out over the gap
+            ease(0, -0.25, 120);
+            for (let i = 0; i < 900 && Math.abs(s.player.x - x) > 0.05; i++)
+                p.step({ moveX: (s.player.x > x ? -1 : 1) * Math.min(0.4, Math.abs(s.player.x - x) * 2 + 0.1) });
+            for (let i = 0; i < 900 && s.player.z > BRIDGE.nearEdge + 0.4; i++) p.step({ moveZ: 0.5 });
+            p.step({}, 30);
+            ease(0, -0.7, 40);
+            p.step({}, 30);
+            p.step({ grab: true });
+            p.step({}, 120);
+            expect(s.physics.heldId).toBe(-1);
+            // it rests on both abutments, level
+            expect(Math.abs(beam.pose.p.z - BRIDGE.zc), `${name} across`).toBeLessThan(0.3);
+            expect(Math.abs(beam.pose.p.y - (YARD_Y + 0.12)), `${name} level`).toBeLessThan(0.25);
+        }
+        // back to the stump for the bucket, over the bridge to the flag
+        p.pitch = 0;
+        expect(p.walkTo(BUCKET_STUMP.x, BUCKET_STUMP.z + 1)).toBe(true);
+        expect(p.grabBucket(), 'holding the bucket').toBe(true);
+        p.pitch = -0.2;
+        expect(p.walkTo(BRIDGE_X, BRIDGE.nearEdge + 1)).toBe(true);
+        expect(p.walkTo(BRIDGE_X, (YARD_GOAL.minZ + YARD_GOAL.maxZ) / 2, 0.3, 3000, 0.6)).toBe(true);
+        p.step({ grab: true });
+        p.step({}, 240);
+        expect(s.progress.goalReached, 'the bucket at the flag').toBe(true);
+        expect(s.water.volume).toBeGreaterThan(9.5);
+        expect(s.progress.falls).toBe(0);
+        expect(s.tick / 60, 'the yard: game time').toBeLessThan(ceiling(MEASURED.yard.s));
+        console.info(
+            `yard from the spawn (${spawn.x.toFixed(1)}, ${spawn.z.toFixed(1)}): done in ${(s.tick / 60).toFixed(0)} s of game time, ${s.water.volume.toFixed(2)} L`
+        );
+    }, 120_000);
+
+    it('the Valley: from the spawn, one bucket through all seven stages to the flower, every crossing built by input', () => {
+        const s = new LabSim({ level: valleyLevel });
+        s.step(neutralCommand(0));
+        s.fpActive = true;
+        const p = new Player(s);
+        p.step({}, 30);
+        const byName = (n: string) => s.entities.find((e) => e.name === n)!;
+        const stage = () => s.progress.step;
+        const at = (u: number, t: number) => routeToWorld(u, t);
+        const go = (w: { x: number; z: number }, what: string, near = 0.3, speed = 0.6) => {
+            const ok = p.walkTo(w.x, w.z, near, 2400, speed);
+            expect(
+                ok,
+                `${what}: to ${JSON.stringify(ut(w))}, at ${JSON.stringify(ut(s.player))} y ${s.player.y.toFixed(2)}, falls ${s.progress.falls}`
+            ).toBe(true);
+        };
+        const trace = process.env.PLAYTHROUGH_TRACE ? (l: string) => console.info(l) : undefined;
+        /**
+         * Lays the beams named over a crossing's gaps, two side by side over each, by input; each must
+         * span its gap (both ends on the rims), square with the road. Returns the middle line of what
+         * was built (where a player then walks).
+         */
+        const build = (
+            cu: number,
+            names: string[],
+            gaps = gapsAt(cu),
+            lanes = [roadT(cu) - 0.12, roadT(cu) + 0.12]
+        ) => {
+            const laid: LaidBeam[] = [];
+            let n = 0;
+            for (const g of gaps)
+                for (const [i, lane] of lanes.entries()) {
+                    // the second beam beside the first as it lies (on top of it, it slides off)
+                    const t = i === 0 ? lane : laid[laid.length - 1].t + (lanes[1] - lanes[0]);
+                    // (set down and taken again before the first rim: the second span's are carried over the first)
+                    const b = layBeam(p, names[n++], g, t, trace, gaps[0][0] - 3.5);
+                    trace?.(b.line);
+                    built.push(b.line);
+                    laid.push(b);
+                    // the beam is 3.2 m: its middle within (3.2 - gap) / 2 of the gap's, less 0.15 m on each rim
+                    const slack = (2 * BEAM_HALF.x - (g[1] - g[0])) / 2 - 0.15;
+                    expect(Math.abs(b.u - (g[0] + g[1]) / 2), `${b.line}: spans the gap`).toBeLessThan(slack);
+                    expect(Math.abs(b.t - t), `${b.line}: in its lane`).toBeLessThan(0.2);
+                    expect(b.skew, `${b.line}: square with the road`).toBeLessThan(0.1);
+                }
+            return laid.reduce((a, b) => a + b.t, 0) / laid.length;
+        };
+        const built: string[] = [];
+        /** Litres in the bucket when it was last picked up (a stage's loss is counted from there). */
+        let picked = s.water.volume;
+        if (trace) {
+            const send = p.send;
+            let v = s.water.volume;
+            p.send = (c) => {
+                send(c);
+                if (Math.abs(s.water.volume - v) > 0.5) {
+                    const b = s.bucket.pose.p;
+                    trace(
+                        `tick ${s.tick}: ${v.toFixed(2)} -> ${s.water.volume.toFixed(2)} L, bucket ${JSON.stringify(ut(b))} y ${b.y.toFixed(2)} up ${s.bucket.pose.q ? JSON.stringify(s.bucket.pose.q) : ''}, player ${JSON.stringify(ut(s.player))}, held ${s.physics.heldIdOf(0)}, last event ${s.events.at(-1)?.text}`
+                    );
+                    v = s.water.volume;
+                }
+            };
+        }
+        /** Walks up to the bucket (to 1.1 m short of it, from where the player is) and picks it up, then looks up the road. */
+        const pickUp = () => {
+            const b = ut(s.bucket.pose.p);
+            // from down the road, by a lane 1.4 m to its side (coming back past it from up the road,
+            // a straight walk would knock it over)
+            const side = at(b.u - 2.5, b.t - 1.4);
+            p.walkTo(side.x, side.z, 0.3, 2400, 0.6);
+            go(at(b.u - 2.5, b.t), 'below the bucket', 0.3, 0.6);
+            go(at(b.u - 1.1, b.t), 'to the bucket', 0.25, 0.5);
+            const got = p.grabBucket();
+            expect(
+                got,
+                `holding the bucket (bucket ${JSON.stringify(ut(s.bucket.pose.p))} y ${s.bucket.pose.p.y.toFixed(2)}, player ${JSON.stringify(ut(s.player))} y ${s.player.y.toFixed(2)}, held ${s.physics.heldIdOf(0)})`
+            ).toBe(true);
+            picked = s.water.volume;
+            trace?.(`picked up at u ${b.u.toFixed(1)}: ${s.water.volume.toFixed(2)} L`);
+            const ahead = at(b.u + 4, roadT(b.u + 4));
+            p.lookAt(ahead.x, s.player.y + EYE_HEIGHT, ahead.z, 30);
+        };
+        /** Sets the bucket down, then steps back, aside and past it (walking on would knock it over). */
+        const setDown = () => {
+            p.step({ grab: true });
+            p.step({}, 150);
+            const b = ut(s.bucket.pose.p);
+            const me = ut(s.player);
+            // (best effort: where something is in the way, the litres at the next flag tell)
+            const aside = at(me.u - 0.6, b.t - 1.4);
+            p.walkTo(aside.x, aside.z, 0.3, 600, 0.4);
+            const past = at(b.u + 1.2, b.t - 1.4);
+            p.walkTo(past.x, past.z, 0.3, 600, 0.5);
+        };
+        /** Walks up the road holding the bucket, over a crossing (`cu`) straight along the bridge. */
+        const walkRoad = (to: number, cu = NaN, mid = roadT(cu)) => {
+            const lane = (u: number) => (Math.abs(u - cu) < 6 ? mid : roadT(u));
+            const n = walkUpRoad(p, to, lane, { moveZ: 0.6 });
+            expect(
+                n,
+                `up the road to u ${to}: at ${JSON.stringify(ut(s.player))} y ${s.player.y.toFixed(2)}, ${s.water.volume.toFixed(2)} L, falls ${s.progress.falls}, held ${s.physics.heldIdOf(0)}; beams ${s.entities
+                    .filter((e) => /^beam-/.test(e.name))
+                    .map((e) => `${e.name} ${JSON.stringify(ut(e.pose.p))} y ${e.pose.p.y.toFixed(2)}`)
+                    .join(', ')}`
+            ).toBeGreaterThanOrEqual(0);
+            p.step({}, 30);
+            trace?.(`walked to u ${to}: ${s.water.volume.toFixed(2)} L, pitch ${p.pitch.toFixed(2)}`);
+        };
+        const log: string[] = [];
+        let from = s.tick;
+        const done = (k: number) => {
+            expect(
+                stage(),
+                `${VALLEY_STAGES[k].name} done (bucket ${JSON.stringify(ut(s.bucket.pose.p))}, ${s.water.volume.toFixed(2)} L, player ${JSON.stringify(ut(s.player))}, falls ${s.progress.falls})`
+            ).toBe(k + 1);
+            expect(s.water.volume, `${VALLEY_STAGES[k].name}: the flag's litres`).toBeGreaterThanOrEqual(
+                VALLEY_STAGES[k].minLitres ?? 0
+            );
+            expect(picked - s.water.volume, `${VALLEY_STAGES[k].name}: litres lost since picked up`).toBeLessThan(
+                MEASURED.valley[k].lost + LOSS_MARGIN
+            );
+            expect((s.tick - from) / 60, `${VALLEY_STAGES[k].name}: game time`).toBeLessThan(
+                ceiling(MEASURED.valley[k].s)
+            );
+            log.push(
+                `${VALLEY_STAGES[k].name} ${((s.tick - from) / 60).toFixed(0)} s, ${s.water.volume.toFixed(2)} L (lost ${(picked - s.water.volume).toFixed(2)} L since picked up)`
+            );
+            from = s.tick;
+        };
+
+        // 0 the Timber Yard: the bucket from its stump to the flag by the old bridge
+        const stump = yardToWorld(BUCKET_STUMP.x, BUCKET_STUMP.z);
+        go({ x: stump.x + 1, z: stump.z }, 'to the stump', 0.25, 0.5);
+        expect(p.grabBucket(), 'holding the bucket').toBe(true);
+        picked = s.water.volume;
+        go(at(CHECKPOINTS[0].u, CHECKPOINTS[0].t), 'to the first flag');
+        setDown();
+        done(0);
+
+        // 1 Shallow Creek: a finished bridge sets off the flood (#72), whose counterplay is the bucket
+        // over before the peak: so the bucket first, to the bank beside the bridge's line,
+        // then both beams over the creek, then straight over with the bucket, held high (on the abutment
+        // itself, its edge tips the bucket over)
+        const creekGap: [number, number] = [
+            ut(yardToWorld(BRIDGE_X, BRIDGE.nearFace)).u,
+            ut(yardToWorld(BRIDGE_X, BRIDGE.farFace)).u
+        ];
+        const creekT = (dx: number) => ut(yardToWorld(BRIDGE_X + dx, BRIDGE.zc)).t;
+        pickUp();
+        go(at(creekGap[0] - 3, creekT(0) - 1.6), 'the bucket to the bank by the bridge', 0.25, 0.5);
+        setDown();
+        const creekLane = build(0, ['beam-0', 'beam-1'], [creekGap], [creekT(-0.12), creekT(0.12)]);
+        const sirenAt = s.tick;
+        const nb = ut(s.bucket.pose.p);
+        go(at(nb.u, nb.t + 1.1), 'back to the bucket', 0.2, 0.6);
+        expect(p.grabBucket(), 'holding the bucket').toBe(true);
+        picked = s.water.volume;
+        p.pitch = -0.1;
+        go(at(creekGap[0] - 1.2, creekLane), 'onto the bridge line', 0.25, 0.8);
+        go(at(creekGap[1] + 1.5, creekLane), 'over the creek', 0.3, 1);
+        trace?.(
+            `over the creek ${((s.tick - sirenAt) / 60).toFixed(1)} s after the bridge was finished (flood phase ${s.hazards.floodPhase}), ${s.water.volume.toFixed(2)} L`
+        );
+        go(at(CHECKPOINTS[1].u, CHECKPOINTS[1].t), 'to the far-bank flag');
+        setDown();
+        done(1);
+
+        // 2 Forest Road: two long beams from the log dump over the culvert
+        const culvertLane = build(DITCH.u, ['beam-2', 'beam-3']);
+        pickUp();
+        walkRoad(CHECKPOINTS[2].u, DITCH.u, culvertLane);
+        setDown();
+        done(2);
+
+        // 3 the Gorge: two beams to the pier, two more from the pier on
+        const gorgeLane = build(GORGE.u, ['beam-5', 'beam-6', 'beam-7', 'beam-8']);
+        pickUp();
+        walkRoad(CHECKPOINTS[3].u, GORGE.u, gorgeLane);
+        setDown();
+        done(3);
+
+        // 4 the Old Industrial Works: TODO(#105a PR2) by input with the winch once Epic 9's winch-only
+        // Works is in epics-part-3. Until then (dev only) the crate stair is placed.
+        const su = WALL.u - 0.42;
+        for (const [n, u, t, level] of [
+            [0, su - 0.5, 0, 0],
+            [1, su, 0, 0],
+            [2, su, 0, 1],
+            [3, su, 1, 0]
+        ] as const) {
+            const w = at(u, t);
+            s.physics.place(byName(`crate-${n}`).id, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z));
+        }
+        p.step({}, 60);
+        pickUp();
+        walkRoad(su - 3);
+        go(at(su - 2.1, 1), 'into the lower yard by the crates', 0.15, 0.4);
+        const up = at(su + 2, 1);
+        p.lookAt(up.x, s.player.y + EYE_HEIGHT, up.z, 30);
+        const cw = at(su, 1);
+        p.lookAt(cw.x, WALL.low + 1, cw.z, 20);
+        const by = at(su - 0.95, 1);
+        p.walkTo(by.x, by.z, 0.15, 600, 0.3);
+        p.lookAt(cw.x, WALL.low + 1, cw.z, 20);
+        p.step({}, 40);
+        p.step({ grab: true });
+        for (let i = 0; i < 150 && s.physics.heldIdOf(0) >= 0; i++) p.step();
+        p.step({}, 30);
+        expect(s.bucket.pose.p.y, 'on the crate').toBeGreaterThan(WALL.low + 0.45);
+        for (const [u, y] of [
+            [su - 0.5, WALL.low + 0.5],
+            [su, WALL.low + 1],
+            [WALL.u + 0.3, WALL.high]
+        ] as const) {
+            const w = at(u, 0);
+            for (
+                let i = 0;
+                i < 200 &&
+                !(Math.abs(routeU(s.player.x, s.player.z) - u) < 0.15 && s.player.y > y - 0.05 && s.player.grounded);
+                i++
+            ) {
+                const dx = w.x - s.player.x;
+                const dz = w.z - s.player.z;
+                p.yaw = Math.atan2(-dx, -dz);
+                p.step({
+                    moveZ: Math.min(0.6, Math.hypot(dx, dz) * 2),
+                    jump: s.player.grounded && s.player.y < y - 0.2 && i % 10 === 0
+                });
+            }
+            p.step({}, 20);
+        }
+        expect(s.player.y, 'on top of the wall').toBeGreaterThan(WALL.high);
+        const edge = at(WALL.u + 0.2, 0.8);
+        p.walkTo(edge.x, edge.z, 0.15, 600, 0.3);
+        expect(p.grabBucket(), 'reached from the top of the wall').toBe(true);
+        p.step({}, 60);
+        const flag4 = at(CHECKPOINTS[4].u, CHECKPOINTS[4].t);
+        p.lookAt(flag4.x, s.player.y + EYE_HEIGHT, flag4.z, 30);
+        go(flag4, 'to the upper-yard flag', 0.5, 0.5);
+        setDown();
+        done(4);
+
+        // 5 Mountain Approach: two beams over the crevasse
+        const crevasseLane = build(CREVASSE.u, ['beam-9', 'beam-10']);
+        pickUp();
+        walkRoad(CHECKPOINTS[5].u, CREVASSE.u, crevasseLane);
+        setDown();
+        done(5);
+
+        // 6 Flower Summit: up to the ring of stones and pour
+        pickUp();
+        walkRoad(SUMMIT_U - 4);
+        go(at(SUMMIT_U - 2.4, 0), 'to the ring of stones');
+        const f = VALLEY_STAGES[6].flower!;
+        p.lookAt(f.x, s.player.y + EYE_HEIGHT - 0.3, f.z, 40);
+        p.step({}, 60);
+        const carried = s.water.volume;
+        p.togglePour();
+        for (let i = 0; i < 900 && !s.progress.goalReached; i++) p.step();
+        expect(s.progress.goalReached, 'the flower watered').toBe(true);
+        expect(s.water.poured).toBeGreaterThan(WATER.minDelivery);
+        expect(s.events.filter((e) => e.kind === 'goal')).toHaveLength(1);
+        expect(carried - s.water.poured, 'Flower Summit: litres carried but not poured').toBeLessThan(
+            MEASURED.valley[6].lost + LOSS_MARGIN
+        );
+        expect((s.tick - from) / 60, 'Flower Summit: game time').toBeLessThan(ceiling(MEASURED.valley[6].s));
+        const total = MEASURED.valley.reduce((a, m) => a + m.s, 0);
+        expect(s.tick / 60, 'the whole Valley: game time').toBeLessThan(ceiling(total));
+        log.push(
+            `Flower Summit ${((s.tick - from) / 60).toFixed(0)} s, carried ${carried.toFixed(1)} L, poured ${s.water.poured.toFixed(1)} L`
+        );
+        console.info(
+            `the Valley, one run, ${(s.tick / 60).toFixed(0)} s of game time: ${log.join('; ')}; falls ${s.progress.falls}; ${s.events.filter((e) => e.kind === 'hazard').length} hazard warnings on the way\n  ${built.join('\n  ')}`
+        );
+        expect(s.progress.falls).toBe(0);
+    }, 1_800_000);
+});
