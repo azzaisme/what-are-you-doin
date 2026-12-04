@@ -30,7 +30,14 @@ import type { RoadClosureSpec } from '../sim/hazard-road.ts';
 import type { SurgeSpec } from '../sim/hazard-surge.ts';
 import { crossingFrame } from '../sim/hazards.ts';
 import type { HazardSpec } from '../sim/hazards.ts';
-import { CULVERT_PLANK0, CULVERT_PLANKS, EXTRA_BEAMS, RAVINE_PLANK0, RAVINE_PLANKS, SAWN_PLANK0 } from '../sim/lab-entities.ts';
+import {
+    CULVERT_PLANK0,
+    CULVERT_PLANKS,
+    EXTRA_BEAMS,
+    RAVINE_PLANK0,
+    RAVINE_PLANKS,
+    SAWN_PLANK0
+} from '../sim/lab-entities.ts';
 import { WEATHER } from '../sim/weather.ts';
 import type { WeatherZone } from '../sim/weather.ts';
 import type { WinchSpot } from '../sim/winch.ts';
@@ -1907,8 +1914,7 @@ function valleyProps(): PropPlacement[] {
  */
 export const RAVINE_PILE = { beams: 4, planks: 15 + RAVINE_PLANKS };
 /** The pile's n-th plank's entity name. */
-export const ravinePlank = (n: number): string =>
-    `extra-plank-${n < 15 ? SAWN_PLANK0 + n : RAVINE_PLANK0 + n - 15}`;
+export const ravinePlank = (n: number): string => `extra-plank-${n < 15 ? SAWN_PLANK0 + n : RAVINE_PLANK0 + n - 15}`;
 
 const square = (u: number, t: number, half: number): Rect => {
     const w = routeToWorld(u, t);
