@@ -69,7 +69,7 @@ export const CULVERT_PLANKS = 17;
  * the sawmill's spares, so its rope bridge's deck can be two planks wide. Ordinary planks
  * (`extra-plank-44` on); hidden in levels that don't place them.
  */
-export const RAVINE_PLANKS = 6;
+export const RAVINE_PLANKS = 3;
 /** The first culvert plank's `extra-plank-N` number (after the sawn planks). */
 export const CULVERT_PLANK0 = SAWN_PLANK0 + SAWN_PLANKS;
 /** The first ravine plank's `extra-plank-N` number (after the culvert planks). */

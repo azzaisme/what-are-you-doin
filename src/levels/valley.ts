@@ -29,7 +29,7 @@ import { BARRIER_HALF } from '../assets/road-closure.ts';
 import type { RoadClosureSpec } from '../sim/hazard-road.ts';
 import { crossingFrame } from '../sim/hazards.ts';
 import type { HazardSpec } from '../sim/hazards.ts';
-import { CULVERT_PLANK0, CULVERT_PLANKS, EXTRA_BEAMS, SAWN_PLANK0 } from '../sim/lab-entities.ts';
+import { CULVERT_PLANK0, CULVERT_PLANKS, EXTRA_BEAMS, RAVINE_PLANK0, RAVINE_PLANKS, SAWN_PLANK0 } from '../sim/lab-entities.ts';
 import { WEATHER } from '../sim/weather.ts';
 import type { WeatherZone } from '../sim/weather.ts';
 import type { WinchSpot } from '../sim/winch.ts';
@@ -1879,24 +1879,29 @@ function valleyProps(): PropPlacement[] {
     for (let n = 0; n < 3; n++) P.push({ name: `beam-${9 + n}`, pose: atUT(mu - 0.45 + n * 0.45, mt, 0.08, 0, FLAT) });
     for (let n = 0; n < 3; n++)
         P.push({ name: `extra-plank-${9 + n}`, pose: atUT(mu - 3, mt + 0.3, 0.06 + n * 0.105, 0, FLAT) });
-    // the ravine (#176): its deck's four beams and thirteen planks (the sawmill's spares: the Valley
-    // has no more pieces of its own, and a piece more would be an entity more on the wire)
+    // the ravine (#176): its deck's four beams and eighteen planks (RAVINE_PILE)
     const [ru, rt] = STAGING[4];
     for (let n = 0; n < RAVINE_PILE.beams; n++)
         P.push({ name: `beam-${EXTRA_BEAMS + n}`, pose: atUT(ru - 1.2 + n * 0.45, rt, 0.08, 0, FLAT) });
     for (let n = 0; n < RAVINE_PILE.planks; n++) {
-        const stack = n % 2;
-        const level = Math.floor(n / 2);
+        const stack = n % 3;
+        const level = Math.floor(n / 3);
         P.push({
-            name: `extra-plank-${SAWN_PLANK0 + n}`,
+            name: ravinePlank(n),
             pose: atUT(ru + 1.0 + stack * 0.4, rt, 0.06 + level * 0.105, 0, FLAT)
         });
     }
     return P;
 }
 
-/** The ravine's pile (#176): the pieces of its designed rope bridge's deck. */
-export const RAVINE_PILE = { beams: 4, planks: 13 };
+/**
+ * The ravine's pile (#176): the pieces of its designed rope bridge's deck: the sawmill's four spare
+ * beams and fifteen spare planks, and the ravine's own three planks (RAVINE_PLANKS).
+ */
+export const RAVINE_PILE = { beams: 4, planks: 15 + RAVINE_PLANKS };
+/** The pile's n-th plank's entity name. */
+export const ravinePlank = (n: number): string =>
+    `extra-plank-${n < 15 ? SAWN_PLANK0 + n : RAVINE_PLANK0 + n - 15}`;
 
 const square = (u: number, t: number, half: number): Rect => {
     const w = routeToWorld(u, t);
