@@ -1998,9 +1998,12 @@ export const VALLEY_WEATHER_ZONES: WeatherZone[] = [
 export const GORGE_SURGE = {
     /** Its top over the rims (m): the deck (a beam on a cap) and a little more. */
     over: 0.6,
-    /** The near bank's washup spots: this far back from the near edge (m), at these t (downstream). */
-    washBack: 2.4,
-    washT: [-4.5, -5.6, -6.7, -7.8],
+    /**
+     * The near bank's washup spots, downstream of the road (t), side by side this far back from the
+     * near edge (m): timber is left lying along t, as the pile's beams lie, so they sit 0.5 m apart.
+     */
+    washT: -5.5,
+    washBack: [2.0, 2.5, 3.0, 3.5],
     /** The channel it runs in, from the outfall down past the crossing (t). */
     fromT: 16,
     toT: -14,
@@ -2024,8 +2027,9 @@ function gorgeSurge(): SurgeSpec {
         top: WALL.low + GORGE_SURGE.over,
         dir: { x: d1.x - d0.x, z: d1.z - d0.z },
         downY: WALL.low - 0.8,
-        washup: GORGE_SURGE.washT.map((t) => {
-            const w = routeToWorld(gorgeU(t) - GORGE.hw - GORGE_SURGE.washBack, t);
+        washup: GORGE_SURGE.washBack.map((back) => {
+            const t = GORGE_SURGE.washT;
+            const w = routeToWorld(gorgeU(t) - GORGE.hw - back, t);
             return { x: w.x, y: valleyHeight(w.x, w.z) + BEAM_HALF.z + 0.05, z: w.z };
         }),
         over: (x, z) => routeU(x, z) > gorgeU(routeT(x, z)) + GORGE.hw + 0.3,

@@ -27,6 +27,7 @@ import { SURGE, SURGE_ACTIVE_TEXT, SURGE_PHASE, SURGE_TELL_TEXT } from '../../sr
 import { HAZARD, packHazardNet, readHazardNet } from '../../src/sim/hazards.ts';
 import { LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
+import { washUpLots } from '../../src/sim/washup.ts';
 import { pose } from '../../src/voxels/math.ts';
 
 import { hammerAt } from './bridge-helpers.ts';
@@ -85,51 +86,85 @@ function pierBeam(s: LabSim): void {
     for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
 }
 
+/** Set-up: `n` nails through the pier beam's middle into the pier (the pier takes nails, #175). */
+function nailPier(s: LabSim, n: number): number {
+    let got = 0;
+    for (let k = 0; k < 6 && got < n; k++) {
+        const y = at(s, 'beam-5').y;
+        const p = routeToWorld(gu + 0.06 * ((k >> 1) - 0.5), T + (k % 2 ? 0.05 : -0.05));
+        const before = nailCount(s);
+        hammerAt(s.joints, { x: p.x, y: y + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
+        if (nailCount(s) > before) got++;
+    }
+    for (let k = 0; k < 30; k++) s.step(neutralCommand(s.tick + 1));
+    return got;
+}
+
 /**
- * Set-up: the lever (Epic 5's other layout): the pier beam loose on the pier, a span from each side
- * resting 0.6 m onto its ends; the near one nailed into it (3 nails), the far one loose.
+ * Set-up: Epic 5's other layouts (tests/unit/foot-crossings.test.ts's `stack`): the pier beam on the
+ * pier (`pierNails` into it), a span from each side resting `ov` onto its ends, `spanNails` of them
+ * (the near one first) nailed down into it, 3 nails each. Returns the nails that went in.
  */
-function lever(s: LabSim): number {
+function stack(s: LabSim, ov: number, spanNails: number, pierNails: number): number {
     pierBeam(s);
-    const ov = 0.6;
+    let got = nailPier(s, pierNails);
     const top = Math.max(pierTop + 2 * BEAM_HALF.z, capTop) + BEAM_HALF.z + 0.03;
-    for (const [name, dir] of [
+    const spans = [
         ['beam-6', -1],
         ['beam-7', 1]
-    ] as const) {
+    ] as const;
+    for (const [name, dir] of spans) {
         const c = routeToWorld(gu + dir * (2 * BEAM_HALF.x - ov), T);
         s.physics.place(idOf(s, name), pose(c.x, top, c.z, ALONG_U));
     }
     for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
-    const y = at(s, 'beam-6').y;
-    let got = 0;
-    for (let k = 0; k < 12 && got < 3; k++) {
-        const p = routeToWorld(gu - (BEAM_HALF.x - ov + 0.07 + 0.08 * (k >> 1)), T + (k % 2 ? 0.05 : -0.05));
-        const before = nailCount(s);
-        hammerAt(s.joints, { x: p.x, y: y + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
-        if (nailCount(s) > before) got++;
+    for (const [name, dir] of spans.slice(0, spanNails)) {
+        const y = at(s, name).y;
+        let n = 0;
+        for (let k = 0; k < 12 && n < 3; k++) {
+            const p = routeToWorld(gu + dir * (BEAM_HALF.x - ov + 0.07 + 0.08 * (k >> 1)), T + (k % 2 ? 0.05 : -0.05));
+            const before = nailCount(s);
+            hammerAt(s.joints, { x: p.x, y: y + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
+            if (nailCount(s) > before) n++;
+        }
+        got += n;
     }
     for (let k = 0; k < 120; k++) s.step(neutralCommand(s.tick + 1));
     return got;
 }
 
+/** The lever as it was before the pier took nails: the near span nailed in, the pier beam and far span loose. */
+const lever = (s: LabSim) => stack(s, 0.6, 1, 0);
+
 /**
  * By input, the beaver stands on the near rim (stepping in place: it only waits) while the surge comes
  * and goes. Returns when it set off (tick of the tell) and the joints' peak utilization meanwhile.
  */
-function weather(s: LabSim, pl: Player): { tell: number; peakUtil: number; before: number } {
+function weather(
+    s: LabSim,
+    pl: Player
+): { tell: number; peakUtil: number; before: number; brokeUp: number; brokeDown: number } {
     const sg = s.hazards.surge!;
     let tell = -1;
     let peakUtil = 0;
     let before = 0;
+    /** Nails that broke while the pier beam was up at the deck, and once it was down in the gorge. */
+    let brokeUp = 0;
+    let brokeDown = 0;
     for (let k = 0; k < TO_TELL + SURGE_TICKS + 60 && !(tell >= 0 && sg.phase === SURGE_PHASE.idle); k++) {
+        const nb = nailCount(s);
         pl.step();
+        const lost = nb - nailCount(s);
+        if (lost > 0) {
+            if (at(s, 'beam-5').y > WALL.low - 0.5) brokeUp += lost;
+            else brokeDown += lost;
+        }
         if (tell < 0 && sg.phase !== SURGE_PHASE.idle) tell = s.tick;
         for (const [, st] of s.joints.health.states)
             if (sg.phase !== SURGE_PHASE.idle) peakUtil = Math.max(peakUtil, st.util);
             else if (tell < 0) before = Math.max(before, st.util);
     }
-    return { tell, peakUtil, before };
+    return { tell, peakUtil, before, brokeUp, brokeDown };
 }
 
 describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
@@ -216,25 +251,136 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
             );
     });
 
-    it('the lever (its pier beam unanchored): swept whole, its loose span too; its nails hold, and the nailed pair is washed up together', () => {
+    it('the lever with its pier beam not nailed to the pier: swept whole, its loose span too, all left on the near bank; no nail gives while it is up at the deck', () => {
         const { s, pl } = gorge();
         expect(lever(s)).toBe(3);
         const r = weather(s, pl);
-        const p = at(s, 'beam-5');
-        const n = at(s, 'beam-6');
-        const f = at(s, 'beam-7');
+        const left = ['beam-5', 'beam-6', 'beam-7'].map((n) => at(s, n));
         console.log(
-            `gorge surge, the lever (near span nailed 3 into the loose pier beam, far span loose): tell at ${r.tell}; pier beam (${p.u.toFixed(2)}, ${p.t.toFixed(2)}, y ${(p.y - WALL.low).toFixed(2)}), near span (${n.u.toFixed(2)}, ${n.t.toFixed(2)}), far span (${f.u.toFixed(2)}, ${f.t.toFixed(2)}); peak nail utilization ${r.peakUtil.toFixed(3)}; washed up ${s.hazards.surge!.moved}`
+            `gorge surge, the lever (near span nailed 3 into the unanchored pier beam, far span loose): tell at ${r.tell}; left at ${left.map((a) => `(${a.u.toFixed(2)}, ${a.t.toFixed(2)})`).join(' ')}; washed up ${s.hazards.surge!.moved} lots; nails broken up at the deck ${r.brokeUp}, down in the gorge ${r.brokeDown} (a 4.6 m fall)`
         );
         expect(r.tell).toBeGreaterThan(0);
-        expect(nailCount(s), 'its nails hold, through the push and the washup').toBe(3);
-        expect(s.hazards.surge!.moved, 'two lots: the nailed pair, the loose span').toBe(2);
-        for (const a of [p, n, f]) expect(a.u, 'off the gorge, on the near bank').toBeLessThan(near - 1);
-        // (still 2.6 m apart, middle to middle, as nailed: shifted together as it lay)
+        expect(r.brokeUp, 'no nail gives to the push').toBe(0);
+        for (const a of left) expect(a.u, 'off the gorge, on the near bank').toBeLessThan(near - 1);
+    });
+
+    it('the washup moves a nailed group together, as it lies; a piece alone lies as it was laid out', () => {
+        const s = new LabSim({ level: valleyLevel, hazards: false });
+        s.step(neutralCommand(0));
+        // set-up: two beams nailed one on the other, and a third alone, all down in the gorge
+        const bed = routeToWorld(gu, T - 8);
+        const flat = ALONG_U;
+        const y0 = WALL.low - 3;
+        s.physics.place(idOf(s, 'beam-5'), pose(bed.x, y0, bed.z, flat));
+        s.physics.place(idOf(s, 'beam-6'), pose(bed.x, y0 + 2 * BEAM_HALF.z + 0.005, bed.z, flat));
+        const lone = routeToWorld(gu - 1, T - 10);
+        s.physics.place(idOf(s, 'beam-7'), pose(lone.x, y0, lone.z, flat));
+        const lowY = (n: string) => at(s, n).y;
+        // (let them settle on the bed)
+        for (let k = 0; k < 120; k++) s.step(neutralCommand(s.tick + 1));
+        let got = 0;
+        for (let k = 0; k < 6 && got < 2; k++) {
+            const p = routeToWorld(gu + 0.2 * (k - 2), T - 8);
+            const before = nailCount(s);
+            hammerAt(s.joints, { x: p.x, y: lowY('beam-6') + BEAM_HALF.z + 0.05, z: p.z }, s.tick);
+            if (nailCount(s) > before) got++;
+        }
+        expect(got, 'nailed (set-up)').toBe(2);
+        const a0 = at(s, 'beam-5');
+        const b0 = at(s, 'beam-6');
+        const ids = ['beam-5', 'beam-6', 'beam-7'].map((n) => idOf(s, n));
+        const spots = VALLEY_HAZARDS.surge!.washup;
+        const group = (id: number) => {
+            const out = [id];
+            for (let k = 0; k < out.length; k++)
+                for (const c of s.joints.graph.connections()) {
+                    const o = c.a === out[k] ? c.b : c.b === out[k] ? c.a : null;
+                    if (o !== null && o >= 0 && !out.includes(o)) out.push(o);
+                }
+            return { ids: out, anchored: false };
+        };
+        const lots = washUpLots(s.physics, ids, spots, (y) => y < WALL.low - 1, group);
         expect(
-            Math.abs(Math.hypot(n.x - p.x, n.y - p.y, n.z - p.z) - (2 * BEAM_HALF.x - 0.6)),
-            'the pair as it was nailed'
-        ).toBeLessThan(0.15);
+            lots.map((l) => l.length),
+            'the pair, then the lone beam'
+        ).toEqual([2, 1]);
+        const a = at(s, 'beam-5');
+        const b = at(s, 'beam-6');
+        expect(nailCount(s), 'still nailed').toBe(2);
+        expect(
+            Math.hypot(a.x - b.x - (a0.x - b0.x), a.y - b.y - (a0.y - b0.y), a.z - b.z - (a0.z - b0.z)),
+            'as they lay'
+        ).toBeLessThan(1e-4);
+        expect(Math.hypot(a.x - spots[0].x, a.z - spots[0].z), 'at the first spot').toBeLessThan(1e-4);
+        const c = at(s, 'beam-7');
+        expect(Math.hypot(c.x - spots[1].x, c.z - spots[1].z), 'the lone beam at the next').toBeLessThan(1e-4);
+    });
+
+    it('layout (1) with the pier beam nailed to the pier (1 nail) and the cantilevers 3 each: all of it holds, the nails well under their break', () => {
+        const { s, pl } = gorge();
+        pierBeam(s);
+        expect(nailPier(s, 1)).toBe(1);
+        expect(cantilever(s, 'beam-6', near, 1, OUT, T, capTop, 3, NAIL_FROM)).toBe(3);
+        expect(cantilever(s, 'beam-7', far, -1, OUT, T, capTop, 3, NAIL_FROM)).toBe(3);
+        for (let k = 0; k < 60; k++) pl.step();
+        const names = ['beam-5', 'beam-6', 'beam-7'];
+        const before = names.map((n) => at(s, n));
+        const r = weather(s, pl);
+        const moved = names.map((n, i) => {
+            const a = at(s, n);
+            return Math.hypot(a.x - before[i].x, a.y - before[i].y, a.z - before[i].z);
+        });
+        console.log(
+            `gorge surge, layout (1) all nailed: tell at ${r.tell}; moved ${moved.map((m) => m.toFixed(3)).join(', ')} m; peak nail utilization ${r.peakUtil.toFixed(3)} (before ${r.before.toFixed(3)}); nails ${nailCount(s)}`
+        );
+        expect(r.tell).toBeGreaterThan(0);
+        expect(nailCount(s), 'every nail holds').toBe(7);
+        expect(r.peakUtil).toBeLessThanOrEqual(0.5);
+        for (const m of moved) expect(m).toBeLessThan(0.1);
+        expect(s.hazards.surge!.moved).toBe(0);
+    });
+
+    it('the lever with everything nailed (the pier beam to the pier, both spans into it): all of it holds', () => {
+        const { s, pl } = gorge();
+        expect(stack(s, 0.6, 2, 1)).toBe(7);
+        for (let k = 0; k < 60; k++) pl.step();
+        const names = ['beam-5', 'beam-6', 'beam-7'];
+        const before = names.map((n) => at(s, n));
+        const r = weather(s, pl);
+        const moved = names.map((n, i) => {
+            const a = at(s, n);
+            return Math.hypot(a.x - before[i].x, a.y - before[i].y, a.z - before[i].z);
+        });
+        console.log(
+            `gorge surge, the lever all nailed: tell at ${r.tell}; moved ${moved.map((m) => m.toFixed(3)).join(', ')} m; peak nail utilization ${r.peakUtil.toFixed(3)} (before ${r.before.toFixed(3)}); nails ${nailCount(s)}`
+        );
+        expect(r.tell).toBeGreaterThan(0);
+        expect(nailCount(s), 'every nail holds').toBe(7);
+        expect(r.peakUtil).toBeLessThanOrEqual(0.5);
+        for (const m of moved) expect(m).toBeLessThan(0.1);
+        expect(s.hazards.surge!.moved).toBe(0);
+    });
+
+    it('the pier beam nailed once, the spans loose 0.3 m onto its ends (the layout that crosses): the spans are swept and washed up; the pier beam stays', () => {
+        const { s, pl } = gorge();
+        expect(stack(s, 0.3, 0, 1)).toBe(1);
+        for (let k = 0; k < 60; k++) pl.step();
+        const p0 = at(s, 'beam-5');
+        const r = weather(s, pl);
+        const p = at(s, 'beam-5');
+        const spots = VALLEY_HAZARDS.surge!.washup;
+        const spans = ['beam-6', 'beam-7'].map((n) => at(s, n));
+        console.log(
+            `gorge surge, the one-nail pier beam and loose spans: tell at ${r.tell}; the pier beam moved ${Math.hypot(p.x - p0.x, p.y - p0.y, p.z - p0.z).toFixed(3)} m; spans at ${spans.map((a) => `(${a.u.toFixed(2)}, ${a.t.toFixed(2)})`).join(' ')}; nails ${nailCount(s)}`
+        );
+        expect(r.tell).toBeGreaterThan(0);
+        expect(nailCount(s), 'its nail holds').toBe(1);
+        expect(Math.hypot(p.x - p0.x, p.y - p0.y, p.z - p0.z), 'the pier beam stays').toBeLessThan(0.1);
+        expect(s.hazards.surge!.moved, 'both spans').toBe(2);
+        for (const a of spans)
+            expect(Math.min(...spots.map((w) => Math.hypot(a.x - w.x, a.z - w.z))), 'on a washup spot').toBeLessThan(
+                0.6
+            );
     });
 
     it('nothing over the gap, nothing comes; and none in the director’s quiet start', () => {
