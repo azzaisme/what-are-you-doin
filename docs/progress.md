@@ -10,6 +10,150 @@
 - Steamworks comes second: the overlay is fragile from Electron, while Steam lobbies and relays would fix ADR 0012's NAT gap.
 
 **Measured:** only the web build's size, 15 MB (5.4 MB gzipped), which Electron grows to over 100 MB per platform. **Not measured:** any desktop or Steam Deck frame time; the ADR lists the Deck measurement to do first. **For the owner:** whether to go to Steam at all ($100 Steam Direct fee per app, recoupable).
+## The Works after its audit: steps the bucket can't climb, and the hook at the skid's end (2026-12-04, Epic 9, #86)
+
+The independent audit of the works winch found one real hole, and I fixed it. It also found two
+easy player mistakes and two weak spots in the tests.
+
+- **The hole: the bucket could go up the operator's steps without the winch.**
+    - The old steps' risers were 0.27 m, under the 0.32 m a beaver steps up without hopping.
+    - The auditor sprinted at them holding the full bucket and reached the upper yard in 370 ticks
+      with 2.24 L, and the flag counted it.
+    - **Fix:** two treads instead of three. Every riser is now **0.469 m**: from the yard onto the
+      first tread, from tread to tread, and from the last tread onto the coping. Each one needs a
+      hop, and no beaver hops with the bucket.
+    - **New guard test:** 84 runs holding the bucket. They come at the steps from −30° to +30°,
+      weaving (none, mild, strong), sprinting or walking, with and without jump presses. The
+      highest any of them got was **0.039 m** over the yard floor. None even got onto the first
+      tread, whose top is at 0.595 m.
+    - With the old step heights put back, the guard fails on its first run: the beaver got to
+      0.93 m holding the bucket.
+    - An empty-handed beaver still hops up the steps. A bucket let go over either tread still tips
+      off, empty.
+- **Hooking the skid in its middle:** the hauled skid used to lean at 57°, steeper than a beaver
+  climbs (50°), with no way to fix it short of restarting.
+    - The hook now always goes in at the skid's nearer end, wherever you aim along it.
+    - Aimed at the middle by input, it goes in 1.4 m out at the wall-side end, and the ramp comes to
+      rest at 33.9°, the same as a hook at the end.
+    - With that rule taken out, the middle-hooked skid never gets its end over the wall.
+- **Two test gaps:**
+    - _A beaver carrying one winch's hook grabs at another winch:_ the grab must go to the hook
+      they carry. In the Valley the two winches are further apart than a hook's 25 m rope reaches,
+      so this can't happen there. The test uses a copy of the Valley with a second winch set down in
+      the lower yard. The other winch hands out no second hook and isn't cranked. With the routing
+      broken, the test fails.
+    - _Restart level puts the hook back down:_ hooked and half cranked, then restarted, the hook
+      lies lowered again, no rope is out, and the skid is back where it lay. A beaver takes the
+      hook there again by input.
+    - The auditor's other surviving mutation was in `Winch.reset()`. Nothing ever called it: a
+      restart builds the winches afresh. I removed it. Breaking the restart's own path fails the new
+      test.
+- **Things the audit measured that players should know:**
+    - Two beavers gripping the skid together _can_ drag it: 3.5 m in 3 s. One can't.
+    - The ramp's angle is only the same every time when the skid is hooked at its wall-side end.
+      After a far-end hook or an early pawl lift, re-hooking the wall-side end and cranking again
+      gives 34°.
+    - Both are the auditor's numbers. I didn't add tests for them.
+- **The pace, measured again by input** (the old crate stair took 2,386 ticks):
+    - Alone: 3,704 ticks (1.55×; was 3,767). The steps take 431 ticks instead of 490.
+    - As a pair: 3,246 ticks (1.36×).
+    - Cranking: 290 ticks either way.
+- **Merged epics-part-3 at 4e1fa80 (#167):**
+    - #167's new "set down on one crate stack, it can't be taken from the other" test now builds
+      its own crate stacks, because the Valley has no crates any more. Its checks are unchanged.
+      With the ground check switched off in lab-sim, it fails ("taken from the other stack").
+    - The friction census is recounted: six crates fewer, and the skid, the hoist's seven pieces
+      and two steps more.
+
+## The Works: a winch hauls a loading skid up the wall as a ramp (2026-12-03, Epic 9, #86)
+
+The Old Industrial Works now has its own tool: a hoist on a frame over the retaining wall's lip. The
+owner picked this as the area's only way up for the bucket, so the six crates are gone.
+
+- **How it plays:**
+    - A loading skid lies in the lower yard: 130 kg, 3.2 × 1.2 m. One beaver can't drag it: pulled by
+      one grip for 3 s, it moved 0.000 m.
+    - The hoist's hook lies lowered in the lower yard, by the skid. Take it there and hook the skid's
+      end. Up on the wall, crank: the end rides up the wall's face.
+    - The hoist cranks to a stop, with the skid's end just over the lip. Lift the pawl (Q): the rope
+      runs free and the skid rests on the coping on its own, a 34° ramp. In 5 s at rest it moved less
+      than 1 cm.
+    - Beavers carry the bucket up the ramp. The character climbs slopes up to 50°.
+    - The ratchet holds while you stop cranking and walk away. At the stop, cranking on winds in
+      nothing more.
+- **The operator's way up:** three iron steps beside the hoist's lane, each a hop of 0.45 m.
+    - An empty-handed beaver hops up them.
+    - No beaver can hop while carrying the bucket, so it can't go up them.
+    - Their treads slope out at 35°. A bucket let go over any tread tips off it, upside down on the
+      yard floor and empty, so the old "set it down and lift it from the top" trick is gone.
+- **What I tried first, measured:**
+    - A low drum set back from the edge: the skid's end jammed under the coping's 0.1 m overhang at
+      the gearing's full 3.9 kN.
+    - Leaving the skid hanging on the rope: it swayed under a walking beaver, who drifted off its side.
+    - A skid 0.7 m wide was too narrow for a beaver 0.6 m across.
+    - The faster crank with no stop: how far the end overshot the lip varied, and the ramp rested
+      anywhere from 35° to 42°. At 42° a beaver with the bucket couldn't get up in time. The stop
+      makes it 34° every time.
+- **The pace (the owner's ruling):** the first version took about 3× as long as the crates had, so
+  the hook now starts lowered (no climb up first to fetch it), and the hoist cranks at 1.0 m/s
+  instead of the hand winch's 0.25. Times, by input, from the stage start, carrying the bucket to the
+  flag:
+
+| route                                                                 | ticks, first version   | ticks now   | litres at the flag |
+| --------------------------------------------------------------------- | ---------------------- | ----------- | ------------------ |
+| the old crate stair, alone (before the crates went: the fairness bar) | 2,386                  |             | 9.90               |
+| the winch, alone                                                      | 7,445 (1,168 cranking) | 3,767 (290) | 10.00              |
+| the winch, as a pair (one below, one cranking, at the same time)      | 6,525                  | 3,244       | 10.00              |
+
+- **Now 1.58× the crate time alone and 1.36× as a pair.** Alone, the ticks go on carrying the bucket
+  over to the Works and setting it down (1,066), hooking (410), the steps (490), cranking with the
+  walk to the crank (525), down the ramp and picking it up (387), up the ramp (566), and to the flag
+  (323). The tests set ceilings 25% over: 4,700 and 4,050 ticks, and 360 for the crank itself.
+- **Code:**
+    - Levels can now have several winches (`LevelDef.winches`). The Valley has the Timber Yard's and
+      the works hoist. A beaver carries one hook at a time.
+    - A winch can have a taller drum (`drumHeight`), a hook lying lowered at the start (`hookRest`),
+      its own crank speed (`windSpeed`) and a stop (`minLength`).
+    - **Online (NET_PROTOCOL 5):** the host sends every winch's rope, as a list in the level's order,
+      whenever one changes. A lowered hook goes as its own short form. Guests draw both ropes. A
+      guest of protocol 4 isn't seated. The host's state stays inside the room's 4 KiB with both
+      ropes out, each hooked into the dolly (the widest index on the wire): 4,043 UTF-8 bytes at the
+      very worst (every entity moving, 160 nails, eight players).
+    - Played online by input both ways round, a guest cranking or a guest hooking: 290 ticks of
+      cranking either way. The guest sees the works hook lying lowered, then hooked into the skid
+      while the yard rope stays on its drum, then back on the drum once the pawl is lifted.
+- **Don't stand on the skid while it's hauled:** a beaver standing on it rides up with it, and its
+  weight pins the skid's end under the coping's lip. Stepping off frees it.
+- **Tests** (`tests/unit/works-winch.test.ts`, the players' routes as per-tick scripts, so a pair
+  acts at the same time):
+    - the skid's weight;
+    - the haul by input, its peak tension (1,718 N), the ratchet, the stop and the ramp at rest;
+    - the hook lowered at the start (none at the drum meanwhile);
+    - the bucket refused by the hook;
+    - the steps both ways, by input;
+    - the solo and pair routes;
+    - determinism.
+- **Changed tests:**
+    - `valley-water-flags`: its Works test now carries the bucket up the ramp (all 10 L reach the
+      flag).
+    - Its objective test now checks the new text and no mention of crates.
+    - Its crate-stack handover test now adds its two crate stacks in its set-up, because the Valley
+      no longer places crates.
+    - The friction census: the six crates (0.7) gone; the skid, the hoist's seven pieces and the
+      three steps (0.8) added.
+- **Mutations, each failing its row:**
+    - only the first winch built;
+    - only the first rope sent to guests;
+    - the default low drum;
+    - a 25 kg skid;
+    - flat treads;
+    - the hook not lowered;
+    - no stop;
+    - the hand winch's slow crank.
+- **render-units (Epic 10):** its Valley walk failed once on this branch, 6 units over the start
+  count against its 5. It isn't the skid: the base without this change fails the same walk 3 times
+  in 4 on this machine (+6, +6, +3, +7), and the skid holds no dynamic units at either end of the
+  walk. Left to #165, which reworks that test.
 
 ## Particles in a render unit of their own, and out of the ground (2026-12-03, Epic 10, #161)
 

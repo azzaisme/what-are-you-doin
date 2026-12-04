@@ -821,7 +821,7 @@ export const timberYardLevel: LevelDef = {
     },
     props: [...yardProps(), ...yardDeckPlanks()],
     forestry: YARD_FORESTRY,
-    winch: YARD_WINCH,
+    winches: [YARD_WINCH],
     rules: {
         objective: 'Get the bucket of water across the creek to the flag',
         goal: YARD_GOAL,

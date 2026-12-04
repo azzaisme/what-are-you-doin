@@ -78,7 +78,7 @@ import { initPhysics } from './sim/physics/world.ts';
 import { ANIM_MAX } from './sim/snapshots.ts';
 import { WATER } from './sim/water.ts';
 import { weatherCovers, weatherFog } from './sim/weather.ts';
-import { WINCH, decodeWinchRope, encodeWinchRope } from './sim/winch.ts';
+import { decodeWinchRope, drumHeightOf, encodeWinchRope } from './sim/winch.ts';
 import type { WinchRopeEnd } from './sim/winch.ts';
 import type { CameraControlsApi } from './types/engine-scripts.ts';
 import { CreditsPanel } from './ui/credits.ts';
@@ -346,7 +346,8 @@ function applyVoxels(on: boolean): void {
     else smoothBuild ??= buildSmoothWorld();
 }
 const nailMarkers = new NailMarkers(app, scene.worldLayer, scene.viewLayers);
-const winchRope = new WinchRope(app, scene.worldLayer);
+/** One drawn rope per winch of the level (#86: the Valley has two). */
+const winchRopes = (level.winches ?? []).map(() => new WinchRope(app, scene.worldLayer));
 const fpInput = new FirstPersonInput(canvas);
 // remappable controls (#98): one table shared by the keyboard, the pads and the settings menu
 const bindings = loadBindings(settingsStorage);
@@ -1836,21 +1837,30 @@ function updateNails(time: number): void {
     nailMarkers.update(marks, sim.ring, time, tierCellCm('base', cellCm) / 100, previews);
 }
 
-/** The winch's rope (Epic 5, #52): the host's own, or what it sent a guest. */
+/** The winches' ropes (Epic 5, #52; the works hoist, #86): the host's own, or what it sent a guest. */
 function updateWinchRope(time: number): void {
-    const w = level.winch;
-    let end: WinchRopeEnd | null = null;
-    if (guestSession) end = guestSession.winchRope;
-    else if (sim.winch) {
-        const index = new Map(sim.entities.map((e, i) => [e.id, i]));
-        end = decodeWinchRope(
-            encodeWinchRope(sim.winch.view(), (id) => index.get(id) ?? -1),
-            sim.entities.length,
-            sim.avatars.length
+    const spots = level.winches ?? [];
+    const index = guestSession ? null : new Map(sim.entities.map((e, i) => [e.id, i]));
+    spots.forEach((w, k) => {
+        let end: WinchRopeEnd | null = null;
+        if (guestSession) end = guestSession.winchRopes[k] ?? null;
+        else if (sim.winches[k] && index) {
+            end = decodeWinchRope(
+                encodeWinchRope(sim.winches[k].view(), (id) => index.get(id) ?? -1),
+                sim.entities.length,
+                sim.avatars.length
+            );
+        }
+        const drum = { x: w.x, y: w.y + drumHeightOf(w), z: w.z };
+        winchRopes[k].update(
+            drum,
+            end,
+            sim.ring,
+            time,
+            (n) => (n < sim.avatars.length ? sim.avatars[n].slot : -1),
+            w.hookRest ?? null
         );
-    }
-    const drum = w ? { x: w.x, y: w.y + WINCH.drumHeight, z: w.z } : null;
-    winchRope.update(drum, end, sim.ring, time, (k) => (k < sim.avatars.length ? sim.avatars[k].slot : -1));
+    });
 }
 
 /** The ute's yaw last render frame, per local view (NaN when that view's player isn't in it). */

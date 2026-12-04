@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { BEAVER_LEAN } from '../../src/assets/beaver.ts';
+import { SKID_HALF } from '../../src/assets/props.ts';
 import { eventSounds } from '../../src/audio/game-audio.ts';
 import {
     CHECKPOINTS,
@@ -18,15 +19,17 @@ import {
     routeU,
     valleyHeight,
     valleyLevel,
-    onIcePatch
+    onIcePatch,
+    WORKS_SKID
 } from '../../src/levels/valley.ts';
 import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
+import { propBody } from '../../src/sim/lab-physics.ts';
 import { EYE_HEIGHT, HANDOVER_REACH, HANDOVER_TEXT, HEAVY_JUMP_TEXT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
-import { pose } from '../../src/voxels/math.ts';
+import { pose, quatFromYawPitchRoll } from '../../src/voxels/math.ts';
 
 import { Player } from './play.ts';
 import { CULVERT, bridge, gapsAt, walkUpRoad } from './valley-play.ts';
@@ -309,75 +312,52 @@ describe('the Valley’s flags want water in the bucket (an existing cheat close
         expect(b.progress.falls).toBe(0);
     }, 300_000);
 
-    it('Old Industrial Works, alone by input: set on a crate, lifted from the top of the wall, it keeps its water', () => {
-        // (the stage's own building, placed: a 1-then-2 crate stair against the wall, and one crate
-        // beside it to set the bucket on; the lower yard is 1.5 m below the upper one)
+    it('Old Industrial Works, alone by input: carried up the hoisted skid, it keeps its water', () => {
+        // (the stage's own building, placed: the loading skid hoisted up the wall and resting on its
+        // coping as a ramp, at the 34 degrees the works winch leaves it, #86; works-winch.test.ts plays
+        // the haul itself)
         const s = at(4);
-        const crate = (n: number, u: number, t: number, level: number) => {
-            const w = routeToWorld(u, t);
-            const e = s.entities.find((x) => x.name === `crate-${n}`)!;
-            s.physics.place(e.id, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z));
-        };
-        const su = WALL.u - 0.42;
-        crate(0, su - 0.5, 0, 0);
-        crate(1, su, 0, 0);
-        crate(2, su, 0, 1);
-        crate(3, su, 1, 0);
-        for (let i = 0; i < 60; i++) s.step(neutralCommand(s.tick));
-        // the bucket, full, in the lower yard by the crates
-        const bw = routeToWorld(su - 1, 1);
-        s.physics.place(s.bucket.id, pose(bw.x, WALL.low + 0.02, bw.z));
-        const st = routeToWorld(su - 2.1, 1);
+        const skid = s.entities.find((x) => x.name === 'skid')!;
+        const ang = (33.8 * Math.PI) / 180;
+        const mid = routeToWorld(WALL.u + 0.05 - Math.cos(ang) * SKID_HALF.x, WORKS_SKID.t);
+        s.physics.place(
+            skid.id,
+            pose(
+                mid.x,
+                WALL.high + 0.34 - Math.sin(ang) * SKID_HALF.x,
+                mid.z,
+                quatFromYawPitchRoll(ROUTE_YAW + Math.PI / 2, 0, ang)
+            )
+        );
+        for (let i = 0; i < 120; i++) s.step(neutralCommand(s.tick));
+        // the bucket, full, picked up at the ramp's foot
+        const foot = routeToWorld(WALL.u - 5, WORKS_SKID.t);
+        s.physics.place(s.bucket.id, pose(foot.x, WALL.low + 0.02, foot.z));
+        const st = routeToWorld(WALL.u - 6.1, WORKS_SKID.t);
         s.placePlayer(st.x, st.z, ROUTE_YAW);
         const pl = new Player(s);
         pl.yaw = ROUTE_YAW;
         pl.step({}, 40);
         expect(pl.grabBucket()).toBe(true);
-        // set down on the crate by the wall (lowered from the hands until it rests)
-        const cw = routeToWorld(su, 1);
-        pl.lookAt(cw.x, WALL.low + 1, cw.z, 20);
-        const by = routeToWorld(su - 0.95, 1);
-        pl.walkTo(by.x, by.z, 0.15, 600, 0.3);
-        pl.lookAt(cw.x, WALL.low + 1, cw.z, 20);
-        pl.step({}, 40);
-        pl.step({ grab: true });
-        for (let i = 0; i < 150 && s.physics.heldIdOf(0) >= 0; i++) pl.step();
-        pl.step({}, 30);
-        expect(s.bucket.pose.p.y, 'on the crate').toBeGreaterThan(WALL.low + 0.45);
-        // up the stair without it, hopping each step, and onto the wall's coping
-        for (const [u, y] of [
-            [su - 0.5, WALL.low + 0.5],
-            [su, WALL.low + 1],
-            [WALL.u + 0.3, WALL.high]
-        ] as const) {
-            const w = routeToWorld(u, 0);
-            for (
-                let i = 0;
-                i < 200 &&
-                !(Math.abs(routeU(s.player.x, s.player.z) - u) < 0.15 && s.player.y > y - 0.05 && s.player.grounded);
-                i++
-            ) {
-                const dx = w.x - s.player.x;
-                const dz = w.z - s.player.z;
-                pl.yaw = Math.atan2(-dx, -dz);
-                pl.step({
-                    moveZ: Math.min(0.6, Math.hypot(dx, dz) * 2),
-                    jump: s.player.grounded && s.player.y < y - 0.2 && i % 10 === 0
-                });
-            }
-            pl.step({}, 20);
+        pl.pitch = 0;
+        pl.step({}, 20);
+        // up the ramp at a carrying pace, and on past the hoist frame onto the upper yard
+        for (
+            let i = 0;
+            i < 900 && !(routeU(s.player.x, s.player.z) > WALL.u + 2.4 && s.player.y > WALL.high - 0.1);
+            i++
+        ) {
+            const a = routeToWorld(routeU(s.player.x, s.player.z) + 2, WORKS_SKID.t);
+            pl.yaw = Math.atan2(-(a.x - s.player.x), -(a.z - s.player.z));
+            pl.step({ moveZ: 0.5 });
         }
-        expect(s.player.y, 'on top of the wall').toBeGreaterThan(WALL.high);
-        // from the edge, reach down for it and lift it up
-        const edge = routeToWorld(WALL.u + 0.2, 0.8);
-        pl.walkTo(edge.x, edge.z, 0.15, 600, 0.3);
-        expect(pl.grabBucket(), 'reached from the top of the wall').toBe(true);
-        pl.step({}, 60);
-        const flag = routeToWorld(CHECKPOINTS[4].u, CHECKPOINTS[4].t);
+        expect(s.player.y, 'up the ramp').toBeGreaterThan(WALL.high - 0.1);
+        const flag = routeToWorld(CHECKPOINTS[4].u - 1.4, CHECKPOINTS[4].t + 0.8);
         pl.lookAt(flag.x, s.player.y + EYE_HEIGHT, flag.z, 30);
         expect(pl.walkTo(flag.x, flag.z, 0.5, 2400, 0.5)).toBe(true);
         setDown(pl);
-        // (measured: all 10 L of it)
+        // (measured: see the log line)
+        console.log(`works ramp carry: ${s.water.volume.toFixed(2)} L at the flag`);
         expect(s.water.volume).toBeGreaterThan(9);
         expect(s.progress.step).toBe(5);
         expect(s.progress.falls).toBe(0);
@@ -790,8 +770,9 @@ describe('told, online too', () => {
         hs.stop();
     }, 60_000);
 
-    it('the Works objective says how: set the bucket on a crate and lift it from the top', () => {
-        expect(VALLEY_STAGES[4].objective).toContain('set the bucket on one, lift it from the top');
+    it('the Works objective says how: winch the skid up the wall, carry the bucket up the ramp', () => {
+        expect(VALLEY_STAGES[4].objective).toContain('Winch the skid up the wall');
+        expect(VALLEY_STAGES[4].objective).not.toContain('crate');
     });
 });
 
@@ -1137,10 +1118,12 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
         // headwall seats, 2.4 m apart, put it 2.91 m from the eye); two crate stacks 1.5 m apart do)
         const s = at(4);
         const [, b] = crew(s, 2);
+        // (set-up: the Valley places no crates since the works winch, #86: the test adds them)
         const crate = (n: number, u: number, level: number) => {
             const w = routeToWorld(u, -6);
             const e = s.entities.find((x) => x.name === `crate-${n}`)!;
-            s.physics.place(e.id, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z));
+            const body = propBody(e.name)!;
+            s.physics.addDynamic(e.id, body.shape, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z), body.opts);
         };
         crate(0, 110, 0);
         crate(1, 110, 1);
@@ -1166,10 +1149,12 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
         // floor is 1 m under their feet between them)
         const s = at(4);
         const [a, b] = crew(s, 2);
+        // (set-up: the Valley places no crates since the works winch, #86: the test adds them)
         const crate = (n: number, u: number, level: number) => {
             const w = routeToWorld(u, -6);
             const e = s.entities.find((x) => x.name === `crate-${n}`)!;
-            s.physics.place(e.id, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z));
+            const body = propBody(e.name)!;
+            s.physics.addDynamic(e.id, body.shape, pose(w.x, WALL.low + 0.26 + level * 0.5, w.z), body.opts);
         };
         crate(0, 110, 0);
         crate(1, 110, 1);

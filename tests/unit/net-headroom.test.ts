@@ -1,5 +1,5 @@
 /**
- * The host's state stays inside the room's 4 KiB (UTF-8 bytes) however much moves (NET_PROTOCOL 4):
+ * The host's state stays inside the room's 4 KiB (UTF-8 bytes) however much moves (NET_PROTOCOL 5):
  * snapshots list what the guests playing haven't confirmed, within what the rest of the state leaves.
  * Measured here:
  * - the worst case: every entity visible and moving, the longest messages (emoji and typographic
@@ -126,7 +126,7 @@ function allMoving(sim: LabSim, k: number): void {
 
 const st0 = (hub: MemoryHub) => hostState(hub, 'room-ue-size');
 
-describe('host state size (NET_PROTOCOL 4)', { timeout: 60_000 }, () => {
+describe('host state size (NET_PROTOCOL 5)', { timeout: 60_000 }, () => {
     it('stays inside 4 KiB (UTF-8) with every entity moving, the longest messages, 160 nails no guest acknowledges, nail aims and eight players; no entity waits more than 2 snapshots', async () => {
         const { hub, sim, hs } = await valleyHost();
         const nails = nailEverything(sim);
@@ -173,9 +173,10 @@ describe('host state size (NET_PROTOCOL 4)', { timeout: 60_000 }, () => {
         expect(longestWait).toBeLessThanOrEqual(2);
     });
 
-    it('the same with the winch’s rope out, hooked into the log dolly at its widest on the wire (#52)', async () => {
+    it('the same with both winches’ ropes out (the yard’s and the works hoist’s, #86), each hooked into the log dolly at its widest on the wire (#52)', async () => {
         const { hub, sim, hs } = await valleyHost();
-        const rope = hookDolly(sim);
+        expect(sim.winches).toHaveLength(2);
+        const ropes = sim.winches.map((w) => hookDolly(sim, w));
         const nails = nailEverything(sim);
         let worst = 0;
         let worstChars = 0;
@@ -213,11 +214,11 @@ describe('host state size (NET_PROTOCOL 4)', { timeout: 60_000 }, () => {
         // after the first snapshots, every entity was listed, and none waited long
         expect(lastSeen.size).toBe(sim.entities.length);
         for (const [, at] of lastSeen) expect(snaps - at).toBeLessThanOrEqual(2);
-        // the rope was out (and on the wire) the whole time
-        expect(sim.winch!.hooked).toBe(sim.dolly.id);
-        expect(st0(hub).wr).toEqual(rope);
+        // both ropes were out (and on the wire) the whole time
+        for (const w of sim.winches) expect(w.hooked).toBe(sim.dolly.id);
+        expect(st0(hub).wr).toEqual(ropes);
         console.info(
-            `worst case with the winch rope hooked into the dolly (wr ${JSON.stringify(rope)}), all ${sim.entities.length} entities moving, ${nails} nails: ${worst} UTF-8 bytes (${worstChars} characters); longest wait ${longestWait} snapshots`
+            `worst case with both winch ropes hooked into the dolly (wr ${JSON.stringify(ropes)}), all ${sim.entities.length} entities moving, ${nails} nails: ${worst} UTF-8 bytes (${worstChars} characters); longest wait ${longestWait} snapshots`
         );
         expect(worst).toBeLessThanOrEqual(PRESENCE_LIMIT);
         expect(longestWait).toBeLessThanOrEqual(2);
@@ -547,6 +548,6 @@ describe('protocol version 4 against 3', () => {
         host.setState({ s: toBase64Chunks(encodeSnapshot(30, sim.entities)), jg: ['AQEAAAAAAAAAAAAA'], hud: [] });
         expect(g.incompatible).toBe(true);
         expect(g.received).toBe(0);
-        expect(NET_PROTOCOL).toBe(4);
+        expect(NET_PROTOCOL).toBe(5);
     });
 });
