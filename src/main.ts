@@ -113,6 +113,7 @@ import {
 import { pose, quatFromYawPitchRoll, quatRotate, vec3 } from './voxels/math.ts';
 import { SAMPLING_POLICIES } from './voxels/rasterizer.ts';
 import type { SamplingPolicy } from './voxels/rasterizer.ts';
+import { PARTICLE_OBJECT_ID, PARTICLE_UNIT_KEY } from './workers/protocol.ts';
 import type { FromSmoothWorker, ToSmoothWorker } from './workers/smooth-worker.ts';
 
 import './style.css';
@@ -2022,7 +2023,8 @@ const EMPTY_FRAME_STATS = {
     totalMs: 0,
     dynamicCells: 0,
     chunks: build.chunks,
-    particles: 0
+    particles: 0,
+    particleOverrides: 0
 };
 
 function collectStats() {
@@ -2066,6 +2068,11 @@ function collectStats() {
         /** Dynamic render units made and freed since the start (every lattice): churn at unit borders. */
         unitsCreated: pipeline.renderers.reduce((n, r) => n + r.churn.created, 0),
         unitsDestroyed: pipeline.renderers.reduce((n, r) => n + r.churn.destroyed, 0),
+        /** Mesh data uploaded so far (bytes, every lattice), and the particle unit's share (#161). */
+        uploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.bytes, 0),
+        staticUploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.staticBytes, 0),
+        particleUploadedBytes: pipeline.renderers.reduce((n, r) => n + r.uploaded.particleBytes, 0),
+        particleUnit: pipeline.renderers.map((r) => r.particleUnit()).find((p) => p !== null) ?? null,
         quadsTotal: t.quads,
         quadsDynamic: t.quadsDynamic,
         // with Voxels: Off, what the smooth meshes draw instead
@@ -2895,6 +2902,25 @@ window.__riverLab = {
         };
     },
     dynamicHash: () => pipeline.query<number>('hash'),
+    /**
+     * Every dynamic unit on every lattice, with the names of the objects it holds cells of
+     * ('particles' for the particle cells; none for an emptied unit waiting to be freed).
+     */
+    dynamicUnitOwners: async () => {
+        const owners = await pipeline.query<Record<number, number[]>[]>('owners');
+        const names = new Map<number, string>(sim.entities.map((e) => [e.id, e.name]));
+        names.set(PARTICLE_OBJECT_ID, 'particles');
+        return pipeline.renderers.flatMap((r, i) =>
+            r.dynamicKeys().map((key) => ({
+                cm: Math.round(r.cellSize * 1000) / 10,
+                key,
+                owners:
+                    key === PARTICLE_UNIT_KEY
+                        ? ['particles']
+                        : (owners[i][key] ?? []).map((id) => names.get(id) ?? String(id))
+            }))
+        );
+    },
     /** Per object name: cells an object on another lattice takes from it (lattice priority, #107). */
     latticeHidden: async () => {
         const by = await pipeline.query<Record<number, number>>('lattice');

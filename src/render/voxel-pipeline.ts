@@ -298,8 +298,9 @@ export class VoxelClient {
      * `lattice`: per object id, the cells an object on another lattice takes from it (summed);
      * `stand`: each lane's stand trees as its static layer draws them (an array per lane).
      */
-    async query<T>(what: 'hash' | 'verify' | 'lattice' | 'stand'): Promise<T> {
+    async query<T>(what: 'hash' | 'verify' | 'lattice' | 'stand' | 'owners'): Promise<T> {
         const results = await Promise.all(this.lanes.map((l) => this.queryLane(l, what)));
+        if (what === 'owners') return results as T;
         if (what === 'lattice') {
             const out: Record<number, number> = {};
             for (const r of results as Record<number, number>[])
@@ -316,7 +317,7 @@ export class VoxelClient {
         return v as T;
     }
 
-    private queryLane(lane: Lane, what: 'hash' | 'verify' | 'lattice' | 'stand'): Promise<unknown> {
+    private queryLane(lane: Lane, what: 'hash' | 'verify' | 'lattice' | 'stand' | 'owners'): Promise<unknown> {
         const id = ++this.queryId;
         return new Promise((resolve) => {
             this.queries.set(id, resolve);

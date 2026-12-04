@@ -26,6 +26,7 @@ type Lab = {
     hazards(): { tick: number };
     entities(): Record<string, { x: number; z: number }>;
     stats(): { dynamicUnits: number; pendingEmpty: number; unitsCreated: number; unitsDestroyed: number };
+    dynamicUnitOwners(): Promise<{ cm: number; key: number; owners: string[] }[]>;
 };
 
 const IGNORED = [/GPU stall due to ReadPixels/, /Powered by PlayCanvas/, /favicon/i, /status of 404/];
@@ -93,6 +94,27 @@ async function flush(page: Page): Promise<number> {
 
 test.beforeEach(({ context, page }, info) => fastClock(context, page, info));
 
+/**
+ * Props that move on their own wherever the player is: the windsock swings in the wind, so how many
+ * regions (units) it spans depends on the tick a snapshot lands on, and on a loaded machine the
+ * pause lands on another tick (`ticks` waits for at least n). The walk compares the units held
+ * without them.
+ */
+const LIVE_PROPS = ['windsock'];
+
+/** The dynamic units held, those holding only live props apart, and a tally by what they hold. */
+async function heldUnits(page: Page): Promise<{ count: number; live: number; by: Record<string, number> }> {
+    const units = await lab(page, (l) => l.dynamicUnitOwners());
+    const by: Record<string, number> = {};
+    let live = 0;
+    for (const u of units) {
+        if (u.owners.length > 0 && u.owners.every((o) => LIVE_PROPS.includes(o))) live++;
+        const k = `${u.cm}cm ${u.owners.join('+') || '(empty)'}`;
+        by[k] = (by[k] ?? 0) + 1;
+    }
+    return { count: units.length - live, live, by };
+}
+
 /** The Valley's road frame to the world (valley.ts). */
 const at = (u: number, t: number) => ({ x: -64 + (u + t) / Math.SQRT2, z: 62 + (t - u) / Math.SQRT2 });
 
@@ -127,6 +149,7 @@ test('the Valley, walked twice from stage start to stage start: no emptied unit 
     await go(stops[0]);
     await flush(page);
     const start = await lab(page, (l) => l.stats());
+    const heldStart = await heldUnits(page);
     await setPaused(page, false);
     const seen: number[] = [];
     for (let lap = 0; lap < 2; lap++)
@@ -136,17 +159,30 @@ test('the Valley, walked twice from stage start to stage start: no emptied unit 
         }
     const frames = await flush(page);
     const end = await lab(page, (l) => l.stats());
+    const heldEnd = await heldUnits(page);
+    const changed = [...new Set([...Object.keys(heldStart.by), ...Object.keys(heldEnd.by)])]
+        .filter((k) => heldStart.by[k] !== heldEnd.by[k])
+        .map((k) => `${k}: ${heldStart.by[k] ?? 0} -> ${heldEnd.by[k] ?? 0}`);
+    console.info(
+        `held without live props: ${heldStart.count} at the start, ${heldEnd.count} back ` +
+            `(live props: ${heldStart.live} -> ${heldEnd.live}); changed: ${changed.join('; ') || 'none'}`
+    );
     console.info(
         `dynamic units: ${start.dynamicUnits} at the first stage start, ${seen.join(' ')} along the way, ` +
             `${end.dynamicUnits} back (${frames} still frames to free the last emptied); made ${end.unitsCreated - start.unitsCreated}, freed ${end.unitsDestroyed - start.unitsDestroyed}`
     );
     // none left empty: each emptied unit freed once it has been empty for DYNAMIC_EMPTY_MS
     expect(end.pendingEmpty).toBe(0);
-    // and as many as there are things to draw there: the world is live (the beaver wanders, props
-    // settle, and the two visits are hundreds of ticks apart), so within 5, not to the unit; where
-    // they had piled up to 251 they are back by the start count. The exact return to the starting
-    // count is pinned in tests/unit/dynamic-units.test.ts, where nothing else moves.
-    expect(Math.abs(end.dynamicUnits - start.dynamicUnits)).toBeLessThanOrEqual(5);
+    // and as many as there are things to draw there: where they had piled up to 251 they are back by
+    // the start count. Measured with particles in a unit of their own (#161): back to the start
+    // count in all 8 runs on an idle machine (made 150, freed 150 each); the one unit not in the
+    // start set was the windsock, swung from one region into the next. Before, particle cells left
+    // in more regions than at the start ended 4 to 9 over in 6 runs (129e6e0, e35914f; at e35914f
+    // 31 of 32 extra units held only particles). Under load the windsock alone moved the total by 2
+    // (40 -> 38), so the comparison leaves out the units holding only live props (LIVE_PROPS), and
+    // the rest must come back exactly. The exact return is also pinned in
+    // tests/unit/dynamic-units.test.ts, where nothing else moves.
+    expect(heldEnd.count, `units held without live props; changed: ${changed.join('; ')}`).toBe(heldStart.count);
     expect(end.unitsDestroyed - start.unitsDestroyed, 'units were freed on the way').toBeGreaterThan(0);
     // the player's own body left its units here and came back into them
     const g = await lab(page, (l) => l.verifyGrid());
@@ -167,14 +203,14 @@ async function churn(page: Page, seconds: number): Promise<{ made: number; freed
 }
 
 // Measured: freed at once, an emptied unit was made again about 14 times a second here; kept 2 s
-// (DYNAMIC_EMPTY_MS), about 6.5; kept 5 s, 4.9; kept 10 s, 3.2. What drifts into new units in the
-// idle yard is the particle cells (wind-blown leaves and dust: 640 of the new units' contents over
-// 30 s, against 14 for the windsock swinging over a border, and nothing else), so a longer wait only
-// trades memory for the same flow. The guard is that rate staying under 10 a second. It is a
-// coarse one: freed at once, the idle yard measured 9.6 a second on another machine (the ute phase
-// still caught it). The robust guard against freeing too soon is the jiggle test in
+// (DYNAMIC_EMPTY_MS), about 6.5. What drifted into new units in the idle yard was the particle
+// cells (wind-blown leaves and dust: 640 of the new units' contents over 30 s, against 14 for the
+// windsock swinging over a border, and nothing else). Particles now draw in one unit of their own
+// (#161): over 3 runs the idle yard made 0.16 a second and freed 0.13-0.16, the ute 0.16-0.17 both
+// (e35914f, before: 6.84 / 7.82 and 7.82 / 7.78). The guard is under 1 a second, about 6 times the
+// highest run. The robust guard against freeing too soon is the jiggle test in
 // tests/unit/dynamic-units.test.ts (freed at once: 598 made and freed in 300 frames, against 2).
-test('the idle yard, then the ute idling across a unit border: units made and freed under 10 a second', async ({
+test('the idle yard, then the ute idling across a unit border: units made and freed under 1 a second', async ({
     page
 }) => {
     test.setTimeout(600_000);
@@ -192,8 +228,8 @@ test('the idle yard, then the ute idling across a unit border: units made and fr
             `the ute idling across a border ${ute.made.toFixed(2)} / ${ute.freed.toFixed(2)}`
     );
     for (const c of [idle, ute]) {
-        expect(c.made).toBeLessThan(10);
-        expect(c.freed).toBeLessThan(10);
+        expect(c.made).toBeLessThan(1);
+        expect(c.freed).toBeLessThan(1);
     }
     expect(problems).toEqual([]);
 });
