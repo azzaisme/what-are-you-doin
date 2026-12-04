@@ -67,7 +67,7 @@ For a joint between two pieces of timber, the prying edge must be one its pieces
   teach around a meter error.
 - **Hysteresis on the edge across a few steps** (a wheel's one-tick knock ignored) was tried
   alongside. Once joints into stone were left out, nothing in the suite needed it: a run of one step
-  passed the same. So it isn't there, untested.
+  passed the same. So it isn't there, untested. See the follow-up on the edge flickering below.
 - **The nails holding such a moment as a moment** (the meter's rule for a joint with no face to tip
   onto) was tried first. It read stricter than the faces do: the yard bridge's idle utilization 0.49
   against its 0.275 bound, creep and loose-load rows over their bounds. Rejected.
@@ -89,4 +89,26 @@ For a joint between two pieces of timber, the prying edge must be one its pieces
     - the gorge's cantilevers and its lever.
     - Not the pier beam nailed once with loose spans: a beaver with a beam over the pier tips it, as
       before this change.
-- Rows in `tests/unit/prying.test.ts`. The mutation (the old `split`) fails Epic 9's layout row.
+- Rows in `tests/unit/prying.test.ts`.
+    - The mutation (the old `split`) fails Epic 9's layout row.
+    - The gate row bounds how soon the lap gives way (the beaver under 1.6 m out; measured 1.37).
+      A meter reading timber-to-timber withdrawal at 0.75 or 0.5 of itself has it give way at 1.86
+      or 2.56 m, and fails it.
+
+## Known limits and follow-ups
+
+- **The edge flickers** (the Conductor's audit of #182). In the carried-beam-over-crossings row the
+  rule fired 3,484 times in 3,307 separate runs: almost always for one step.
+    - At one joint (the audit's "c1") the lever swung from 0.042 to 0.556 m on alternate steps:
+      6.4 kN, over the nails' 6 kN, then 0.39 kN.
+    - 2,965 of the firings shortened the lever rather than lengthened it. That is the mechanism of
+      the yard bridge's spike (see Decision, joints into stone), here on timber.
+    - Smoothing it is not free. Holding the long lever would hide an overloaded lap, and holding the
+      short one is the spike. So it is a follow-up with a row of its own, not part of this change.
+- **The 10 % threshold (`BEARING_SHARE`) is untuned.** 0, 0.05, 0.2 and 0.5 all pass the suite.
+  An absolute floor (an impulse below which a contact never counts as pressing) is worth trying
+  with the follow-up above.
+- **Not this rule's case: Epic 11's ladder deck** (plank ends nailed at both ends onto shared
+  crosses, on a rope bridge). It tears because the deck acts as one rigid continuous beam fighting
+  the cables' sag, with no contacts at the joints, so this rule never engages. The meter reads it
+  correctly. It is recorded as a known case in Epic 11's rope ADR (ADR 0016); the tray deck ships.

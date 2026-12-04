@@ -5,7 +5,9 @@
  * the opposite sign to the physics: the gorge's lap (a span nailed into a pier beam anchored to the
  * pier, its other end nailed to the rim) was pried about its tip, 4 cm from the nails, with the tip
  * lifted 12 mm clear and the pieces bearing at the lap's other edge: 7.1 kN under one beaver, and
- * it broke. Now the nails hold such a moment as a moment.
+ * it broke. Now, for a joint between two pieces of timber, the pieces pry about where they press:
+ * when the solve's edge has no contact and they press only on the other side of the nails, the
+ * lever runs to the furthest point they press at there.
  *
  * Every build here is laid and nailed by setup (said so: `place` and aimed blows), then a beaver
  * walks onto it by input, carrying a beam (picked up by input 0.25 m from its end, held out ahead,
@@ -45,6 +47,9 @@ import { Player } from './play.ts';
 import { hAt } from './valley-play.ts';
 
 beforeAll(() => initPhysics());
+
+/** The gate's lap gives way with the beaver this close past the block (m): measured 1.42. */
+const GATE_BREAK_BY = 1.6;
 
 /** The view's pitch a beam is carried at (up a little: its far end clears a deck's planks and kerbs). */
 const CARRY_PITCH = Number(process.env.CP ?? 0.15);
@@ -338,16 +343,21 @@ describe('prying only about an edge the pieces press on (ADR 0017)', { timeout: 
         pl.yaw = 0;
         pl.step({}, 20);
         let peak = 0;
+        let brokeAt = NaN;
         for (let k = 0; k < 900 && lapConn() && s.player.z > edge - 3.2; k++) {
             pl.step({ moveZ: 0.4 });
             const c = lapConn();
             if (c) peak = Math.max(peak, s.joints.health.states.get(c.id)?.raw ?? 0);
+            else brokeAt = edge - s.player.z;
         }
         pl.step({}, 180);
         console.log(
-            `the gate: the beaver out to ${(edge - s.player.z).toFixed(2)} m past the block; the lap ${lapConn() ? `held (peak ${peak.toFixed(3)})` : `broke (peak ${peak.toFixed(3)})`}`
+            `the gate: the beaver out to ${(edge - s.player.z).toFixed(2)} m past the block; the lap ${lapConn() ? `held (peak ${peak.toFixed(3)})` : `broke with the beaver ${brokeAt.toFixed(2)} m out (peak ${peak.toFixed(3)})`}`
         );
         expect(lapConn(), 'the lap gave way').toBeUndefined();
+        // and soon: a meter reading the lap's withdrawal at half had it break only 2.63 m out
+        // (measured 1.42 m; the Conductor's audit of ADR 0017)
+        expect(brokeAt, 'the lap gave way with the beaver under 1.6 m out').toBeLessThan(GATE_BREAK_BY);
     });
 
     it('a plain span nailed at both ends onto stone, a beaver at its middle: as before, its ends carry next to nothing', () => {

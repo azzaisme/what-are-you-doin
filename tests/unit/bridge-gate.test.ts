@@ -535,9 +535,8 @@ describe('the gate, a second layout: short timber on a pier (#53)', () => {
         expect(none.reached).toBe(false);
         expect(none.kinds[0]).toBe('creak');
         expect(none.kinds).toContain('break');
-        // nothing fought at a joint: no velocity clamp on a piece still nailed. (Its planks, loose
-        // once their joints broke, may spin off under the stuck ute: since ADR 0017, two did, 31 to
-        // 46 rad/s, 13 and 29 steps after their last joint broke.)
+        // nothing fought at a joint: no velocity clamp, and none on a piece still nailed
+        expect(none.clamps).toBe(0);
         expect(none.jointedClamps).toBe(0);
     }, 300_000);
 });
