@@ -719,22 +719,35 @@ for (const [view, width, height] of [
                 box.x < o.x + o.width && o.x < box.x + box.width && box.y < o.y + o.height && o.y < box.y + box.height;
             expect(overlap, `Rope overlaps ${other}`).toBe(false);
         }
-        // a tap: down and up in one go (two separate CDP calls land three slow software-GL frames
-        // apart, which reads as a 0.5 s hold: #181)
-        const tap = async (sel: string) => {
-            await page.locator(sel).evaluate((el) => {
-                const r = el.getBoundingClientRect();
-                const t = new Touch({
-                    identifier: 2,
-                    target: el,
-                    clientX: r.x + r.width / 2,
-                    clientY: r.y + r.height / 2
-                });
-                const opts = { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] };
-                el.dispatchEvent(new TouchEvent('touchstart', opts));
-                el.dispatchEvent(new TouchEvent('touchend', { ...opts, touches: [], targetTouches: [] }));
-            });
+        // a touch held `ms` (two CDP touch events that far apart), as a thumb does it
+        const cdp = await context.newCDPSession(page);
+        const touchFor = async (sel: string, ms: number) => {
+            const b = (await page.locator(sel).boundingBox())!;
+            const pt = { x: b.x + b.width / 2, y: b.y + b.height / 2, id: 2, radiusX: 4, radiusY: 4, force: 1 };
+            const down = cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt] });
+            await page.waitForTimeout(ms);
+            const up = cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            await Promise.all([down, up]);
         };
+        // long frames (#181): an animation-frame loop kept busy `ms` each frame (0: off), so each
+        // frame's catch-up steps run while a release waits in the event queue
+        const busyFrames = (ms: number) =>
+            page.evaluate((ms) => {
+                const w = window as unknown as { busyMs: number; busyOn?: boolean };
+                w.busyMs = ms;
+                if (!ms || w.busyOn) return;
+                w.busyOn = true;
+                const frame = () => {
+                    if (!w.busyMs) {
+                        w.busyOn = false;
+                        return;
+                    }
+                    const t = performance.now();
+                    while (performance.now() - t < w.busyMs);
+                    requestAnimationFrame(frame);
+                };
+                requestAnimationFrame(frame);
+            }, ms);
         // a beam on the ground in front, looked at
         const p0 = await lab(page, (l) => l.player());
         await page.evaluate(
@@ -751,12 +764,20 @@ for (const [view, width, height] of [
             null,
             { timeout: 60_000 }
         );
-        await tap('.touch-rope');
+        // with 600 ms frames: a 0.7 s hold stays a hold (on a piece, with no rope carried, a hold
+        // does nothing; a tap would tie a rope on)...
+        await busyFrames(600);
+        await touchFor('.touch-rope', 700);
+        await page.waitForTimeout(3000);
+        expect(await lab(page, (l) => l.ropes().carried), 'a hold, not a tap').toBe(false);
+        // ...and a 0.1 s tap stays a tap: it ties a rope on
+        await touchFor('.touch-rope', 100);
         await page.waitForFunction(() => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().carried, null, {
             timeout: 30_000
         });
+        await busyFrames(0);
         await expect(rope).toHaveText('Tie');
-        await tap('[data-b="drop"]');
+        await touchFor('[data-b="drop"]', 100);
         await page.waitForFunction(() => !(window as unknown as { __riverLab: Lab }).__riverLab.ropes().carried, null, {
             timeout: 30_000
         });
