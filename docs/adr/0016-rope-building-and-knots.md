@@ -329,8 +329,11 @@ the rope event's sound ("Snap! A rope parted"). The winch keeps its own straight
 - _Camber:_ superseded by taking the hangers up; it bent the deck against its nails.
 
 **Measured (rows in tests/unit/ravine.test.ts, 10 cm tier):** see the PR. Solo by input crosses 5 of
-5 with the bucket. Duo is a separate decision (the Conductor's, with the owner): the main cables
-give 0.5–0.7 m under one beaver, so two walking close set the deck bouncing.
+5 with the bucket. **Duo** (two beavers 1.5 m apart, both on the bridge at once) is a reported row
+while the owner decides whether two may cross at once: it crosses 3 of 3 since the step-up (#180)
+and ADR 0017 landed (0 to 1 of 3 before, on the same layout). The main cables give 0.5–0.7 m under
+one beaver, so two walking close still set the deck bouncing: if two at once is the rule, this is
+the row to make a gate.
 
 ## Consequences
 

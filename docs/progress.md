@@ -1,5 +1,23 @@
 # Progress log
 
+## The ravine and its rope bridge (2026-12-04, Epic 11, #176, PR B)
+
+Stage 6 now starts at u 125 with a 16 m ravine across the road (rims at u 129.5 and 145.5), too wide
+for timber: the objective says to rope-bridge it, then bridge the crevasse. Rock pillars behind each
+rim anchor the cables; feet-only ramps down each wall and over the bed carry a rope's end across
+before there is a bridge; its pile is the sawmill's spares and 3 planks of its own (163 entities,
+within the headroom). The works' hall and tanks moved to make room.
+
+- **The designed bridge** (ADR 0016): nailed cantilevers from each rim; a walkway two planks wide in
+  six independent bays, each nailed to a cross plank hung from its tips, its far ends on crossed
+  hangers; two main cables rock to rock; the hangers taken up after the props go.
+- **Measured, by input:** solo with the bucket 5 of 5 (deck at most 0.40 m below the rim, at most
+  4.85 kN of tension, nothing breaks); duo 3 of 3 as a reported row (the owner decides whether two may
+  cross at once); timber alone and one cable cut both fail, as they should; Epic 5's meter peaks at
+  0.54 crossing it.
+- **Known case:** nailing the walkway into one ladder tears it while settling (38 of 54 nails): the
+  meter is right, and the bays stay lashed apart.
+
 ## The rope tool: tie, walk out, tie tight or slack; knots; ropes on the wire (2026-12-04, Epic 11, #176, NET_PROTOCOL 7)
 
 Players carry rope as they carry nails: **X** (D-pad left, a Rope button on touch) ties a rope's first end to a piece, anchor ground or a player rope, and it pays out as the beaver walks. A tap ties the other end tight, and a hold ties it slack at the length paid out. A hold on a player rope cuts it. With empty hands, Drop lets go of a carried rope. Design: `docs/adr/0016-rope-building-and-knots.md`.

@@ -270,21 +270,6 @@ export function ravineBridge(s: LabSim, opts: { ropes?: boolean; lines?: 1 | 2 }
         }
         for (let k = 0; k < 90; k++) s.step(neutralCommand(s.tick + 1));
     }
-    // the storm guys: from each cross plank's tips down and out to the bed (GUY_OUT past the tip,
-    // tied GUY_SHORT short so both sides pull)
-    if (opts.ropes !== false && GUYS)
-        for (const cid of crossIds)
-            for (const side of [-1, 1]) {
-                const ct = t + side * RAVINE.rocks.half;
-                const la = tipOn(s, cid, ct);
-                const tip = worldOf(s, cid, la);
-                const gu = routeU(tip.x, tip.z);
-                const gt = routeT(tip.x, tip.z) + side * GUY_OUT;
-                const gw = routeToWorld(gu, gt);
-                const g = { x: gw.x, y: hAt(gu, gt) + 0.02, z: gw.z };
-                const d = Math.hypot(tip.x - g.x, tip.y - g.y, tip.z - g.z);
-                s.ropes.tie(GROUND, g, cid, la, d - GUY_SHORT, PLAYER_ROPE);
-            }
     for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
     return {
         cantilevers: cantilevers.map(id),
@@ -373,9 +358,6 @@ function tipOn(s: LabSim, id: number, ct: number): Vec3 {
     return { x: 1.1, y: 0, z: 0 };
 }
 
-const GUYS = process.env.GUYS === '1';
-const GUY_OUT = Number(process.env.GUY_OUT ?? 2.5);
-const GUY_SHORT = Number(process.env.GUY_SHORT ?? 0.03);
 /** Hanger take-up passes in the set-up (see ravineBridge). */
 const TAKE_UP_PASSES = 8;
 /** How much of what each hanger's end sank one pass takes up (the hangers share knots: all of it overshoots). */
