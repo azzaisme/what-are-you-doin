@@ -760,6 +760,8 @@ victoryCard.onClose = () => {
 };
 victoryCard.onPlayAgain = () => resetScene();
 victoryCard.onChooseLevel = () => {
+    // done with the card for this goal (the level choice is over the game, and the card stays away)
+    victory.closed = true;
     renderLevels();
     levelsPanel.style.display = '';
 };
@@ -788,7 +790,8 @@ window.addEventListener(
     'keydown',
     (e) => {
         if (menu.open || e.repeat) return;
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+        const t = e.target;
+        if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return;
         if (!skipCelebration()) return;
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -807,7 +810,8 @@ canvas.addEventListener(
 );
 /** A pad button pressed this frame while the celebration can be skipped: skips (before the game reads the pads). */
 function padSkip(): boolean {
-    const pad = victory.since !== null && !victoryCard.open ? menuPad() : null;
+    // (not under the settings menu: the d-pad is the menu's there)
+    const pad = victory.since !== null && !victoryCard.open && !menu.open ? menuPad() : null;
     if (!pad) {
         victoryPadPrev = [];
         return false;
@@ -902,6 +906,8 @@ class LabDirector extends Script {
         cardWasOpen = victoryCard.open;
         fpInput.suspended = blocked;
         pads.suspended = blocked || skipped;
+        // touch too: a finger on the stick or looking as it opened lets go, and no press gets through
+        if (blocked) touch.release();
         pads.poll(dt);
         if (menu.open) menu.pollPad(menuPad(), dt);
         const look = touch.takeLook(fpInput.yaw, fpInput.pitch);

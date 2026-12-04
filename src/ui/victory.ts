@@ -141,10 +141,27 @@ export class VictoryCard {
             el.addEventListener(ev, (e) => e.stopPropagation());
         // a click on the card or round it, not on a button, keeps the focus on the card's buttons
         el.addEventListener('mousedown', (e) => {
-            if (!(e.target instanceof HTMLButtonElement)) e.preventDefault();
+            if (!(e.target instanceof HTMLButtonElement) || e.target.disabled) e.preventDefault();
+        });
+        // and whatever else takes the focus off it while it is open (a press on the disabled Play again
+        // gets no mousedown, and the focus goes to the page), it comes back to the card's last button
+        let last: HTMLButtonElement | null = null;
+        el.addEventListener('focusin', (e) => {
+            if (e.target instanceof HTMLButtonElement) last = e.target;
+        });
+        el.addEventListener('focusout', () => {
+            setTimeout(() => {
+                if (this.el !== el || el.contains(document.activeElement)) return;
+                (last && !last.disabled ? last : this.buttons.find((b) => !b.disabled))?.focus({ preventScroll: true });
+            });
         });
         el.addEventListener('keydown', (e) => {
             e.stopPropagation();
+            // a key held from before the card (the skip, or a jump) repeats into it: it presses nothing
+            if (e.repeat) {
+                e.preventDefault();
+                return;
+            }
             if (e.key === 'Escape') {
                 e.preventDefault();
                 this.close();

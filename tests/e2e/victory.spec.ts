@@ -201,6 +201,10 @@ test('Choose level opens the level choice', async ({ page }) => {
     await page.keyboard.press('KeyX');
     await page.locator('.victory button', { hasText: 'Choose level' }).click();
     await expect(page.locator('.levels-panel')).toBeVisible();
+    // the card does not come back over the level choice
+    await page.waitForTimeout(2000);
+    await expect(page.locator('.victory'), 'the card stays closed').toHaveCount(0);
+    await expect(page.locator('.levels-panel')).toBeVisible();
     expect(problems).toEqual([]);
 });
 
@@ -300,6 +304,12 @@ test('online: the guest gets the host’s card and plays the celebration within 
     await expect(guest.locator('.victory')).toBeVisible({ timeout: 60_000 });
     await expect(guest.locator('.victory button', { hasText: 'Play again' })).toBeDisabled();
     await expect(guest.locator('.victory button', { hasText: 'Play again' })).toHaveText(/waiting for the host/);
+    // a click on the disabled button: the focus stays on the card
+    await guest.locator('.victory button', { hasText: 'Play again' }).click({ force: true });
+    expect(
+        await guest.evaluate(() => !!document.activeElement?.closest('.victory')),
+        'the focus on the card after a click on the disabled button'
+    ).toBe(true);
     const [hs, gs] = await Promise.all([
         lab(page, (l) => l.celebration().summary),
         lab(guest, (l) => l.celebration().summary)
@@ -439,8 +449,9 @@ test('desktop play with the mouse captured: the card, not the settings menu, and
     await expect(page.locator('.victory button').first()).toBeFocused();
     expect(await lab(page, (l) => l.paused()), 'solo play does not pause').toBe(false);
     const t0 = await since(page);
-    await page.waitForTimeout(1000);
-    expect(await since(page), 'the celebration clock goes on').toBeGreaterThan(t0 + 10);
+    await expect
+        .poll(() => since(page), { message: 'the celebration clock goes on', timeout: 30_000 })
+        .toBeGreaterThan(t0 + 10);
     // the game gets none of it: the held W lets go, Space doesn't jump
     await page.waitForTimeout(300);
     const held = await motion(page, 1000);
@@ -544,4 +555,132 @@ test('a guest who joins after the goal gets the card at once, with none of the e
     await expect(guest.locator('.victory button', { hasText: 'Play again' })).toBeDisabled();
     expect(problems).toEqual([]);
     expect(guestProblems).toEqual([]);
+});
+
+test('a key held from the skip repeats into the card: it presses nothing, and the card stays (Space, then Enter)', async ({
+    page
+}) => {
+    test.setTimeout(400_000);
+    const problems = await boot(page, YARD);
+    await play(page);
+    for (const key of ['Space', 'Enter']) {
+        await lab(page, (l) => l.reachGoal());
+        await untilSince(page, 1.2);
+        // pressed and held: the first press skips, the rest repeat (Playwright sets repeat on each down after the first)
+        await page.keyboard.down(key);
+        await expect(page.locator('.victory')).toBeVisible({ timeout: 10_000 });
+        await expect(page.locator('.victory button').first()).toBeFocused();
+        for (let k = 0; k < 6; k++) {
+            await page.keyboard.down(key);
+            await page.waitForTimeout(50);
+        }
+        await page.keyboard.up(key);
+        await page.waitForTimeout(1000);
+        await expect(page.locator('.victory'), `${key} held: the card is still open`).toBeVisible();
+        expect(await lab(page, (l) => l.celebration().card)).toBe(true);
+        // the next press is a press: Play again, for the second key
+        await page.locator('.victory button', { hasText: 'Play again' }).click();
+        await expect(page.locator('.victory')).toHaveCount(0);
+        await page.waitForFunction(() => {
+            const l = (window as unknown as { __riverLab: Lab }).__riverLab;
+            return !l.progress().goalReached && l.celebration().since === null;
+        });
+    }
+    expect(problems).toEqual([]);
+});
+
+test('touch on a phone: a stick held across the goal walks you under the celebration, and not under the card', async ({
+    browser
+}) => {
+    test.setTimeout(400_000);
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const problems = await boot(page, YARD);
+    await play(page);
+    await expect(page.locator('.touch-ui')).toHaveClass(/\bon\b/);
+    const cdp = await context.newCDPSession(page);
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) =>
+        cdp.send('Input.dispatchTouchEvent', {
+            type,
+            touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1, radiusX: 4, radiusY: 4, force: 1 }]
+        });
+    // turned round on the near bank by a look swipe, away from the creek: about π, in two strokes
+    const z0 = (await lab(page, (l) => l.player())).z;
+    for (let k = 0; k < 2; k++) {
+        await touch('touchStart', 370, 400);
+        for (let x = 370; x >= 128; x -= 22) await touch('touchMove', x, 400);
+        await touch('touchMove', 128, 400);
+        await touch('touchEnd', 128, 400);
+        await page.waitForTimeout(300);
+    }
+    let i = 0;
+    const tremble = () => touch('touchMove', 90, i++ % 2 ? 499 : 500); // held: a finger trembles
+    // the stick pushed forward and held, before the goal (a touch after the first second would skip)
+    await touch('touchStart', 90, 560);
+    await touch('touchMove', 90, 500);
+    await lab(page, (l) => l.reachGoal());
+    const walk = async (ms: number) => {
+        const p0 = await lab(page, (l) => l.player());
+        let moved = 0;
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+            await page.waitForTimeout(100);
+            await tremble();
+            const p = await lab(page, (l) => l.player());
+            moved = Math.max(moved, Math.hypot(p.x - p0.x, p.z - p0.z));
+        }
+        return moved;
+    };
+    expect(await walk(1500), 'the stick held under the celebration: you walk').toBeGreaterThan(0.1);
+    expect((await lab(page, (l) => l.player())).z, 'up the bank, away from the creek').toBeGreaterThan(z0);
+    // the card comes on its own (no skip): the stick still held
+    for (let k = 0; k < 600 && !(await lab(page, (l) => l.celebration().card)); k++) {
+        await page.waitForTimeout(100);
+        await tremble();
+    }
+    await expect(page.locator('.victory')).toBeVisible();
+    await walk(300);
+    expect(await walk(1600), 'the stick on the card: no walking').toBeLessThan(0.05);
+    await touch('touchEnd', 90, 500);
+    expect(problems).toEqual([]);
+    await context.close();
+});
+
+test('a pad in the settings menu during the celebration: its d-pad works the menu and does not skip', async ({
+    page
+}) => {
+    test.setTimeout(400_000);
+    await page.addInitScript(() => {
+        const buttons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
+        const pad = { index: 0, id: 'test pad', connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons };
+        (window as unknown as { __pad: typeof pad }).__pad = pad;
+        navigator.getGamepads = () => [pad as unknown as Gamepad];
+    });
+    const problems = await boot(page, YARD);
+    await play(page);
+    const frames = () =>
+        page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    const setPad = (f: string) =>
+        page.evaluate((src) => {
+            new Function('p', src)((window as unknown as { __pad: unknown }).__pad);
+        }, f);
+    // the mouse captured, as in play
+    const vw = page.viewportSize()!;
+    await page.mouse.click(vw.width / 2, vw.height / 2);
+    await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true);
+    await lab(page, (l) => l.reachGoal());
+    await untilSince(page, 1.2);
+    // the mouse let go (not a key or a click, so no skip): the settings menu opens
+    await page.evaluate(() => document.exitPointerLock());
+    await expect(page.locator('.settings-backdrop')).toBeVisible({ timeout: 10_000 });
+    expect(await lab(page, (l) => l.celebration().skipped)).toBe(false);
+    // the d-pad down, pressed and let go, twice
+    for (let k = 0; k < 2; k++) {
+        await setPad('p.buttons[13].pressed = true');
+        await frames();
+        await setPad('p.buttons[13].pressed = false');
+        await frames();
+    }
+    expect(await lab(page, (l) => l.celebration().skipped), 'the d-pad in the menu did not skip').toBe(false);
+    expect(problems).toEqual([]);
 });
