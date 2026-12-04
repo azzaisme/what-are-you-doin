@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     ACTIONS,
@@ -18,7 +18,8 @@ import {
     saveBindings
 } from '../../src/input/bindings.ts';
 import { PadPlayer } from '../../src/input/gamepad.ts';
-import { ACTION_DROP, ACTION_NONE, ACTION_POUR } from '../../src/sim/commands.ts';
+import { HoldButton, ROPE_HOLD_MS } from '../../src/input/hold-button.ts';
+import { ACTION_DROP, ACTION_NONE, ACTION_POUR, ACTION_ROPE, ACTION_ROPE_ALT } from '../../src/sim/commands.ts';
 
 function memory() {
     const data = new Map<string, string>();
@@ -107,17 +108,126 @@ describe('remappable controls', () => {
         expect(b.pad.nail).toEqual([-1, -1]);
     });
 
+    it('the rope (#176) is bound like the rest: X, D-pad left, its prompt names them; taken by another action it says so', async () => {
+        const { controlNames } = await import('../../src/ui/prompts.ts');
+        const { ropeButtonLabel, ropeHint } = await import('../../src/ui/rope-hud.ts');
+        const { packRopeHud } = await import('../../src/sim/rope-tool.ts');
+        const b = defaultBindings();
+        expect(b.keys.rope).toEqual(['KeyX', '']);
+        expect(b.pad.rope).toEqual([PAD_BUTTONS.LEFT, -1]);
+        expect(actionForKey(b, 'KeyX')).toBe('rope');
+        // no default key or pad button is on two actions
+        const keys = ACTIONS.flatMap((a) => b.keys[a]).filter(Boolean);
+        expect(new Set(keys).size).toBe(keys.length);
+        const pads = PAD_ACTIONS.flatMap((a) => b.pad[a]).filter((x) => x >= 0);
+        expect(new Set(pads).size).toBe(pads.length);
+        const names = controlNames(b);
+        const first = packRopeHud({ tap: 'tie-first', hold: 'cut', out: -1 });
+        expect(ropeHint(first, names.keyVerb('rope'), names.keyVerb('drop'))).toBe('X to tie a rope · hold X to cut');
+        expect(ropeHint(first, names.padVerb('rope'), names.padVerb('drop'))).toBe(
+            'D-pad ← to tie a rope · hold D-pad ← to cut'
+        );
+        const out = packRopeHud({ tap: 'tie', hold: 'tie', out: 6.24 });
+        expect(ropeHint(out, names.padVerb('rope'), names.padVerb('drop'))).toBe(
+            'Rope out 6.2 m · D-pad ← to tie it tight · hold D-pad ←: slack · B to let go'
+        );
+        // the touch button's label: what a tap does, or Cut when only the hold does anything (#181)
+        expect(ropeButtonLabel(first)).toBe('Rope');
+        expect(ropeButtonLabel(out)).toBe('Tie');
+        expect(ropeButtonLabel(packRopeHud({ tap: 'knots', hold: 'cut', out: -1 }))).toBe('Cut');
+        expect(ropeButtonLabel(packRopeHud({ tap: 'limit', hold: 'cut', out: -1 }))).toBe('Cut');
+        expect(ropeButtonLabel(packRopeHud({ tap: 'none', hold: 'none', out: -1 }))).toBe('Rope');
+        // rope onto Z: the prompt follows
+        expect(bindKey(b, 'rope', 0, 'KeyZ')).toBeNull();
+        expect(ropeHint(first, names.keyVerb('rope'), names.keyVerb('drop'))).toBe('Z to tie a rope · hold Z to cut');
+    });
+
+    it('bindings saved before the rope keep X and D-pad left where the player put them; the rope gives way', () => {
+        const s = memory();
+        s.setItem(
+            BINDINGS_STORAGE_KEY,
+            JSON.stringify({ keys: { plank: ['KeyX', ''] }, pad: { reachFar: [PAD_BUTTONS.LEFT, -1] } })
+        );
+        const b = loadBindings(s);
+        expect(b.keys.plank).toEqual(['KeyX', '']);
+        expect(b.keys.rope).toEqual(['', '']);
+        expect(b.pad.reachFar).toEqual([PAD_BUTTONS.LEFT, -1]);
+        expect(b.pad.rope).toEqual([-1, -1]);
+        expect(actionForKey(b, 'KeyX')).toBe('plank');
+    });
+
+    it('the rope button: a tap is sent on release, a hold once at 0.5 s (and no tap after it); on the pad as well', () => {
+        const h = new HoldButton();
+        expect(h.update(true, 0)).toBe(ACTION_NONE);
+        expect(h.progress(ROPE_HOLD_MS / 2)).toBeCloseTo(0.5, 9);
+        expect(h.update(false, 100)).toBe(ACTION_ROPE);
+        expect(h.update(false, 120)).toBe(ACTION_NONE);
+        // held: one hold at the limit, nothing more while held, nothing on release
+        expect(h.update(true, 1000)).toBe(ACTION_NONE);
+        expect(h.update(true, 1000 + ROPE_HOLD_MS - 1)).toBe(ACTION_NONE);
+        expect(h.update(true, 1000 + ROPE_HOLD_MS)).toBe(ACTION_ROPE_ALT);
+        expect(h.update(true, 3000)).toBe(ACTION_NONE);
+        expect(h.update(false, 3100)).toBe(ACTION_NONE);
+        // pressed and let go between two polls: still a tap
+        h.press(3990);
+        expect(h.update(false, 4000)).toBe(ACTION_ROPE);
+        // the pad: D-pad left tapped, then held
+        let now = 10_000;
+        const spy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+        try {
+            const p = new PadPlayer(0);
+            p.poll(pad([PAD_BUTTONS.LEFT]), 0.016, true);
+            expect(p.command().action).toBe(ACTION_NONE);
+            now += 150;
+            p.poll(pad([]), 0.016, true);
+            expect(p.command().action).toBe(ACTION_ROPE);
+            p.poll(pad([PAD_BUTTONS.LEFT]), 0.016, true);
+            now += ROPE_HOLD_MS + 10;
+            p.poll(pad([PAD_BUTTONS.LEFT]), 0.016, true);
+            expect(p.command().action).toBe(ACTION_ROPE_ALT);
+            now += 100;
+            p.poll(pad([]), 0.016, true);
+            expect(p.command().action).toBe(ACTION_NONE);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it('a tap stays a tap through long frames: timed by its events and the frame, not by the polls (#181)', () => {
+        // (600 ms frames starting at 1000, 1600, 2200...: the key goes down at 1100 and up at 1220,
+        // its events stamped with those times (event.timeStamp); each frame's catch-up steps take
+        // a command each, all with the frame's own time, while the release waits in the queue)
+        const h = new HoldButton();
+        h.press(1100);
+        for (let k = 0; k < 36; k++) expect(h.update(true, 1000), `catch-up step ${k}`).toBe(ACTION_NONE);
+        // the next frame, 600 ms on: the release is handled (at its own time) before it starts
+        h.release(1220);
+        expect(h.update(false, 1600)).toBe(ACTION_ROPE);
+        // a real hold across frames is still a hold: down at 1100, up at 1800 (700 ms), the frame
+        // at 1600 polling it down 500 ms on: one hold, nothing on release
+        h.press(1100);
+        expect(h.update(true, 1000)).toBe(ACTION_NONE);
+        expect(h.update(true, 1600)).toBe(ACTION_ROPE_ALT);
+        h.release(1800);
+        expect(h.update(false, 2200)).toBe(ACTION_NONE);
+        // held and let go between two polls, 700 ms after going down: a hold, by the events' times
+        h.press(3000);
+        expect(h.update(true, 3100)).toBe(ACTION_NONE);
+        h.release(3700);
+        expect(h.update(false, 3800)).toBe(ACTION_ROPE_ALT);
+    });
+
     it('saves only what differs, loads back exactly, and survives junk and duplicates', () => {
         const s = memory();
         const b = defaultBindings();
         saveBindings(s, b);
         expect(s.data.has(BINDINGS_STORAGE_KEY)).toBe(false);
         bindKey(b, 'jump', 0, 'KeyH');
-        bindPad(b, 'throw', 0, PAD_BUTTONS.LEFT);
+        bindPad(b, 'throw', 0, PAD_BUTTONS.VIEW);
         saveBindings(s, b);
         expect(JSON.parse(s.data.get(BINDINGS_STORAGE_KEY)!)).toEqual({
             keys: { jump: ['KeyH', ''] },
-            pad: { throw: [PAD_BUTTONS.LEFT, -1] }
+            pad: { throw: [PAD_BUTTONS.VIEW, -1] }
         });
         expect(loadBindings(s)).toEqual(b);
         // back to defaults: nothing stored

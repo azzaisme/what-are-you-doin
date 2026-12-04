@@ -15,6 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { valleyLevel } from '../../src/levels/valley.ts';
 import {
+    NAIL_HEADER_BYTES,
     NAIL_RECORD_BYTES,
     NAIL_STALE_TICKS,
     NAIL_TOMBSTONES_MAX,
@@ -897,11 +898,11 @@ describe('the nail encoder alone', () => {
             (id) => id,
             () => 0
         );
-        expect(enc.encode(3, ['g'], 4000).length).toBe(7 + 4 * NAIL_RECORD_BYTES);
+        expect(enc.encode(3, ['g'], 4000).length).toBe(NAIL_HEADER_BYTES + 4 * NAIL_RECORD_BYTES);
         enc.ack('g', 3);
-        expect(enc.encode(6, ['g'], 4000).length).toBe(7);
+        expect(enc.encode(6, ['g'], 4000).length).toBe(NAIL_HEADER_BYTES);
         // a new guest is owed everything
-        expect(enc.encode(9, ['g', 'h'], 4000).length).toBe(7 + 4 * NAIL_RECORD_BYTES);
+        expect(enc.encode(9, ['g', 'h'], 4000).length).toBe(NAIL_HEADER_BYTES + 4 * NAIL_RECORD_BYTES);
     });
 });
 

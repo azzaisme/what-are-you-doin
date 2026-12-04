@@ -28,7 +28,10 @@ export const ACTIONS = [
     'ragdoll',
     'plank',
     'reachFar',
-    'reachNear'
+    'reachNear',
+    // last: added with the rope (#176), so a key a player had already put on another action stays
+    // theirs (a key used twice keeps its first use) and the rope's default gives way
+    'rope'
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -44,7 +47,8 @@ export const PAD_ACTIONS = [
     'ragdoll',
     'plank',
     'reachFar',
-    'reachNear'
+    'reachNear',
+    'rope'
 ] as const satisfies readonly Action[];
 export type PadAction = (typeof PAD_ACTIONS)[number];
 
@@ -59,6 +63,7 @@ export const ACTION_LABELS: Record<Action, string> = {
     throw: 'Throw',
     drop: 'Drop (in the ute: recover it)',
     nail: 'Nail (hammer)',
+    rope: 'Rope: tie (hold: slack, or cut)',
     pour: 'Pour the bucket (again: stop)',
     ragdoll: 'Launch the ragdoll',
     plank: 'Carry plank',
@@ -107,6 +112,7 @@ const DEFAULT_KEYS: Record<Action, KeySlots> = {
     throw: ['Mouse2', ''],
     drop: ['KeyQ', ''],
     nail: ['KeyF', ''],
+    rope: ['KeyX', ''],
     pour: ['KeyR', ''],
     ragdoll: ['KeyT', ''],
     plank: ['KeyG', ''],
@@ -121,6 +127,7 @@ const DEFAULT_PAD: Record<PadAction, PadSlots> = {
     throw: [B.RB, -1],
     drop: [B.B, -1],
     nail: [B.LB, -1],
+    rope: [B.LEFT, -1],
     pour: [B.Y, -1],
     ragdoll: [B.X, -1],
     plank: [B.RIGHT, -1],

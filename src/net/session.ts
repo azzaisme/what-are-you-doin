@@ -20,7 +20,16 @@
  */
 
 import { SIM_HZ } from '../sim/clock.ts';
-import { ACTION_DROP, ACTION_NAIL, ACTION_NONE, ACTION_POUR, ACTION_RAGDOLL, neutralCommand } from '../sim/commands.ts';
+import {
+    ACTION_DROP,
+    ACTION_NAIL,
+    ACTION_NONE,
+    ACTION_POUR,
+    ACTION_RAGDOLL,
+    ACTION_ROPE,
+    ACTION_ROPE_ALT,
+    neutralCommand
+} from '../sim/commands.ts';
 import type { PlayerCommand } from '../sim/commands.ts';
 import { packHazardNet, readHazardNet } from '../sim/hazards.ts';
 import type { HazardNet } from '../sim/hazards.ts';
@@ -33,12 +42,14 @@ import { wireLitres } from '../ui/water-hud.ts';
 
 import { CHUNK, SnapshotDecoder, SnapshotEncoder, fromBase64Chunks, snapshotTick, toBase64Chunks } from './codec.ts';
 import { NAIL_HEADER_BYTES, NAIL_RECORD_BYTES, NailSyncDecoder, NailSyncEncoder } from './nail-sync.ts';
+import { ropeWires } from './rope-wire.ts';
+import type { RopeMark } from './rope-wire.ts';
 import type { NetChannel, NetPeer, NetTransport } from './transport.ts';
 import { decodeVictory, encodeVictory } from './victory-wire.ts';
 import type { VictoryNet } from './victory-wire.ts';
 
-/** Bump whenever host and guest builds stop understanding each other (2: eight player slots; 5: the winch ropes as a list, #86; 6: the celebration's `vic` block, #105b). */
-export const NET_PROTOCOL = 6;
+/** Bump whenever host and guest builds stop understanding each other (2: eight player slots; 5: the winch ropes as a list, #86; 6: the celebration's `vic` block, #105b; 7: player ropes in the nail section and the rope prompt in the HUD row, #176). */
+export const NET_PROTOCOL = 7;
 /** The host publishes a snapshot every this many ticks (20 Hz). */
 export const SNAPSHOT_EVERY = 3;
 /**
@@ -153,6 +164,11 @@ export interface HudSlot {
     nail: number;
     /** Where the nail would go (world), or null. */
     nailAt: { x: number; y: number; z: number } | null;
+    /**
+     * The rope (#176): what a tap or a hold would do and how much rope is out, packed
+     * (src/sim/rope-tool.ts packRopeHud; 0 nothing to say). Optional from a caller: 0.
+     */
+    rope?: number;
 }
 
 export interface NetEvent {
@@ -225,6 +241,9 @@ export class HostSession {
     private encoder = new SnapshotEncoder();
     /** The nails, ack-listed like the entities (NET_PROTOCOL 4). */
     nailSync = new NailSyncEncoder();
+    /** The rope system last listed, and its epoch (a new one, after a reset: every rope is another). */
+    private ropeSystem: unknown = null;
+    private ropeEpoch = 0;
     /** Whether the last update carried a nail section (an empty one then clears the field). */
     private nailsSent = false;
     /**
@@ -455,13 +474,16 @@ export class HostSession {
                 jump: input.j > prev.j,
                 grab: input.g > prev.g,
                 throw: input.t > prev.t,
-                // guests may only drop, pour, nail or launch the dummy (no scene resets or drop tests)
+                // guests may only drop, pour, nail, tie rope or launch the dummy (no scene resets or
+                // drop tests)
                 action:
                     input.an > prev.an &&
                     (input.a === ACTION_DROP ||
                         input.a === ACTION_RAGDOLL ||
                         input.a === ACTION_POUR ||
-                        input.a === ACTION_NAIL)
+                        input.a === ACTION_NAIL ||
+                        input.a === ACTION_ROPE ||
+                        input.a === ACTION_ROPE_ALT)
                         ? input.a
                         : ACTION_NONE
             };
@@ -505,7 +527,7 @@ export class HostSession {
         const cm = (v: number) => Math.round(v * 100);
         for (let s = 0; s < sim.players.length; s++) {
             const h = hud(s);
-            const row = [h.held, h.target, h.shared ? 1 : 0, h.seat + 1, h.nail];
+            const row = [h.held, h.target, h.shared ? 1 : 0, h.seat + 1, h.nail, h.rope ?? 0];
             if (h.nailAt) row.push(cm(h.nailAt.x), cm(h.nailAt.y), cm(h.nailAt.z));
             huds.push(row);
         }
@@ -577,6 +599,13 @@ export class HostSession {
             (id) => index.get(id) ?? -1,
             (c) => sim.joints.strainLevel(c)
         );
+        // the players' ropes (#176), listed with the nails, sharing their reserve
+        if (sim.ropes !== this.ropeSystem) {
+            this.ropeSystem = sim.ropes;
+            this.ropeEpoch++;
+        }
+        if (sim.ropes && sim.ropeTool)
+            this.nailSync.syncRopes(ropeWires(sim.ropes, sim.ropeTool, (id) => index.get(id) ?? -1, this.ropeEpoch));
         const nailShare =
             this.nailSync.mustBytes(nailGuests) + Math.min(this.nailSync.pendingRecordBytes(nailGuests), NAIL_RESERVE);
         const bytes = this.encoder.encode(
@@ -682,6 +711,16 @@ export class GuestSession {
 
     get nails(): NailMark[] {
         return this.nailDecoder.marks();
+    }
+
+    /** The host's player ropes this guest has (#176; display data). */
+    get ropes(): RopeMark[] {
+        return this.nailDecoder.ropes();
+    }
+
+    /** Bumped whenever the ropes this guest has change. */
+    get ropeVersion(): number {
+        return this.nailDecoder.ropeVersion;
     }
     /** The host's winch rope (display only; null: on the drum). */
     /** The host's winch ropes (display only), one per winch of the level, in its order; null: on the drum. */
@@ -829,7 +868,7 @@ export class GuestSession {
             this.hud = (st.hud as unknown[]).map((x) => {
                 const a = Array.isArray(x) ? x : [];
                 const seat = num(a[3], 0) - 1;
-                const at = a.length >= 8 ? { x: num(a[5]) / 100, y: num(a[6]) / 100, z: num(a[7]) / 100 } : null;
+                const at = a.length >= 9 ? { x: num(a[6]) / 100, y: num(a[7]) / 100, z: num(a[8]) / 100 } : null;
                 return {
                     held: num(a[0], -1),
                     target: num(a[1], -1),
@@ -837,7 +876,8 @@ export class GuestSession {
                     driving: seat === 0,
                     seat: seat === 0 || seat === 1 ? seat : -1,
                     nail: Math.max(0, Math.trunc(num(a[4]))),
-                    nailAt: at
+                    nailAt: at,
+                    rope: Math.max(0, Math.trunc(num(a[5])))
                 };
             });
         }
