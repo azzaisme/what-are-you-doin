@@ -8,7 +8,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { SIM_DT } from '../../src/sim/clock.ts';
 import { GROUND } from '../../src/sim/joints/graph.ts';
 import { JointSystem } from '../../src/sim/joints/joints.ts';
-import { ROPE, RopeSystem } from '../../src/sim/joints/rope.ts';
+import type { RopeEvent } from '../../src/sim/joints/rope.ts';
+import { ROPE, RopeSystem, knotEnd, knotOf, ropePoints, ropeSag, ropeStrain } from '../../src/sim/joints/rope.ts';
 import { GRAVITY, PhysicsWorld, initPhysics } from '../../src/sim/physics/world.ts';
 import { pose } from '../../src/voxels/math.ts';
 
@@ -194,5 +195,305 @@ describe('ropes (#52, #75)', () => {
         );
         expect(tied.T).toBeGreaterThan(50);
         expect(Math.abs(tied.fy - bare.fy - tied.T) / tied.T).toBeLessThan(0.05);
+    });
+});
+
+/** Epic 11 (#176; ADR 0016): knots, the shared stiffness limit, and the hanging shape. */
+describe('rope building: knots and many ropes (#176)', () => {
+    /** A 24 kg plank held up by `n` short ropes, each 1 cm short, to ground points round it. */
+    function plankOnRopes(n: number) {
+        const pw = world();
+        const pb = pw.addDynamic(1, { type: 'box', hx: 1.2, hy: 0.05, hz: 0.1 }, pose(0, 1, 0), {
+            density: 24 / 0.048
+        });
+        const ropes = new RopeSystem(pw);
+        for (let i = 0; i < n; i++) {
+            const a = (2 * Math.PI * i) / n;
+            const lx = Math.cos(a) * 1.1;
+            const lz = Math.sin(a) * 0.09;
+            const id = ropes.tie(1, { x: lx, y: 0.05, z: lz }, GROUND, { x: lx * 1.1, y: 1.35, z: lz * 3 });
+            ropes.setLength(id, ropes.span(id) - 0.01);
+        }
+        let fastest = 0;
+        let snaps = 0;
+        for (let i = 0; i < 600; i++) {
+            pw.step();
+            snaps += ropes.events().length;
+            if (i > 300) {
+                const v = pb.body.linvel();
+                const w = pb.body.angvel();
+                fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z));
+            }
+        }
+        return { fastest, snaps, ropes };
+    }
+
+    it('many short ropes on one plank share its stiffness: it hangs still with 2 to 24 of them, none snapping', () => {
+        // (each rope held to the step's limit on its own, 12 rang the plank at 4 m/s, 16 at 17 m/s,
+        // and 24 snapped 13 ropes: ADR 0016's table)
+        const rows: string[] = [];
+        for (const n of [2, 4, 8, 12, 16, 24]) {
+            const { fastest, snaps, ropes } = plankOnRopes(n);
+            const T = [...ropes.ropes()].map((r) => r.tension);
+            rows.push(`${n}: ${(fastest * 1000).toFixed(0)} mm/s, ${Math.max(...T).toFixed(0)} N at most`);
+            expect(snaps).toBe(0);
+            expect(ropes.size).toBe(n);
+            // still: what's left is the step's own gravity (9.81 / 60 m/s) and a little more
+            expect(fastest).toBeLessThan(0.1);
+        }
+        console.log(`a 24 kg plank on short ropes (fastest after 5 s; most tension): ${rows.join('; ')}`);
+    });
+
+    it('two ropes on one body (both winches into the dolly, #86): a V-hang still carries its weight exactly', () => {
+        const pw = world();
+        const box = pw.addDynamic(1, { type: 'box', hx: 0.2, hy: 0.2, hz: 0.2 }, pose(0, 2, 0), {
+            density: 60 / 0.064
+        });
+        const ropes = new RopeSystem(pw);
+        const l = ropes.tie(1, { x: 0, y: 0.2, z: 0 }, GROUND, { x: -2, y: 4.2, z: 0 });
+        const r = ropes.tie(1, { x: 0, y: 0.2, z: 0 }, GROUND, { x: 2, y: 4.2, z: 0 });
+        let up = 0;
+        let y0 = 0;
+        for (let i = 0; i < 600; i++) {
+            pw.step();
+            if (i === 479) y0 = box.body.translation().y;
+            if (i >= 480) up += ((ropes.tension(l) + ropes.tension(r)) * Math.SQRT1_2) / 120;
+        }
+        const W = box.body.mass() * GRAVITY;
+        const drop = 2 - box.body.translation().y;
+        console.log(
+            `60 kg hung in a V from two 2.83 m ropes: they hold up ${up.toFixed(1)} N of ${W.toFixed(1)} N, it sits ${(drop * 1000).toFixed(1)} mm low`
+        );
+        expect(Math.abs(up - W) / W).toBeLessThan(0.01);
+        expect(Math.abs(box.body.translation().y - y0)).toBeLessThan(5e-4);
+    });
+
+    /**
+     * A 16 m cable slung between ground points 4 m up (a 2 m design sag), knotted at `hangers`
+     * points, each holding a 36 kg block on a hanger, the middle one 126 kg (a beaver with a beam).
+     */
+    function suspension(hangers: number) {
+        const pw = new PhysicsWorld();
+        pw.addTerrain(() => -8, -10, 30, -10, 10, 20);
+        pw.createCharacter(0, -8, 5, 0);
+        const ropes = new RopeSystem(pw);
+        const span = 16;
+        const xs = Array.from({ length: hangers }, (_, i) => (span * (i + 1)) / (hangers + 1));
+        const sagAt = (x: number) => 4 - 2 * (1 - ((x - span / 2) / (span / 2)) ** 2);
+        // the cable's length along the parabola
+        let length = 0;
+        for (let i = 0; i < 400; i++) {
+            const x0 = (span * i) / 400;
+            const x1 = (span * (i + 1)) / 400;
+            length += Math.hypot(x1 - x0, sagAt(x1) - sagAt(x0));
+        }
+        const cable = ropes.tie(GROUND, { x: 0, y: 4, z: 0 }, GROUND, { x: span, y: 4, z: 0 }, length);
+        expect(cable).toBeGreaterThan(0);
+        // knot it at each hanger's place, left to right: each knot splits what's left of the cable
+        // (the new rope, knot to the right tower) at its share of the remaining length
+        const knots: number[] = [];
+        let rest = cable;
+        let done = 0;
+        let x0 = 0;
+        for (const x of xs) {
+            let along = 0;
+            for (let i = 0; i < 100; i++) {
+                const a = x0 + ((x - x0) * i) / 100;
+                const b = x0 + ((x - x0) * (i + 1)) / 100;
+                along += Math.hypot(b - a, sagAt(b) - sagAt(a));
+            }
+            const k = ropes.tieOnto(rest, along / (length - done));
+            expect(k).toBeGreaterThanOrEqual(0);
+            knots.push(k);
+            done += along;
+            x0 = x;
+            rest = [...ropes.ropes()].find((r) => r.a === knotEnd(k))!.id;
+        }
+        const segments = [...ropes.ropes()].map((r) => r.id);
+        const blocks: number[] = [];
+        const hangersIds: number[] = [];
+        let mass = 0;
+        xs.forEach((x, i) => {
+            const m = 36 + (i === Math.floor(hangers / 2) ? 90 : 0);
+            pw.addDynamic(10 + i, { type: 'box', hx: 0.2, hy: 0.2, hz: 0.2 }, pose(x, 0.3, 0), {
+                density: m / 0.064,
+                linearDamping: 0.5
+            });
+            blocks.push(10 + i);
+            mass += m;
+            hangersIds.push(ropes.tie(10 + i, { x: 0, y: 0.2, z: 0 }, knotEnd(knots[i]), O));
+        });
+        const towers = () => {
+            // what the two end segments pull down on the towers (and in)
+            let up = 0;
+            const h: number[] = [];
+            for (const r of ropes.ropes()) {
+                if (r.a !== GROUND && r.b !== GROUND) continue;
+                const [p, q] = ropes.ends(r);
+                const d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+                up += (r.tension * Math.abs(q.y - p.y)) / d;
+                h.push((r.tension * Math.abs(q.x - p.x)) / d);
+            }
+            return { up, h };
+        };
+        return { pw, ropes, blocks, knots, segments, hangersIds, mass, length, towers };
+    }
+
+    it('a cable slung rock to rock, knotted at seven hangers: the towers carry every block and the rope, and it settles still', () => {
+        const { pw, ropes, blocks, mass, length, towers } = suspension(7);
+        expect(ropes.knotCount).toBe(7);
+        expect(ropes.size).toBe(8 + 7);
+        for (let i = 0; i < 1200; i++) pw.step();
+        const y0 = blocks.map((id) => pw.bodies.get(id)!.body.translation().y);
+        let up = 0;
+        let hl = 0;
+        let hr = 0;
+        let iterations = 0;
+        for (let i = 0; i < 180; i++) {
+            pw.step();
+            const t = towers();
+            up += t.up / 180;
+            hl += t.h[0] / 180;
+            hr += t.h[1] / 180;
+            iterations += ropes.knotIterations / 180;
+        }
+        const W = (mass + length * ROPE.linearMass) * GRAVITY;
+        const drift = Math.max(...blocks.map((id, i) => Math.abs(pw.bodies.get(id)!.body.translation().y - y0[i])));
+        console.log(
+            `16 m cable, 7 knotted hangers, 126 kg at midspan: the towers hold up ${up.toFixed(0)} N of ${W.toFixed(0)} N (blocks and rope), pull in ${hl.toFixed(0)} / ${hr.toFixed(0)} N; drift over 3 s ${(drift * 1000).toFixed(2)} mm; ${iterations.toFixed(1)} Newton iterations a step`
+        );
+        expect(Math.abs(up - W) / W).toBeLessThan(0.01);
+        // the horizontal pull is the same at both ends (the knots are in balance)
+        expect(Math.abs(hl - hr) / hl).toBeLessThan(0.01);
+        expect(drift).toBeLessThan(1e-3);
+        expect(iterations).toBeLessThan(4);
+    });
+
+    it('tying onto a rope splits it at a knot: the two keep its length and owner, the knot lies on it', () => {
+        const pw = world();
+        pw.addDynamic(1, { type: 'box', hx: 0.2, hy: 0.2, hz: 0.2 }, pose(0, 0, 0), { density: 100 });
+        const ropes = new RopeSystem(pw);
+        const id = ropes.tie(1, O, GROUND, { x: 4, y: 0, z: 0 }, 5, 'player');
+        const [p, q] = ropes.ends(ropes.get(id)!);
+        const k = ropes.tieOnto(id, 0.25);
+        expect(k).toBeGreaterThanOrEqual(0);
+        const a = ropes.get(id)!;
+        const b = [...ropes.ropes()].find((r) => r.id !== id)!;
+        expect(a.b).toBe(knotEnd(k));
+        expect(knotOf(a.b)).toBe(k);
+        expect(b.a).toBe(knotEnd(k));
+        expect(b.b).toBe(GROUND);
+        expect(b.lb).toEqual({ x: 4, y: 0, z: 0 });
+        expect(a.length + b.length).toBeCloseTo(5, 9);
+        expect(a.length).toBeCloseTo(1.25, 9);
+        expect(b.owner).toBe('player');
+        expect([...ropes.knot(k)!.ropes].sort()).toEqual([id, b.id].sort());
+        // where it was tied: a quarter of the way along the rope as it hangs (slack: below the chord)
+        const kp = ropes.knot(k)!.p;
+        expect(kp.x).toBeCloseTo(p.x + (q.x - p.x) * 0.25, 6);
+        expect(kp.y).toBeCloseTo(p.y - 4 * ropeSag(4, 5) * 0.25 * 0.75, 6);
+        // at an end, or a rope that isn't there: no knot
+        expect(ropes.tieOnto(id, 0)).toBe(-1);
+        expect(ropes.tieOnto(id, 1)).toBe(-1);
+        expect(ropes.tieOnto(999, 0.5)).toBe(-1);
+    });
+
+    it('a knot left with one rope lets it go (along a cable); a knot with two stays; a snap says where the loose end fell', () => {
+        const { ropes, knots, segments, hangersIds } = suspension(3);
+        // cut a hanger: its knot keeps the two cable segments (a kink, harmless)
+        expect(ropes.cut(hangersIds[1])).toBe(true);
+        expect(ropes.knot(knots[1])!.ropes.size).toBe(2);
+        expect(ropes.events()).toEqual([]);
+        // cut the cable's middle-left segment (knot 0 to knot 1): knot 1 is left with one rope
+        // (the segment on to knot 2), which goes; knot 0 keeps its hanger and its tower segment
+        const mid = segments.find((id) => {
+            const r = ropes.get(id)!;
+            return r.a === knotEnd(knots[0]) && r.b === knotEnd(knots[1]);
+        })!;
+        const onward = segments.find((id) => ropes.get(id)!.a === knotEnd(knots[1]))!;
+        expect(ropes.cut(mid)).toBe(true);
+        expect(ropes.get(onward)).toBeUndefined();
+        expect(ropes.knot(knots[1])).toBeUndefined();
+        expect(ropes.knot(knots[0])!.ropes.size).toBe(2);
+        // knot 2 had three ropes (from knot 1, its hanger, to the tower): two left, it stays
+        expect(ropes.knot(knots[2])!.ropes.size).toBe(2);
+        // a cut makes no events
+        expect(ropes.events()).toEqual([]);
+        // overload knot 0's hanger (wound to nothing): one of knot 0's two ropes snaps (the tower
+        // segment carries the hanger's pull and the cable's, so it can go first), and the other,
+        // left alone on the knot, comes loose where the knot was
+        const hanger0 = hangersIds[0];
+        ropes.setLength(hanger0, 0.3);
+        const tower0 = segments.find((id) => ropes.get(id)?.a === GROUND)!;
+        const ev: RopeEvent[] = [];
+        for (let i = 0; i < 60 && ropes.get(hanger0); i++) {
+            ropes['pw'].step();
+            ev.push(...ropes.events());
+        }
+        expect(ev.map((e) => e.kind)).toEqual(['snap', 'loose']);
+        expect(ev.map((e) => e.id).sort()).toEqual([hanger0, tower0].sort());
+        expect(ropes.get(hanger0)).toBeUndefined();
+        expect(ropes.get(tower0)).toBeUndefined();
+        expect(ropes.knot(knots[0])).toBeUndefined();
+    });
+
+    it('a knot whose ropes are all slack hangs from them: a slack cable knotted once drapes in a V of its length', () => {
+        const pw = world();
+        const ropes = new RopeSystem(pw);
+        const id = ropes.tie(GROUND, { x: 0, y: 3, z: 0 }, GROUND, { x: 4, y: 3, z: 0 }, 5);
+        const k = ropes.tieOnto(id, 0.5);
+        for (let i = 0; i < 30; i++) pw.step();
+        const p = ropes.knot(k)!.p;
+        // two 2.5 m halves from points 4 m apart: the knot 1.5 m below their middle (stretched a
+        // hair by the rope's own weight)
+        console.log(`a 5 m cable slung 4 m, knotted at its middle: the knot hangs ${(3 - p.y).toFixed(4)} m low`);
+        expect(p.x).toBeCloseTo(2, 4);
+        expect(3 - p.y).toBeGreaterThan(1.5);
+        expect(3 - p.y).toBeLessThan(1.5 + 0.005);
+    });
+
+    it('knots are capped: in the world (ROPE.maxKnots) and in one group (ROPE.maxGroupKnots)', () => {
+        const pw = world();
+        const ropes = new RopeSystem(pw);
+        // one long cable knotted along: the group grows to its cap
+        let rest = ropes.tie(GROUND, { x: 0, y: 3, z: 0 }, GROUND, { x: 20, y: 3, z: 0 }, 21);
+        let made = 0;
+        for (;;) {
+            const k = ropes.tieOnto(rest, 0.1);
+            if (k < 0) break;
+            made++;
+            rest = [...ropes.ropes()].find((r) => r.a === knotEnd(k))!.id;
+        }
+        expect(made).toBe(ROPE.maxGroupKnots);
+        // more cables: knots up to the world's cap
+        for (let c = 0; ropes.knotCount < ROPE.maxKnots && c < 10; c++) {
+            const id = ropes.tie(GROUND, { x: 0, y: 3, z: 2 + c }, GROUND, { x: 20, y: 3, z: 2 + c }, 21);
+            let r2 = id;
+            while (ropes.knotCount < ROPE.maxKnots) {
+                const k = ropes.tieOnto(r2, 0.2);
+                if (k < 0) break;
+                r2 = [...ropes.ropes()].find((r) => r.a === knotEnd(k))!.id;
+            }
+        }
+        expect(ropes.knotCount).toBe(ROPE.maxKnots);
+        const spare = ropes.tie(GROUND, { x: 0, y: 3, z: -3 }, GROUND, { x: 20, y: 3, z: -3 }, 21);
+        expect(ropes.tieOnto(spare, 0.5)).toBe(-1);
+    });
+
+    it('the hanging shape: a parabola for a little slack, a rope hanging doubled as its ends meet', () => {
+        expect(ropeSag(4, 4)).toBe(0);
+        expect(ropeSag(4, 3)).toBe(0);
+        // L = d + 8 s^2 / 3 d for a shallow parabola
+        const s = ropeSag(10, 10.1);
+        expect(10 + (8 * s * s) / 30).toBeCloseTo(10.1, 2);
+        expect(ropeSag(0, 3)).toBeCloseTo(1.5, 9);
+        const pts = ropePoints({ x: 0, y: 0, z: 0 }, { x: 4, y: 0, z: 0 }, 5, 8);
+        expect(pts).toHaveLength(9);
+        expect(pts[4].y).toBeCloseTo(-ropeSag(4, 5), 9);
+        expect(pts[0]).toEqual({ x: 0, y: 0, z: 0 });
+        expect(pts[8]).toEqual({ x: 4, y: 0, z: 0 });
+        expect(ropeStrain(0.5 * ROPE.strength)).toBe(0);
+        expect(ropeStrain(0.7 * ROPE.strength)).toBe(1);
+        expect(ropeStrain(0.9 * ROPE.strength)).toBe(2);
     });
 });
