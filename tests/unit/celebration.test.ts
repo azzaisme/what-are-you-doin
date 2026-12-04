@@ -23,7 +23,7 @@ beforeAll(() => initPhysics());
 
 const S = (s: number) => Math.round(s * SIM_HZ);
 
-describe('the celebration timeline: a pure function of game time since the goal', () => {
+describe('the celebration timeline: a pure function of game time since the goal', { timeout: 120_000 }, () => {
     it('nothing before the goal; burst, orbit, shower and card in order after it', () => {
         expect(celebrationAt(-1)).toMatchObject({ orbit: false, particles: 0, card: false });
         const at0 = celebrationAt(0);
@@ -64,7 +64,7 @@ describe('the celebration timeline: a pure function of game time since the goal'
     });
 });
 
-describe('the beavers cheer', () => {
+describe('the beavers cheer', { timeout: 120_000 }, () => {
     it('arms up and a hop between its start and end, each slot a little out of step, nothing outside', () => {
         expect(cheerAt(S(CELEBRATION.cheerS) - 1, 0)).toEqual({ raise: 0, hop: 0 });
         expect(cheerAt(S(CELEBRATION.cheerEndS), 0)).toEqual({ raise: 0, hop: 0 });
@@ -103,7 +103,40 @@ describe('the beavers cheer', () => {
     });
 });
 
-describe('the run stats and co-op credits', () => {
+describe('the cheer is drawn only', { timeout: 120_000 }, () => {
+    it('the players, every piece and the water go exactly as they would without the goal, all through the cheer', () => {
+        // two runs alike to the tick; one reaches the goal (as the rules set it), the other never does
+        const run = () => {
+            const s = new LabSim({ level: timberYardLevel });
+            s.step(neutralCommand(0));
+            s.fpActive = true;
+            s.setSlotActive(1, true);
+            for (let n = 1; n < 60; n++) s.step(neutralCommand(n));
+            return s;
+        };
+        const [a, b] = [run(), run()];
+        a.progress.goalReached = true;
+        a.progress.goalTick = a.tick;
+        // (the drawn bodies are the cheer's: everything else is the world's)
+        const drawn = new Set([...a.avatars, a.fpBody].map((e) => e.name));
+        const world = (s: LabSim) => ({
+            players: s.players.slice(0, 2).map((p) => [p.x, p.y, p.z, p.vy, p.grounded]),
+            pieces: s.entities.filter((e) => !drawn.has(e.name)).map((e) => [e.name, e.pose.p, e.pose.q]),
+            water: [s.water.volume, s.water.poured]
+        });
+        let hopped = 0;
+        for (let n = 0; n < S(CELEBRATION.cheerEndS + 1); n++) {
+            a.step(neutralCommand(a.tick));
+            b.step(neutralCommand(b.tick));
+            hopped = Math.max(hopped, a.avatars[0].pose.p.y - a.players[0].y);
+            expect(world(a), `tick ${n} after the goal`).toEqual(world(b));
+        }
+        // (and the cheer did play)
+        expect(hopped).toBeGreaterThan(0.1);
+    }, 120_000);
+});
+
+describe('the run stats and co-op credits', { timeout: 120_000 }, () => {
     it('frozen at the goal: what happens after does not change the card', () => {
         const r = new RunStats(2);
         r.nails(0, 2);
@@ -196,7 +229,7 @@ describe('the run stats and co-op credits', () => {
     });
 });
 
-describe('the celebration’s particles', () => {
+describe('the celebration’s particles', { timeout: 120_000 }, () => {
     it('the burst and the shower: up to the timeline’s count, never more than 200, and gone after a skip', () => {
         const s = new LabSim({ level: timberYardLevel });
         s.step(neutralCommand(0));

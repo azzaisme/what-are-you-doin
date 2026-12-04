@@ -3,7 +3,7 @@
  * petals and the stats card, skipping, playing again and choosing a level, reduced motion, split
  * screen, online (the guest plays it with the host), the grid in every view during the orbit, and
  * what it costs on software GL. The goal is reached by a debug hook here; the whole Valley played
- * by input ends in it in tests/unit/playthrough.test.ts.
+ * by input, ending in it, is #105a part 2 (a later PR).
  */
 
 import type { Page } from '@playwright/test';
@@ -21,10 +21,15 @@ type Lab = {
     teleportView(v: number, x: number, z: number, yaw?: number): void;
     reachGoal(): void;
     progress(): { step: number; goalReached: boolean };
+    player(): { x: number; y: number; z: number; grounded: boolean };
+    setVoxels(on: boolean): Promise<void>;
+    smoothParts(name: string): number;
     celebration(): {
         since: number | null;
         skipped: boolean;
         card: boolean;
+        orbiting: boolean;
+        firstPersonSlot: number;
         particles: number;
         phase: Phase | null;
         summary: Summary | null;
@@ -101,6 +106,21 @@ async function sample(page: Page, ms: number): Promise<{ avg: number; p95: numbe
 
 const YARD = '?level=yard&t=0.01&quality=low#cell100';
 
+/** How far the player rises and moves (m) over the next `ms`, sampled every 50 ms. */
+async function motion(page: Page, ms: number): Promise<{ rise: number; moved: number }> {
+    const p0 = await lab(page, (l) => l.player());
+    let rise = 0;
+    let moved = 0;
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        const p = await lab(page, (l) => l.player());
+        rise = Math.max(rise, p.y - p0.y);
+        moved = Math.max(moved, Math.hypot(p.x - p0.x, p.z - p0.z));
+        await page.waitForTimeout(50);
+    }
+    return { rise, moved };
+}
+
 test('in the yard: petals at the goal, the orbit, the card with the run on it, the first button focused; Keep exploring closes it', async ({
     page
 }) => {
@@ -153,7 +173,10 @@ test('a key after the first second skips straight to the card; Play again restar
     await play(page);
     await lab(page, (l) => l.reachGoal());
     await untilSince(page, 1.2);
-    await page.keyboard.press('KeyX');
+    // Space, the jump key: it skips, and only skips
+    await page.keyboard.press('Space');
+    const skipMotion = await motion(page, 800);
+    expect(skipMotion.rise, 'the skip press did not jump').toBeLessThan(0.05);
     await expect(page.locator('.victory')).toBeVisible({ timeout: 2_000 });
     const c = await lab(page, (l) => l.celebration());
     expect(c.skipped).toBe(true);
@@ -315,11 +338,11 @@ test('what it costs on software GL, at the Valley’s summit: frame time and dra
         );
         // settled: two windows in a row with the same draw calls (the near world done building)
         let last = await sample(page, 2000);
-        for (let k = 0; k < 30; k++) {
+        let settled = false;
+        for (let k = 0; k < 30 && !settled; k++) {
             const next = await sample(page, 2000);
-            const steady = Math.abs(next.draws - last.draws) <= 2;
+            settled = Math.abs(next.draws - last.draws) <= 2;
             last = next;
-            if (steady) break;
         }
         const before = await sample(page, 4000);
         // the same again with nothing happening: what the world itself varies by
@@ -330,6 +353,12 @@ test('what it costs on software GL, at the Valley’s summit: frame time and dra
         const grid = reduced ? null : await lab(page, (l) => l.verifyGrid());
         await ctx.close();
         expect(problems).toEqual([]);
+        // measured only in a settled world, against a control window that shows it stayed so: the
+        // same draw calls (within 2) and frame time within the 10 % the celebration is held to
+        expect(settled, 'the near world settled (two 2 s windows in a row agreeing) within a minute').toBe(true);
+        expect(Math.abs(control.draws - before.draws), 'the control window: draw calls flat').toBeLessThanOrEqual(2);
+        expect(control.avg / before.avg, 'the control window: frame time flat').toBeGreaterThan(0.9);
+        expect(control.avg / before.avg, 'the control window: frame time flat').toBeLessThan(1.1);
         return { before, control, during, grid };
     };
     const full = await measure(false);
@@ -369,4 +398,144 @@ test('after a restart, the next goal gets its own celebration and card', async (
     await expect(page.locator('.victory')).toBeVisible({ timeout: 120_000 });
     expect(await lab(page, (l) => l.celebration().skipped), 'played, not skipped').toBe(false);
     expect(problems).toEqual([]);
+});
+
+test('desktop play with the mouse captured: the card, not the settings menu, and the game plays on; you are drawn whole in the orbit; no game input while the card is open', async ({
+    page
+}) => {
+    test.setTimeout(400_000);
+    const problems = await boot(page, YARD);
+    await play(page);
+    // voxels off, so what is drawn of your beaver can be read part by part
+    await lab(page, (l) => l.setVoxels(false));
+    // the mouse captured, as in play
+    const vw = page.viewportSize()!;
+    await page.mouse.click(vw.width / 2, vw.height / 2);
+    await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true);
+    expect(
+        await lab(page, (l) => l.celebration().firstPersonSlot),
+        'first person: your limbs only'
+    ).toBeGreaterThanOrEqual(0);
+    await lab(page, (l) => l.reachGoal());
+    await untilSince(page, 1.6);
+    const orbit = await lab(page, (l) => ({
+        c: l.celebration(),
+        body: l.smoothParts('avatar-0'),
+        limbs: l.smoothParts('fp-body')
+    }));
+    expect(orbit.c.orbiting).toBe(true);
+    expect(orbit.c.firstPersonSlot, 'the orbit: not first person').toBe(-1);
+    expect(orbit.body, 'your beaver drawn whole: head, body and all').toBeGreaterThan(5);
+    expect(orbit.limbs, 'not the first-person limbs').toBe(0);
+    // W held as the card comes
+    await page.keyboard.down('KeyW');
+    await expect(page.locator('.victory')).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator('.settings-backdrop'), 'no settings menu over the card').toBeHidden();
+    await expect(page.locator('.victory button').first()).toBeFocused();
+    expect(await lab(page, (l) => l.paused()), 'solo play does not pause').toBe(false);
+    const t0 = await since(page);
+    await page.waitForTimeout(1000);
+    expect(await since(page), 'the celebration clock goes on').toBeGreaterThan(t0 + 10);
+    // the game gets none of it: the held W lets go, Space doesn't jump
+    await page.waitForTimeout(300);
+    const held = await motion(page, 1000);
+    expect(held.moved, 'W held from before the card: no walking while it is open').toBeLessThan(0.05);
+    await page.keyboard.press('Space');
+    expect((await motion(page, 800)).rise, 'Space on the card: no jump').toBeLessThan(0.05);
+    await page.keyboard.up('KeyW');
+    // Tab stays in the dialog
+    for (let k = 0; k < 5; k++) {
+        await page.keyboard.press('Tab');
+        expect(
+            await page.evaluate(() => !!document.activeElement?.closest('.victory')),
+            `Tab ${k + 1}: still in the card`
+        ).toBe(true);
+    }
+    await page.keyboard.press('Shift+Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.victory'))).toBe(true);
+    // closed: nothing held over from the card
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.victory')).toHaveCount(0);
+    expect((await motion(page, 1000)).moved, 'after the card: no key stuck down').toBeLessThan(0.05);
+    expect(problems).toEqual([]);
+});
+
+test('a gamepad: the press that skips does nothing in the game, and while the card is open the stick and A do not move or jump you', async ({
+    page
+}) => {
+    test.setTimeout(400_000);
+    await page.addInitScript(() => {
+        const buttons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
+        const pad = { index: 0, id: 'test pad', connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons };
+        (window as unknown as { __pad: typeof pad }).__pad = pad;
+        navigator.getGamepads = () => [pad as unknown as Gamepad];
+    });
+    const problems = await boot(page, YARD);
+    await play(page);
+    const frames = () =>
+        page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    const setPad = (f: string) =>
+        page.evaluate((src) => {
+            new Function('p', src)((window as unknown as { __pad: unknown }).__pad);
+        }, f);
+    // (the pad joins the game as player 1: A once, before the goal)
+    await setPad('p.buttons[0].pressed = true');
+    await frames();
+    await setPad('p.buttons[0].pressed = false');
+    await frames();
+    await page.waitForTimeout(1500);
+    await lab(page, (l) => l.reachGoal());
+    await untilSince(page, 1.2);
+    // A (jump) skips, and only skips
+    await setPad('p.buttons[0].pressed = true');
+    await frames();
+    const skip = await motion(page, 800);
+    await setPad('p.buttons[0].pressed = false');
+    expect(skip.rise, 'the skip press did not jump').toBeLessThan(0.05);
+    await expect(page.locator('.victory')).toBeVisible({ timeout: 5_000 });
+    // the stick forward and A held: neither reaches the game while the card is open
+    await setPad('p.axes[1] = -1');
+    const walk = await motion(page, 1200);
+    await setPad('p.axes[1] = 0');
+    expect(walk.moved, 'the stick on the card: no walking').toBeLessThan(0.05);
+    await expect(page.locator('.victory')).toBeVisible();
+    expect(problems).toEqual([]);
+});
+
+test('a guest who joins after the goal gets the card at once, with none of the effects', async ({ page, context }) => {
+    test.setTimeout(600_000);
+    const query = '?level=yard&t=0.01&quality=low&net=local#cell100';
+    const problems = await boot(page, query);
+    await play(page);
+    const net = (p: Page, src: string, arg?: unknown) =>
+        p.evaluate(
+            ([s, a]) =>
+                new Function('l', 'a', `return (${s})(l, a)`)((window as unknown as { __riverLab: Lab }).__riverLab, a),
+            [src, arg] as const
+        );
+    await net(page, '(l) => l.net.connect()');
+    await net(page, '(l) => l.net.host()');
+    const code = ((await net(page, '(l) => l.net.status()')) as { hosting: string }).hosting;
+    await lab(page, (l) => l.reachGoal());
+    await untilSince(page, 4);
+    // the guest arrives well after the card's moment (3 s)
+    const guest = await context.newPage();
+    const guestProblems = await boot(guest, query);
+    await net(guest, '(l) => l.net.connect()');
+    await guest.waitForFunction(
+        (c) => (window as unknown as { __riverLab: Lab }).__riverLab.net.games().some((g) => g.code === c),
+        code,
+        { timeout: 120_000 }
+    );
+    await net(guest, '(l, c) => l.net.join(c)', code);
+    await expect(guest.locator('.victory')).toBeVisible({ timeout: 60_000 });
+    const g = await lab(guest, (l) => l.celebration());
+    expect(g.skipped, 'joined after it: straight to the card').toBe(true);
+    expect(g.phase!.orbit, 'no orbit').toBe(false);
+    expect(g.particles, 'no petals').toBe(0);
+    expect(g.since!, 'well past its effects').toBeGreaterThan(3 * 60);
+    expect(g.summary!.ticks).toBe((await lab(page, (l) => l.celebration().summary))!.ticks);
+    await expect(guest.locator('.victory button', { hasText: 'Play again' })).toBeDisabled();
+    expect(problems).toEqual([]);
+    expect(guestProblems).toEqual([]);
 });

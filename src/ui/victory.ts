@@ -4,7 +4,7 @@
  * order: never ranked, no "best player"). Three ways on: keep exploring, play again (the host
  * restarts; a guest waits for the host), or choose another level.
  *
- * A dialog like the credits panel: focus on its first button, Tab and the pad's d-pad move between
+ * A dialog like the credits panel: focus on its first button, Tab (kept inside it) and the pad's d-pad move between
  * its buttons, A presses, B or Esc closes. The game below gets none of its input.
  */
 
@@ -28,7 +28,10 @@ export function runTime(ticks: number): string {
     return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-/** What the card says, from the run's summary and each slot's name (P1-P8 where none is known). */
+/**
+ * What the card says, from the run's summary and each slot's name (P1-P8 where none is known).
+ * `stages`: the level's journey stages (0 on a level without any: no Stages row).
+ */
 export function cardContent(summary: RunSummary, names: readonly (string | undefined)[], stages: number): CardContent {
     const nails = summary.credits.reduce((a, c) => a + c.nails, 0);
     const team = [
@@ -37,7 +40,7 @@ export function cardContent(summary: RunSummary, names: readonly (string | undef
         { label: 'Falls', value: String(summary.falls) },
         { label: 'Bucket rescues', value: String(summary.recoveries) },
         { label: 'Nails driven', value: String(nails) },
-        { label: 'Stages', value: `${Math.min(summary.stages, stages)} of ${stages}` }
+        ...(stages > 0 ? [{ label: 'Stages', value: `${Math.min(summary.stages, stages)} of ${stages}` }] : [])
     ];
     const credits: string[] = [];
     summary.credits.forEach((c, slot) => {
@@ -132,14 +135,23 @@ export class VictoryCard {
         ];
         box.append(h, dl, h3, ul, row);
         el.append(box);
-        // the game below gets none of it
-        for (const ev of ['pointerdown', 'mousedown', 'wheel', 'click', 'contextmenu', 'touchstart', 'keyup'] as const)
+        // the game below gets none of it (its key-ups still reach it: a key held as the card opened
+        // must let go there, or it sticks)
+        for (const ev of ['pointerdown', 'mousedown', 'wheel', 'click', 'contextmenu', 'touchstart'] as const)
             el.addEventListener(ev, (e) => e.stopPropagation());
+        // a click on the card or round it, not on a button, keeps the focus on the card's buttons
+        el.addEventListener('mousedown', (e) => {
+            if (!(e.target instanceof HTMLButtonElement)) e.preventDefault();
+        });
         el.addEventListener('keydown', (e) => {
             e.stopPropagation();
             if (e.key === 'Escape') {
                 e.preventDefault();
                 this.close();
+            } else if (e.key === 'Tab') {
+                // the focus stays in the dialog (aria-modal): Tab and Shift+Tab go round its buttons
+                e.preventDefault();
+                this.move(e.shiftKey ? -1 : 1);
             } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
                 e.preventDefault();
                 this.move(1);

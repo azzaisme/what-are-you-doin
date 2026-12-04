@@ -740,6 +740,8 @@ const victory = {
     /** Card closed by the player (Keep exploring): not shown again for this goal. */
     closed: false,
     since: null as number | null,
+    /** The orbit shot is on now: no view is first person, so your own beaver is drawn whole. */
+    orbiting: false,
     /** Each view's angle round the goal when the orbit began (radians). */
     from: [] as number[]
 };
@@ -771,14 +773,42 @@ function skipCelebration(): boolean {
     fx.endCelebration();
     return true;
 }
-// a click skips too (before the pointer is taken for the game)
-canvas.addEventListener(
-    'pointerdown',
+// a key or a click skips, and does nothing else: taken before the game's own listeners see it (a
+// skip with Space would jump; a click would take the mouse or grab)
+window.addEventListener(
+    'keydown',
     (e) => {
-        if (skipCelebration()) e.stopImmediatePropagation();
+        if (menu.open || e.repeat) return;
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+        if (!skipCelebration()) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
     },
     { capture: true }
 );
+canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+        if (!skipCelebration()) return;
+        // (and no mousedown after it, which is what the game listens to)
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    },
+    { capture: true }
+);
+/** A pad button pressed this frame while the celebration can be skipped: skips (before the game reads the pads). */
+function padSkip(): boolean {
+    const pad = victory.since !== null && !victoryCard.open ? menuPad() : null;
+    if (!pad) {
+        victoryPadPrev = [];
+        return false;
+    }
+    const now = pad.buttons.map((b) => b.pressed);
+    const edge = now.some((p, i) => p && !victoryPadPrev[i]);
+    victoryPadPrev = now;
+    return edge && skipCelebration();
+}
+let cardWasOpen = false;
 let victoryPadPrev: boolean[] = [];
 function updateCelebration(): void {
     const since = guestSession
@@ -791,7 +821,7 @@ function updateCelebration(): void {
     if (since === null || !summary) {
         // a restart: ready for the next goal
         if (victory.started) {
-            Object.assign(victory, { started: false, skipped: false, closed: false, from: [] });
+            Object.assign(victory, { started: false, skipped: false, closed: false, orbiting: false, from: [] });
             victoryCard.hide();
             fx.endCelebration();
         }
@@ -807,14 +837,9 @@ function updateCelebration(): void {
             if (!reducedMotion()) fx.celebrate((renderTime * SIM_HZ - since) / SIM_HZ, focus.x, focus.y + 0.6, focus.z);
         }
     }
-    // the pad: any button skips (then the card reads the pad itself)
     const pad = menuPad();
-    if (pad) {
-        const now = pad.buttons.map((b) => b.pressed);
-        if (now.some((p, i) => p && !victoryPadPrev[i])) skipCelebration();
-        victoryPadPrev = now;
-    }
     const phase = celebrationAt(since, victory.skipped, reducedMotion());
+    victory.orbiting = phase.orbit;
     if (phase.orbit) {
         const views = Math.max(1, localViews());
         for (let v = 0; v < views; v++) {
@@ -835,7 +860,7 @@ function updateCelebration(): void {
         }
     }
     if (phase.card && !victoryCard.open && !victory.closed) {
-        const stages = level.rules?.stages?.length ?? 1;
+        const stages = level.rules?.stages?.length ?? 0;
         victoryCard.show(cardContent(summary, [], stages), !guestSession);
         if (document.pointerLockElement) document.exitPointerLock();
     }
@@ -860,6 +885,14 @@ class LabDirector extends Script {
             pad1.pitch = fpInput.pitch;
             pad1.carry = state.carry;
         }
+        // the game gets no input while the settings menu or the stats card is open, nor the pad press
+        // that skips the celebration (the card reads the pad itself, below)
+        const skipped = padSkip();
+        const blocked = menu.open || victoryCard.open;
+        if (victoryCard.open && !cardWasOpen) fpInput.clear(); // keys held as it opened let go
+        cardWasOpen = victoryCard.open;
+        fpInput.suspended = blocked;
+        pads.suspended = blocked || skipped;
         pads.poll(dt);
         if (menu.open) menu.pollPad(menuPad(), dt);
         const look = touch.takeLook(fpInput.yaw, fpInput.pitch);
@@ -961,9 +994,11 @@ class LabDirector extends Script {
         const frame = voxelClock.frameAt(renderTime);
         // your own beaver, without its head, when yours is the only camera on this device
         const ownSlot = guestSession ? guestSession.slot : 0;
+        // (not during the celebration's orbit: the view has left first person, so it shows you whole)
         pipeline.firstPersonSlot =
             state.mode === 'firstPerson' &&
             !state.chase &&
+            !victory.orbiting &&
             localViews() === 1 &&
             ownSlot >= 0 &&
             ownSlot < sim.avatars.length
@@ -2049,9 +2084,9 @@ window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     // the settings menu takes the keyboard while it is open (it handles its own keys)
     if (menu.open) return;
-    // the celebration: a key skips to the card
-    if (skipCelebration()) {
-        e.preventDefault();
+    // the stats card has the keyboard (its own keys, when it has the focus); Esc closes it
+    if (victoryCard.open) {
+        if (e.code === 'Escape') victoryCard.close();
         return;
     }
     if (e.code === 'Escape' && !e.repeat && !editing) {
@@ -2998,8 +3033,9 @@ onPageHidden((hidden) => {
     if (hidden && !hostSession && !guestSession && state.mode === 'firstPerson' && !menu.open && !editing) menu.show();
 });
 document.addEventListener('pointerlockchange', () => {
-    // Esc while playing: the browser releases the mouse (the key never reaches the page)
-    if (!fpInput.locked && state.mode === 'firstPerson' && !menu.open && !editing) menu.show();
+    // Esc while playing: the browser releases the mouse (the key never reaches the page). Not the
+    // stats card's own release of it (#105b): the card has the keyboard then, and the game plays on
+    if (!fpInput.locked && state.mode === 'firstPerson' && !menu.open && !editing && !victoryCard.open) menu.show();
 });
 
 // ------------------------------------------------------------------------------------- test API
@@ -3256,6 +3292,9 @@ window.__riverLab = {
         since: victory.since,
         skipped: victory.skipped,
         card: victoryCard.open,
+        orbiting: victory.orbiting,
+        /** Your own beaver's slot while it is drawn as first-person limbs (-1: drawn whole). */
+        firstPersonSlot: pipeline.firstPersonSlot,
         particles: fx.celebrationDrawn,
         phase: victory.since === null ? null : celebrationAt(victory.since, victory.skipped, reducedMotion()),
         summary: guestSession ? (guestSession.victory?.summary ?? null) : sim.stats.summary,
