@@ -1,5 +1,60 @@
 # Progress log
 
+## The Works after its audit: steps the bucket can't climb, and the hook at the skid's end (2026-12-04, Epic 9, #86)
+
+The independent audit of the works winch found one real hole, and I fixed it. It also found two
+easy player mistakes and two weak spots in the tests.
+
+- **The hole: the bucket could go up the operator's steps without the winch.**
+    - The old steps' risers were 0.27 m, under the 0.32 m a beaver steps up without hopping.
+    - The auditor sprinted at them holding the full bucket and reached the upper yard in 370 ticks
+      with 2.24 L, and the flag counted it.
+    - **Fix:** two treads instead of three. Every riser is now **0.469 m**: from the yard onto the
+      first tread, from tread to tread, and from the last tread onto the coping. Each one needs a
+      hop, and no beaver hops with the bucket.
+    - **New guard test:** 84 runs holding the bucket. They come at the steps from −30° to +30°,
+      weaving (none, mild, strong), sprinting or walking, with and without jump presses. The
+      highest any of them got was **0.039 m** over the yard floor. None even got onto the first
+      tread, whose top is at 0.595 m.
+    - With the old step heights put back, the guard fails on its first run: the beaver got to
+      0.93 m holding the bucket.
+    - An empty-handed beaver still hops up the steps. A bucket let go over either tread still tips
+      off, empty.
+- **Hooking the skid in its middle:** the hauled skid used to lean at 57°, steeper than a beaver
+  climbs (50°), with no way to fix it short of restarting.
+    - The hook now always goes in at the skid's nearer end, wherever you aim along it.
+    - Aimed at the middle by input, it goes in 1.4 m out at the wall-side end, and the ramp comes to
+      rest at 33.9°, the same as a hook at the end.
+    - With that rule taken out, the middle-hooked skid never gets its end over the wall.
+- **Two test gaps:**
+    - _A beaver carrying one winch's hook grabs at another winch:_ the grab must go to the hook
+      they carry. In the Valley the two winches are further apart than a hook's 25 m rope reaches,
+      so this can't happen there. The test uses a copy of the Valley with a second winch set down in
+      the lower yard. The other winch hands out no second hook and isn't cranked. With the routing
+      broken, the test fails.
+    - _Restart level puts the hook back down:_ hooked and half cranked, then restarted, the hook
+      lies lowered again, no rope is out, and the skid is back where it lay. A beaver takes the
+      hook there again by input.
+    - The auditor's other surviving mutation was in `Winch.reset()`. Nothing ever called it: a
+      restart builds the winches afresh. I removed it. Breaking the restart's own path fails the new
+      test.
+- **Things the audit measured that players should know:**
+    - Two beavers gripping the skid together _can_ drag it: 3.5 m in 3 s. One can't.
+    - The ramp's angle is only the same every time when the skid is hooked at its wall-side end.
+      After a far-end hook or an early pawl lift, re-hooking the wall-side end and cranking again
+      gives 34°.
+    - Both are the auditor's numbers. I didn't add tests for them.
+- **The pace, measured again by input** (the old crate stair took 2,386 ticks):
+    - Alone: 3,704 ticks (1.55×; was 3,767). The steps take 431 ticks instead of 490.
+    - As a pair: 3,246 ticks (1.36×).
+    - Cranking: 290 ticks either way.
+- **Merged epics-part-3 at 4e1fa80 (#167):**
+    - #167's new "set down on one crate stack, it can't be taken from the other" test now builds
+      its own crate stacks, because the Valley has no crates any more. Its checks are unchanged.
+      With the ground check switched off in lab-sim, it fails ("taken from the other stack").
+    - The friction census is recounted: six crates fewer, and the skid, the hoist's seven pieces
+      and two steps more.
+
 ## The Works: a winch hauls a loading skid up the wall as a ramp (2026-12-03, Epic 9, #86)
 
 The Old Industrial Works now has its own tool: a hoist on a frame over the retaining wall's lip. The

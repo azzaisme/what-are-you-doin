@@ -53,7 +53,7 @@ const CARRY_SPEED = 0.7;
  */
 const CRATES_BAR = 2386;
 /**
- * Time ceilings (ticks; measured: the winch route alone 3,767, as a pair 3,244, with its hook lowered
+ * Time ceilings (ticks; measured: the winch route alone 3,704, as a pair 3,246, with its hook lowered
  * and its faster crank, the owner's pace ruling; before it 7,445 and 6,525; the crank to its stop 290;
  * about 25% over).
  */
