@@ -55,6 +55,11 @@ describe('the stats card', () => {
         expect(c.team.find((t) => t.label === 'Stages')!.value).toBe('1 of 1');
     });
 
+    it('a level without journey stages (the yard): no Stages row, rather than "0 of 1"', () => {
+        const c = cardContent({ ...run([credit(0, 0, 0)]), stages: 0 }, [], 0);
+        expect(c.team.map((t) => t.label)).not.toContain('Stages');
+    });
+
     it('game time as m:ss, and h:mm:ss past an hour', () => {
         expect(runTime(0)).toBe('0:00');
         expect(runTime(60 * 65)).toBe('1:05');

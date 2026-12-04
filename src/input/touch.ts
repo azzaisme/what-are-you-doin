@@ -154,6 +154,16 @@ export class TouchControls {
         }
     }
 
+    /** Lets go of the stick and the look, and drops queued presses (a menu or the stats card opened over the game). */
+    release(): void {
+        if (this.stickId !== null) this.base.classList.remove('active');
+        this.stickId = this.lookId = null;
+        this.moveX = this.moveZ = 0;
+        this.sprint = false;
+        this.dyaw = this.dpitch = 0;
+        this.q = { jump: false, grab: false, throw: false, action: ACTION_NONE };
+    }
+
     /** "Release" instead of "Grab" while holding something. */
     setHolding(holding: boolean, bucket = false): void {
         const label = holding ? 'Release' : 'Grab';
