@@ -460,16 +460,17 @@ describe('beavers can jump the crossings; the bucket can’t (no jumping while h
         ['the gorge (by the pier)', GORGE.u, 3],
         ['the crevasse', CREVASSE.u, 5]
     ] as const)
-        it(`${name}: a beaver sprint-jumps it with no bridge (not the crevasse, since #54); holding the bucket, the jump is refused`, () => {
+        it(`${name}: a beaver sprint-jumps it with no bridge (not the crevasse or the gorge, since #54); holding the bucket, the jump is refused`, () => {
             // (measured before the rule: with the full bucket it got over with 0.05 to 1.09 L)
             const a = at(stage);
             const [p1] = crew(a, 1);
             stand(p1, gapsAt(cu)[0][0] - 4, roadT(cu));
             const free = sprintJump(p1, cu);
-            if (cu === CREVASSE.u) {
-                // the crevasse is beyond a beaver's jump since #54 (4.4 m; foot-crossings.test has the
-                // measured reach): it falls in
-                expect(free.over, 'the beaver alone does not get over the crevasse').toBe(false);
+            if (cu === CREVASSE.u || cu === GORGE.u) {
+                // the crevasse is beyond a beaver's jump since #54 (4.4 m), and so is the gorge since its
+                // pier is 0.3 m wide (3.85 m from each rim to it, and nothing to land on there):
+                // foot-crossings.test has the measured reach. It falls in
+                expect(free.over, `the beaver alone does not get over ${name}`).toBe(false);
                 // (down in it, short of the far rim: its floor is the fall line itself, so a beaver in it
                 // isn't always under the line; measured, it hit the far wall 4.15 of 4.42 m out, 2.3 m
                 // down; or counted fallen and put back)
@@ -477,9 +478,7 @@ describe('beavers can jump the crossings; the bucket can’t (no jumping while h
                     routeToWorld(gapsAt(cu)[0][0] - 0.5, roadT(cu)).x,
                     routeToWorld(gapsAt(cu)[0][0] - 0.5, roadT(cu)).z
                 );
-                expect(a.progress.falls > 0 || p1.p.y < rimY - 1, 'in the crevasse (more than 1 m under its rim)').toBe(
-                    true
-                );
+                expect(a.progress.falls > 0 || p1.p.y < rimY - 1, 'in it (more than 1 m under its rim)').toBe(true);
             } else {
                 expect(free.over, 'the beaver alone gets over').toBe(true);
                 expect(a.progress.falls).toBe(0);
@@ -850,25 +849,6 @@ function setDownHere(pl: Player): void {
     pl.step({}, 20);
 }
 
-/**
- * A running jump up the road along `t`, taking off at the gap's near edge `edge`, and stopping once
- * landed between `lo` and `hi`; whether it landed there.
- */
-function jumpOnto(pl: Player, edge: number, t: number, lo: number, hi: number): boolean {
-    for (let i = 0; i < 60 * 6; i++) {
-        const u = routeU(pl.p.x, pl.p.z);
-        if (pl.p.grounded && u > lo && u < hi) {
-            pl.step({}, 40);
-            break;
-        }
-        const w = routeToWorld(u + 3, t);
-        pl.yaw = Math.atan2(-(w.x - pl.p.x), -(w.z - pl.p.z));
-        pl.step({ moveZ: 1, sprint: true, jump: u > edge - 0.35 && u < edge });
-    }
-    const u = routeU(pl.p.x, pl.p.z);
-    return pl.p.grounded && u > lo - 0.3 && u < hi + 0.3 && pl.p.y > WALL.low - 0.3;
-}
-
 const feetApart = (s: LabSim, i: number, j: number) =>
     Math.hypot(s.players[i].x - s.players[j].x, s.players[i].z - s.players[j].z);
 
@@ -891,15 +871,18 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
         expect(hints(s)).toEqual([]);
     }, 60_000);
 
-    it('the gorge since #54 (3.4 m from each rim to the pier): from the stable edge of one side of a span to the other, the feet are beyond the reach and it can’t be handed over', () => {
+    it('the gorge since #54 (3.85 m from each rim to the pier): from the rim cap’s stable edge to the pier’s, the feet are beyond the reach and it can’t be handed over', () => {
+        // (the far span is the near one's mirror; a beaver can't stand holding the bucket on the 0.3 m
+        // pier to hand it on from there)
+        expect(gapsAt(GORGE.u)[1][1] - gapsAt(GORGE.u)[1][0]).toBeCloseTo(
+            gapsAt(GORGE.u)[0][1] - gapsAt(GORGE.u)[0][0],
+            6
+        );
         // (#132 measured this at 2.2 m spans: the stable edges 1.73 m apart, inside the 1.9 m reach,
         // and the ground-between rule refused it; that rule's in-reach case is the crate stacks' test
         // now. Each span, from its near side's stable edge to its far side's.)
         const gu = GORGE.u;
-        for (const [from, fromDir, to, toDir, name] of [
-            [gu - GORGE.hw, 1, gu, -1, 'rim cap → pier'],
-            [gu, 1, gu + GORGE.hw, -1, 'pier → far rim cap']
-        ] as const) {
+        for (const [from, fromDir, to, toDir, name] of [[gu - GORGE.hw, 1, gu, -1, 'rim cap → pier']] as const) {
             const s = at(3);
             const [a, b] = crew(s, 2);
             const e0 = edgeU(a, from, fromDir, 0, WALL.low);
@@ -908,8 +891,8 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
             // bucket, it slips off)
             atEdge(a, e0 - 0.1, 0, WALL.low, true);
             atEdge(b, e1, 0, WALL.low, false);
-            // the bucket beside A (on the rim behind it, or on the pier beside it)
-            const bw = name.startsWith('pier') ? routeToWorld(e0 - 0.7, 0.5) : routeToWorld(e0 - 1, 0);
+            // the bucket beside A, on the rim behind it
+            const bw = routeToWorld(e0 - 1, 0);
             s.physics.place(s.bucket.id, pose(bw.x, WALL.low + 0.15, bw.z));
             a.step({}, 30);
             expect(take(a), `${name}: A picks it up`).toBe(true);
@@ -985,14 +968,13 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
         expect(hints(s)).toEqual([]);
     }, 120_000);
 
-    it('set down at a gorge gap’s edge and reached for from across (beavers getting there by real jumps): out of reach at both gaps since #54', () => {
+    it('set down at a gorge gap’s edge and reached for from across (beavers placed there by setup since the pier is 0.3 m wide): out of reach at both gaps since #54', () => {
         // (measured before #132: set down at the near rim, taken from the pier, set down at its far edge,
         // taken from the far rim, the Gorge done with 9.95 L and no bridge. #132's ground rule refused
         // it at 2.2 m spans; at 3.4 m, since #54, the bucket is out of reach from across. The spots are
         // #132's, kept at their distances from the edges: N the near rim's edge, F the far rim's.)
         const N = GORGE.u - GORGE.hw;
         const F = GORGE.u + GORGE.hw;
-        const P0 = GORGE.u - GORGE.pierHalfU;
         const P1 = GORGE.u + GORGE.pierHalfU;
         const s = at(3);
         const [a, b, c] = crew(s, 3);
@@ -1017,14 +999,10 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
         }
         expect(holds(s, 0)).toBe(false);
         expect(onRim, 'resting at the near rim’s edge').toBeGreaterThan(N - 0.5);
-        // B jumps onto the pier, comes to its near edge and turns back to it
-        // (its run beside A's line: A stands at the rim)
-        stand(b, 77, -0.6);
-        expect(jumpOnto(b, gapsAt(GORGE.u)[0][0], -0.6, P0, P1), 'B on the pier, by a jump').toBe(true);
-        // (to the pier's near edge, on the bucket's line)
-        expect(b.walkTo(routeToWorld(P0, t).x, routeToWorld(P0, t).z, 0.15, 900, 0.25)).toBe(true);
-        expect(routeU(s.players[1].x, s.players[1].z)).toBeLessThan(P0 + 0.1);
-        expect(s.players[1].y, 'still on the pier').toBeGreaterThan(WALL.low);
+        // B on the pier (placed by setup: since the pier is 0.3 m wide, no jump lands on it; foot-crossings
+        // has the measured jumps), turned back to the bucket
+        stand(b, GORGE.u, t, false, WALL.low + 0.14);
+        expect(s.players[1].y, 'B on the pier').toBeGreaterThan(WALL.low);
         const bb = s.bucket.pose.p;
         b.lookAt(bb.x, bb.y + 0.15, bb.z);
         expect(
@@ -1036,20 +1014,10 @@ describe('the bucket passes hand to hand only between beavers standing close, wi
         const pw = routeToWorld(P1 - 0.1, -0.4);
         s.physics.place(s.bucket.id, pose(pw.x, WALL.low + 0.15, pw.z));
         b.step({}, 30);
-        // C jumps the gorge (pier and on), then walks back to the far rim's edge, clear of the old
-        // trestle's remains that hang off that rim on the other side of the road's line
-        stand(c, 77, 0);
-        expect(sprintJump(c, GORGE.u).over, 'C over the gorge, by jumps').toBe(true);
-        // (back onto the cap with a little hop, empty-handed: walking, its edge stops a beaver)
-        const w0 = routeToWorld(F + 1.4, -0.6);
-        c.walkTo(w0.x, w0.z, 0.15, 900, 0.5);
-        const w1 = routeToWorld(F + 0.1, -0.6);
-        for (let i = 0; i < 240 && routeU(s.players[2].x, s.players[2].z) > F + 0.25; i++) {
-            c.yaw = Math.atan2(-(w1.x - s.players[2].x), -(w1.z - s.players[2].z));
-            const u = routeU(s.players[2].x, s.players[2].z);
-            c.step({ moveZ: 0.5, jump: u < F + 0.9 && s.players[2].grounded });
-        }
-        c.step({}, 60);
+        expect(s.bucket.pose.p.y, 'resting on the pier').toBeGreaterThan(WALL.low);
+        // C at the far rim's edge (placed by setup: since the pier is 0.3 m wide, the gorge can't be
+        // jumped), clear of the old trestle's remains against the far wall
+        stand(c, F + 0.15, -0.6, false, WALL.low + 0.14);
         expect(routeU(s.players[2].x, s.players[2].z), 'C at the far rim’s edge').toBeLessThan(F + 0.2);
         expect(s.players[2].y, 'on top').toBeGreaterThan(WALL.low - 0.1);
         const pb = s.bucket.pose.p;
