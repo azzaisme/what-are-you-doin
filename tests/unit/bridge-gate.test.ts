@@ -493,7 +493,8 @@ describe('the gate, a second layout: short timber on a pier (#53)', () => {
                 ticks: evs.map((e) => e.tick),
                 uteY: s.ute.pose.p.y,
                 planksY: planks.map((p) => +p.pose.p.y.toFixed(2)),
-                clamps: s.physics.stats.linClamps + s.physics.stats.angClamps
+                clamps: s.physics.stats.linClamps + s.physics.stats.angClamps,
+                jointedClamps: s.physics.stats.jointedClamps
             };
         };
         const pier = run(true);
@@ -503,7 +504,7 @@ describe('the gate, a second layout: short timber on a pier (#53)', () => {
             ['without it', none]
         ] as const)
             console.log(
-                `planks ${name}: ${r.joints} joints, ${r.nails} nails (${r.left} joints left), ute ${r.reached ? 'across' : `not across (y ${r.uteY.toFixed(2)}; front axle ${r.frontAtBreak.toFixed(2)} m past the abutment's face at the first break)`}; peak ${r.peak.toFixed(2)}; ${r.kinds.map((k, i) => `${k}@${r.ticks[i]}`).join(' ') || 'no creak'}; planks at y ${r.planksY.join(' ')}`
+                `planks ${name}: ${r.joints} joints, ${r.nails} nails (${r.left} joints left), ute ${r.reached ? 'across' : `not across (y ${r.uteY.toFixed(2)}; front axle ${r.frontAtBreak.toFixed(2)} m past the abutment's face at the first break)`}; peak ${r.peak.toFixed(2)}; ${r.kinds.map((k, i) => `${k}@${r.ticks[i]}`).join(' ') || 'no creak'}; planks at y ${r.planksY.join(' ')}; velocity clamps ${r.clamps} (${r.jointedClamps} on nailed pieces)`
             );
         // on the pier: across, no creak, nothing broken (each plank anchored to its bank and to the
         // pier: 8 joints, two nails each)
@@ -524,6 +525,9 @@ describe('the gate, a second layout: short timber on a pier (#53)', () => {
         expect(none.reached).toBe(false);
         expect(none.kinds[0]).toBe('creak');
         expect(none.kinds).toContain('break');
-        expect(none.clamps).toBe(0);
+        // nothing fought at a joint: no velocity clamp on a piece still nailed. (Its planks, loose
+        // once their joints broke, may spin off under the stuck ute: since ADR 0017, two did, 31 to
+        // 46 rad/s, 13 and 29 steps after their last joint broke.)
+        expect(none.jointedClamps).toBe(0);
     }, 300_000);
 });
