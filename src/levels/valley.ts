@@ -268,10 +268,12 @@ export function culvertCills(): { u: number; t: number; hu: number; ht: number; 
  * across the pier, 1.45 m out over each span) rests its whole 0.8 m back end on it, 1.2 m in from the
  * cap's back (a beaver with the bucket, who can't jump, steps up onto the cap and then onto the beam:
  * a beam end hanging over the ground is one step too high).
- * The pier is narrow, and it and its cap take no nails (`anchor: false`), so that loose timber can't
- * cross: three loose beams (one across the pier, one from each rim resting on its ends) carried a
- * beaver over the 1.2 m pier, and a loose beam on the 0.3 m one tips under a span resting on it. The
- * crossings that work are built: the rims' nailed cantilevers, or a span nailed into the pier beam.
+ * The pier is narrow, so that loose timber can't cross: three loose beams (one across the pier, one
+ * from each rim resting on its ends) carried a beaver over the 1.2 m pier, and a loose beam on the
+ * 0.3 m one tips under a span resting on it. The pier and its cap take nails like any stone (it's a
+ * bridge-building game: no surface refuses nails to steer the build). The crossings that work are
+ * built: the rims' nailed cantilevers, a span nailed into the pier beam, or the pier beam nailed to
+ * the pier.
  */
 export const GORGE = {
     u: 85,
@@ -794,14 +796,12 @@ function valleyPieces(): StaticPiece[] {
             0,
             stone(11),
             { priority: 3 }
-        ),
-        anchor: false
+        )
     });
     P.push({
         ...piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
             priority: 3
-        }),
-        anchor: false
+        })
     });
     for (const side of [-1, 1]) {
         const eu = gu + side * (GORGE.hw + GORGE.capDeep / 2);

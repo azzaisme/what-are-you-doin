@@ -179,14 +179,16 @@ Triangles and dynamic units are the same in each pair. The frame times are from 
 
 Measuring whether one beaver could build the gorge turned up a crossing with no nails, which #167's
 controls and audits had missed: three loose beams, one across the pier and one from each rim resting
-on its ends. The pier is narrower now, and it takes no nails.
+on its ends. The pier is narrower now. (It took no nails for a while; the owner reversed that, see
+below: it takes nails like any stone.)
 
 ### The level (`GORGE`, `src/levels/valley.ts`)
 
 - **The pier is 0.3 m wide along the road** (`pierHalfU` 0.15; it was 1.2 m), still 2.6 m across.
   Each rim is 3.85 m from it: more than a beam reaches, and beyond a jump (nothing to land on).
-- **The pier and its cap take no nails** (`StaticPiece.anchor: false`, honoured in `lab-physics.ts`):
-  a hammer aimed at a beam over the pier says "can't nail into that".
+- **The pier and its cap take nails** like any stone. The owner's ruling ("It's a bridge building
+  game"): no surface refuses nails just to steer the build; the coming surge (#88) washes away what
+  isn't nailed. `StaticPiece.anchor`, added to refuse them, is removed (nothing else used it).
 
 ### Measured (`foot-crossings.test.ts`, the five variations, the bucket carried by input)
 
@@ -205,26 +207,28 @@ overlap.)
 
 **At 0.3 m, asserted:**
 
-| Build                                                                                          | Nails | Over                                                           |
-| ---------------------------------------------------------------------------------------------- | ----- | -------------------------------------------------------------- |
-| three loose beams, 0.6 and 0.7 m onto the pier beam                                            | 0     | 0/5 each                                                       |
-| a loose pier beam, one span resting on its end                                                 | 0     | it tips off under the span's weight alone, 5/5                 |
-| a nail into the pier beam over the pier                                                        | –     | refused, "no nail: can't nail into that"; the blow drives none |
-| **the cantilevers** (3 + 3 into the rim caps), the pier beam loose                             | 6     | **5/5**                                                        |
-| **the lever:** the near span nailed down into the pier beam, 0.6 m onto it, the far span loose | 3     | **5/5**                                                        |
-| the lever's control: the same, no nails                                                        | 0     | 0/5                                                            |
+| Build                                                                                          | Nails | Over                                                        |
+| ---------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------- |
+| three loose beams, 0.6 and 0.7 m onto the pier beam                                            | 0     | 0/5 each                                                    |
+| a loose pier beam, one span resting on its end                                                 | 0     | it tips off under the span's weight alone, 5/5              |
+| a nail into the pier beam over the pier, by input from on it                                   | 1     | offered ("F to nail"), driven, holds (0.04 cm in 3 s on it) |
+| **the pier beam nailed to the pier once**, the spans loose, 0.3 m onto its ends                | 1     | **5/5**                                                     |
+| **the cantilevers** (3 + 3 into the rim caps), the pier beam loose                             | 6     | **5/5**                                                     |
+| **the lever:** the near span nailed down into the pier beam, 0.6 m onto it, the far span loose | 3     | **5/5**                                                     |
+| the lever's control: the same, no nails                                                        | 0     | 0/5                                                         |
 
 **Reported, not judged:** the near span nailed into the pier beam at 0.3 m onto it, 0/5; both spans
-nailed, 4/5 at 0.3 m and 3/5 at 0.6 m.
+nailed, 4/5 at 0.3 m and 3/5 at 0.6 m; the pier beam nailed to the pier once, the spans 0.6 m onto
+its ends 4/5, 0.7 m 1/5.
 
-- **Two layouts, ruled:** the cantilevers (the designed lesson; they set the nail worst case) and the
-  lever, a span nailed into the pier beam so that the two balance on the pier with the span's far end
-  on its rim. Both fail without their nails. Closed: the three loose beams, and a pier beam nailed to
-  the pier (before the pier refused nails, one nail into it, with two loose spans resting on the pier
-  beam, carried the bucket 5/5).
-- **Mutations:** with the pier taking nails, the refusal test fails ("F to nail"); with the pier back
-  at 1.2 m, the stack crosses 4/5 at 0.6 and 0.7 m, and a lone span no longer tips the pier beam.
-- **Nails:** the worst case is unchanged, **46** of 160 (the gorge's cantilevers 6). The lever takes 3.
+- **Three layouts:** the cantilevers (the designed lesson; they set the nail worst case); the lever, a
+  span nailed into the pier beam so that the two balance on the pier with the span's far end on its
+  rim; and the pier beam nailed to the pier, the spans resting on its ends. Each fails without its
+  nails. Closed: the three loose beams.
+- **Mutations:** with the pier refusing nails again (`anchor: false`), the nail-holds test fails ("no
+  nail: can't nail into that"), and so does the one-nail row; with the pier back at 1.2 m, the stack crosses 4/5 at 0.6 and 0.7 m, and a lone span no longer tips the pier beam.
+- **Nails:** the worst case is unchanged, **46** of 160 (the gorge's cantilevers 6). The lever takes 3,
+  the pier beam nailed to the pier 1.
 
 ### A beaver alone at the gorge
 
