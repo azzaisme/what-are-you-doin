@@ -58,6 +58,8 @@ import type { NetTransport } from './net/transport.ts';
 import { PLAYTEST_STORAGE_KEY, PlaytestLog } from './playtest/telemetry.ts';
 import { FogDome } from './render/fog-dome.ts';
 import { NailMarkers } from './render/nail-markers.ts';
+import { installPlanarShadows } from './render/planar-shadows.ts';
+import type { PlanarShadowMode } from './render/planar-shadows.ts';
 import { ReferenceRenderer } from './render/reference.ts';
 import { MAX_VIEWS, QUALITY, createLabScene } from './render/scene.ts';
 import type { Quality } from './render/scene.ts';
@@ -181,6 +183,12 @@ function goToLevel(id: string, extra: Record<string, string> = {}): void {
 }
 const terrainHeight = level.terrainHeight;
 const scene = await createLabScene(canvas, initialQuality, level);
+installPlanarShadows(
+    scene.app,
+    scene.camera.camera!,
+    scene.sun.light!,
+    (params.get('planarShadows') ?? 'off') as PlanarShadowMode
+);
 const { app, camera } = scene;
 
 // ------------------------------------------------------------------------------------- voxel world
