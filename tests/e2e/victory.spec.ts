@@ -412,12 +412,18 @@ test('desktop play with the mouse captured: the card, not the settings menu, and
     const vw = page.viewportSize()!;
     await page.mouse.click(vw.width / 2, vw.height / 2);
     await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true);
+    // on the near bank, facing up it, away from the creek: W walks you over dry ground
+    await lab(page, (l) => l.setFirstPerson(1.2, 3, Math.PI, -0.1));
+    expect(await page.evaluate(() => !!document.pointerLockElement), 'still captured').toBe(true);
     expect(
         await lab(page, (l) => l.celebration().firstPersonSlot),
         'first person: your limbs only'
     ).toBeGreaterThanOrEqual(0);
     await lab(page, (l) => l.reachGoal());
+    // W held from the goal, inside the first second (a key after it would skip): the game has it
+    await page.keyboard.down('KeyW');
     await untilSince(page, 1.6);
+    expect((await motion(page, 1500)).moved, 'W held under the celebration: you walk').toBeGreaterThan(0.1);
     const orbit = await lab(page, (l) => ({
         c: l.celebration(),
         body: l.smoothParts('avatar-0'),
@@ -427,8 +433,7 @@ test('desktop play with the mouse captured: the card, not the settings menu, and
     expect(orbit.c.firstPersonSlot, 'the orbit: not first person').toBe(-1);
     expect(orbit.body, 'your beaver drawn whole: head, body and all').toBeGreaterThan(5);
     expect(orbit.limbs, 'not the first-person limbs').toBe(0);
-    // W held as the card comes
-    await page.keyboard.down('KeyW');
+    // W still held as the card comes
     await expect(page.locator('.victory')).toBeVisible({ timeout: 60_000 });
     await expect(page.locator('.settings-backdrop'), 'no settings menu over the card').toBeHidden();
     await expect(page.locator('.victory button').first()).toBeFocused();
