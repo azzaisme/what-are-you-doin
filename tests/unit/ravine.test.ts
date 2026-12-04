@@ -141,10 +141,7 @@ function carrySolo(s: LabSim, br: RavineBridge, v: Variant, pl: Player = new Pla
         }
         const a = along(u + 1, deckLineAt(s, br, u + 1) + v.across);
         pl.yaw = Math.atan2(-(a.x - s.player.x), -(a.z - s.player.z));
-        // (onto the near cantilever's back end at a walk at least: a beaver slower than that
-        // doesn't make the 0.17 m step up onto a beam, as forestry-followups' crossings; then the
-        // variation's own pace)
-        pl.step({ moveZ: u < NEAR_RIM - 1.8 ? Math.max(v.speed, 0.5) : v.speed });
+        pl.step({ moveZ: v.speed });
     }
     pl.step({}, 60);
     w.snaps = s.events.filter((e) => e.kind === 'rope' && e.text.startsWith('Snap')).length;
