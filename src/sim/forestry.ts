@@ -221,17 +221,20 @@ export class Forestry {
         const def = this.def;
         if (!def) return;
         const park = pose(0, -50, 0);
-        // pool bodies exist from the start, disabled: enabling one never reorders the world (a pooled
-        // piece the level has placed is the level's: left where it is)
+        // pool bodies exist from the start, disabled: enabling one never reorders the world. A pooled
+        // piece the level places (the Valley's ravine pile, #176) is the level's: made here all the
+        // same, in the pool's order (the world's bodies keep their order), but where the level
+        // puts it, and in the world
+        const placed = new Map(this.level.props.map((p) => [p.name, p.pose]));
         this.levelPieces.length = 0;
-        for (const ent of [...e.felled, ...e.short, ...e.sawn, ...e.beams]) {
-            if (pw.bodies.has(ent.id)) {
-                this.levelPieces.push(ent);
-                continue;
-            }
+        for (const ent of this.pooled()) {
             const b = propBody(ent.name)!;
-            pw.addDynamic(ent.id, b.shape, park, b.opts);
-            pw.setEnabled(ent.id, false);
+            const at = placed.get(ent.name);
+            pw.addDynamic(ent.id, b.shape, at ?? park, b.opts);
+            if (at) {
+                this.levelPieces.push(ent);
+                ent.visible = true;
+            } else pw.setEnabled(ent.id, false);
         }
         if (def.axe) {
             const b = propBody('axe')!;
@@ -610,6 +613,18 @@ export class Forestry {
             for (const t of this.trees) if (t.slot === k) t.slot = -1;
         }
         if (this.levelLogs.some((e) => e.id === id)) this.respawnAt.set(id, this.tick + WOOD.respawnTicks);
+    }
+
+    /** The pooled pieces (felled logs, short logs, sawn planks and beams), in the pool's order. */
+    pooled(): SimEntity[] {
+        const e = this.ents;
+        return [...e.felled, ...e.short, ...e.sawn, ...e.beams];
+    }
+
+    /** Whether entity `id` is a pooled piece: the forestry makes its body (build), not the level. */
+    owns(id: number): boolean {
+        // (no forestry in this level: nothing is pooled, the level makes what it places)
+        return !!this.def && this.pooled().some((x) => x.id === id);
     }
 
     /** A free sawn plank (or beam), placed and enabled; returns its entity or null. */

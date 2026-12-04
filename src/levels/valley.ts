@@ -391,13 +391,18 @@ interface Channel {
     lip?: number;
     /** The half-width scenery is scattered clear of (hw unless given). */
     clearHw?: number;
+    /**
+     * Scenery is kept clear of it after its random draws, not before (as the foot detours are): a
+     * channel added later moves no other tree or rock (the ravine, #176).
+     */
+    afterDraw?: boolean;
 }
 const CHANNELS: Channel[] = [
     { centre: creekU, hw: creekHW, bed: CREEK_BED_Y },
     { centre: ditchU, hw: () => DITCH.hw, bed: DITCH.bed, lip: DITCH.lip, clearHw: DITCH.clearHw },
     { centre: gorgeU, hw: () => GORGE.hw, bed: CREEK_BED_Y, clearHw: GORGE.clearHw },
     { centre: crevasseU, hw: () => CREVASSE.hw, bed: CREVASSE.bed, lip: CREVASSE.lip, clearHw: CREVASSE.clearHw },
-    { centre: ravineU, hw: () => RAVINE.hw, bed: RAVINE.bed, lip: RAVINE.lip }
+    { centre: ravineU, hw: () => RAVINE.hw, bed: RAVINE.bed, lip: RAVINE.lip, afterDraw: true }
 ];
 
 /** Distance (in u) from (u, t) to the nearest crossing's edge (negative inside it). */
@@ -406,10 +411,14 @@ function channelEdge(u: number, t: number): number {
     for (const c of CHANNELS) d = Math.min(d, Math.abs(u - c.centre(t)) - c.hw(t));
     return d;
 }
-/** channelEdge for scattering scenery: from each crossing's clearHw. */
-function scatterEdge(u: number, t: number): number {
+/**
+ * channelEdge for scattering scenery: from each crossing's clearHw (`late`: only the channels kept
+ * clear after the draws; else only the others).
+ */
+function scatterEdge(u: number, t: number, late = false): number {
     let d = Infinity;
-    for (const c of CHANNELS) d = Math.min(d, Math.abs(u - c.centre(t)) - (c.clearHw ?? c.hw(t)));
+    for (const c of CHANNELS)
+        if (!!c.afterDraw === late) d = Math.min(d, Math.abs(u - c.centre(t)) - (c.clearHw ?? c.hw(t)));
     return d;
 }
 
@@ -1157,10 +1166,11 @@ function valleyPieces(): StaticPiece[] {
     P.push(...signpost(192, -2.6, 6));
     P.push(...landmarkPieces());
     P.push(...detourPieces());
-    P.push(...ravinePieces());
     P.push(...icePieces());
     // ---- water tanks (Epic 7): where the spare buckets of the works and the summit road wait
     for (const b of valleyButts()) P.push(...b.pieces);
+    // (last: every static piece before it keeps its place in the world's order, #176)
+    P.push(...ravinePieces());
     return P;
 }
 
@@ -1515,8 +1525,10 @@ function scene(seed: number): Scene {
         const w = routeToWorld(u, t);
         if (!inBounds(w.x, w.z, 2)) return;
         const yaw = r() * Math.PI * 2;
-        // off the foot detours too (after the draw: every other tree stays where it was before them)
+        // off the foot detours too (after the draw: every other tree stays where it was before them),
+        // and the channels kept clear after the draws
         if (nearestPath(DETOUR_PATHS, u, t, 2.4 + s * 0.6)) return;
+        if (scatterEdge(u, t, true) < 1.4 + s * 0.5) return;
         trees.push({ x: w.x, z: w.z, scale: s, yaw, kind });
     };
     const across = (spread: number, min: number) => (r() < 0.5 ? -1 : 1) * (min + r() * spread);
@@ -1545,8 +1557,9 @@ function scene(seed: number): Scene {
             rz: s * (0.9 + r() * 0.3),
             yaw: r() * Math.PI
         };
-        // (the detours after the draw, as for the trees)
-        if (!nearestPath(DETOUR_PATHS, u, t, 2.4 + s * 1.5 * 0.6)) rocks.push(rock);
+        // (the detours and the late channels after the draw, as for the trees)
+        if (!nearestPath(DETOUR_PATHS, u, t, 2.4 + s * 1.5 * 0.6) && scatterEdge(u, t, true) >= 1.4 + s * 1.5 * 0.5)
+            rocks.push(rock);
     };
     for (const t of yardLayout(seed).rocks) {
         if (t.z < -4) continue;
@@ -1582,8 +1595,8 @@ function scene(seed: number): Scene {
         const w = routeToWorld(u, t);
         if (!inBounds(w.x, w.z, 1)) continue;
         const kind = r() < 0.3 ? 2 : 0;
-        // (the detours after the draw, as for the trees)
-        if (nearestPath(DETOUR_PATHS, u, t, 1.6)) continue;
+        // (the detours and the late channels after the draw, as for the trees)
+        if (nearestPath(DETOUR_PATHS, u, t, 1.6) || scatterEdge(u, t, true) < 0.6) continue;
         flowers.push([w.x, w.z, kind]);
     }
 

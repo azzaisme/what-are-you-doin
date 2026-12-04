@@ -5,7 +5,7 @@
  * rise of its feet in one tick (0.175 or 0.204 m as Epic 10 measured it, by which lip row the beam
  * pivots on), under the bucket's 0.26 m.
  *
- * By input, all of it: from the stage-5 start, beam-9 taken 1.0 m in from its road-side end,
+ * By input, all of it: from the stage-5 start (past the ravine, #176), beam-9 taken 1.0 m in from its road-side end,
  * turned up the road, carried along the crossing's line until its tip is 2.6 m past the near edge,
  * lowered to pitch -1.30 while held, nailed 3 times 0.5 to 0.68 m behind the edge (the first blow
  * lets go of it). Setup, and said so: the bucket set down full 1.1 m ahead of the beaver, once it
@@ -16,6 +16,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { BEAM_HALF } from '../../src/assets/props.ts';
 import {
     CREVASSE,
+    RAVINE,
     ROUTE_YAW,
     VALLEY_STAGES,
     roadT,
@@ -56,7 +57,10 @@ function buildAndWalk(du: number): Row {
     s.fpActive = true;
     s.progress.step = 5;
     const st = VALLEY_STAGES[5].start;
-    const sw = routeToWorld(routeU(st.x, st.z) + du, routeT(st.x, st.z));
+    // (past the ravine, #176: the stage now starts short of it, and its rope bridge is another
+    // row's; the builder starts on the road 3 m past its far rim)
+    const u0 = RAVINE.u + RAVINE.hw + 3 + du;
+    const sw = routeToWorld(u0, roadT(u0));
     s.placePlayer(sw.x, sw.z, st.yaw);
     const pl = new Player(s);
     pl.yaw = st.yaw;
