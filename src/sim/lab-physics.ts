@@ -16,7 +16,8 @@ import {
     LOG_RADIUS,
     LONG_PLANK_LENGTH,
     PLANK_HALF,
-    PLANK_LENGTH
+    PLANK_LENGTH,
+    SKID_HALF
 } from '../assets/props.ts';
 import { BARRIER_HALF, BARRIER_HAND_SPEED } from '../assets/road-closure.ts';
 import { OAK, PINE_TIERS, PINE_TRUNK_HEIGHT, ROCK_CENTRE_LIFT, oakCrown, pineTrunkRadius } from '../levels/common.ts';
@@ -84,6 +85,8 @@ function plankBody(length: number): { shape: ShapeSpec; opts: BodyOptions } {
 const PLANK = plankBody(PLANK_LENGTH);
 /** The tutorial's long plank (3.8 m, 38 kg). */
 const LONG_PLANK = plankBody(LONG_PLANK_LENGTH);
+/** The skid's wood (kg/m^3): 130 kg for its 0.46 m^3. */
+const SKID_DENSITY = 130 / (8 * SKID_HALF.x * SKID_HALF.y * SKID_HALF.z);
 
 /**
  * Collision shape and material for a prop entity, by name (the entity catalogue's naming):
@@ -126,6 +129,12 @@ export function addDolly(pw: PhysicsWorld, id: number, at: Pose): PhysBody {
 export function propBody(name: string): { shape: ShapeSpec; opts: BodyOptions } | null {
     if (name === 'plank' || name === 'held-plank' || name.startsWith('extra-plank')) return PLANK;
     if (name === 'long-plank') return LONG_PLANK;
+    if (name === 'skid')
+        // the works' loading skid (#86): about 130 kg, far more than one grip drags (the winch hauls it)
+        return {
+            shape: { type: 'box', hx: SKID_HALF.x, hy: SKID_HALF.y, hz: SKID_HALF.z },
+            opts: { density: SKID_DENSITY, friction: 0.8, restitution: 0.02, angularDamping: 0.3 }
+        };
     if (name.startsWith('beam'))
         return {
             shape: { type: 'box', hx: BEAM_HALF.x, hy: BEAM_HALF.y, hz: BEAM_HALF.z },
@@ -320,14 +329,15 @@ export function buildLabPhysics(level: LevelDef): PhysicsWorld {
                       ? { x: h, y: 0, z: 0, w: h }
                       : { x: 0, y: 0, z: 0, w: 1 };
             d.setRotation(quatMul(p.pose.q, axisRot));
-            pw.addStatic(d.setTranslation(p.pose.p.x, p.pose.p.y, p.pose.p.z).setFriction(0.8));
+            pw.addStatic(d.setTranslation(p.pose.p.x, p.pose.p.y, p.pose.p.z).setFriction(0.8), p.anchor !== false);
             continue;
         }
         const c = pw.addStatic(
             d
                 .setTranslation(p.pose.p.x, p.pose.p.y, p.pose.p.z)
                 .setRotation({ ...p.pose.q })
-                .setFriction(0.8)
+                .setFriction(0.8),
+            p.anchor !== false
         );
         // a foot detour's stepping piece (#87): the sim asks what is under a beaver's footprint
         if (p.detour) pw.detourColliders.set(c.handle, p.detour);

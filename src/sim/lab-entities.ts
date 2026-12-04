@@ -23,6 +23,7 @@ import {
     cubeAsset,
     logAsset,
     plankAsset,
+    skidAsset,
     sphereAsset,
     windsockAsset
 } from '../assets/props.ts';
@@ -176,6 +177,8 @@ export function createLabEntities(): LabEntities {
     for (let n = 0; n < EXTRA_CRATES; n++) extras.push(add(360 + n, `crate-${n}`, cubeAsset(0.5, M.Timber), 1));
     // the tutorial's long plank (only the tutorial places it)
     extras.push(add(370, 'long-plank', plankAsset('long-plank', LONG_PLANK_LENGTH), 1));
+    // the works' loading skid (#86: only the Valley places it, for its works winch)
+    extras.push(add(371, 'skid', skidAsset(), 1));
     const windsock = add(950, 'windsock', windsockAsset(), 2);
     const markers: SimEntity[] = [];
     for (let n = 0; n < STAND_TREES; n++) markers.push(add(400 + n, `tree-${n}`, standMarkerAsset(), 4));

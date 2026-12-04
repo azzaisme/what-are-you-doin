@@ -33,6 +33,40 @@ export interface WinchSpot {
     y: number;
     /** The crank's side: the winch faces this way (rad, like a player's yaw). */
     yaw: number;
+    /**
+     * The drum's height above the ground (m; default WINCH.drumHeight): the works' hoist frame (#86)
+     * holds its drum up over the wall's lip, so the rope lifts what it hauls up the wall's face.
+     */
+    drumHeight?: number;
+    /**
+     * Where its hook lies at the start (world; default: on the drum). The works hoist's hook starts
+     * lowered into the lower yard (#86, the owner's pace ruling): a beaver below takes it there.
+     */
+    hookRest?: Vec3;
+    /** How fast cranking winds the rope in (m/s; default WINCH.windSpeed): the works hoist's is faster. */
+    windSpeed?: number;
+    /**
+     * Its stop (m): the rope winds in no shorter than this (default: to the drum). The works hoist's
+     * stops with the hauled skid's end just over the wall's lip, however fast it is cranked (#86).
+     */
+    minLength?: number;
+}
+
+/** How far in from the skid's very end its hook goes (m). */
+export const SKID_HOOK_IN = 0.2;
+
+/**
+ * The hook point on a long piece hooked by its end (the works' skid, #86): wherever the view meets it,
+ * the hook goes in at the nearer end (`half` out along its length, x), on the face the view met, in
+ * the middle across. Hooked in the middle, the hauled skid would lean steeper than a beaver climbs.
+ */
+export function endHookPoint(local: Vec3, half: number): Vec3 {
+    return { x: local.x < 0 ? -half : half, y: local.y, z: 0 };
+}
+
+/** A winch's drum height above its ground (m). */
+export function drumHeightOf(s: WinchSpot): number {
+    return s.drumHeight ?? WINCH.drumHeight;
 }
 
 export const WINCH = {
@@ -78,6 +112,8 @@ export interface WinchRopeView {
     body: number;
     local: Vec3;
     player: number;
+    /** The hook lying where it rests at the start (WinchSpot.hookRest). */
+    rest?: boolean;
 }
 
 export class Winch {
@@ -91,19 +127,41 @@ export class Winch {
     /** The player cranking (-1: nobody). */
     private cranker = -1;
     private stalled = 0;
-    /** What the hook may go into (the bucket is not: it crosses only over what is built, #132). */
-    private readonly hookable: (id: number) => boolean;
+    /** The hook lies at its rest (WinchSpot.hookRest), lowered, until a beaver takes it. */
+    private resting: boolean;
+    /**
+     * Where the hook goes into body `id`, given where the view met it (its frame): null, it won't go in
+     * (the bucket: it crosses only over what is built, #132); or a point of the body's own (the skid's
+     * ends, #86); by default where the view met it.
+     */
+    private readonly hookAt: (id: number, local: Vec3) => Vec3 | null;
 
-    constructor(pw: PhysicsWorld, ropes: RopeSystem, spot: WinchSpot, hookable: (id: number) => boolean = () => true) {
+    constructor(
+        pw: PhysicsWorld,
+        ropes: RopeSystem,
+        spot: WinchSpot,
+        hookAt: (id: number, local: Vec3) => Vec3 | null = (_id, local) => local
+    ) {
         this.pw = pw;
         this.ropes = ropes;
         this.spot = spot;
-        this.hookable = hookable;
+        this.hookAt = hookAt;
+        this.resting = !!spot.hookRest;
+    }
+
+    /** Is the hook lying at its rest, not yet taken? */
+    get atRest(): boolean {
+        return this.resting;
+    }
+
+    /** Is a player's view on the resting hook (close enough, aimed at it)? */
+    looksAtHook(eye: Vec3, yaw: number, pitch: number): boolean {
+        return !!this.spot.hookRest && this.resting && looksAtPoint(this.spot.hookRest, eye, yaw, pitch);
     }
 
     /** The drum's centre (world): where the rope leaves the winch. */
     get drum(): Vec3 {
-        return { x: this.spot.x, y: this.spot.y + WINCH.drumHeight, z: this.spot.z };
+        return { x: this.spot.x, y: this.spot.y + drumHeightOf(this.spot), z: this.spot.z };
     }
 
     get hooked(): number {
@@ -124,6 +182,11 @@ export class Winch {
         return this.ropeId >= 0 ? this.ropes.tension(this.ropeId) : 0;
     }
 
+    /** Is the rope wound in to the winch's stop (WinchSpot.minLength)? */
+    get atStop(): boolean {
+        return this.ropeId >= 0 && this.length <= (this.spot.minLength ?? 0) + 1e-9;
+    }
+
     /** Its unstretched length now (m; 0 when not hooked). */
     get length(): number {
         return this.ropeId >= 0 ? (this.ropes.get(this.ropeId)?.length ?? 0) : 0;
@@ -131,17 +194,7 @@ export class Winch {
 
     /** Is a player's view on the winch (close enough, aimed at the drum)? */
     looksAt(eye: Vec3, yaw: number, pitch: number): boolean {
-        const d = this.drum;
-        const dx = d.x - eye.x;
-        const dy = d.y - eye.y;
-        const dz = d.z - eye.z;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist > WINCH.reach) return false;
-        const v = viewDir(yaw, pitch, { x: 0, y: 0, z: 0 });
-        const along = dx * v.x + dy * v.y + dz * v.z;
-        if (along <= 0) return false;
-        const off = Math.hypot(dx - v.x * along, dy - v.y * along, dz - v.z * along);
-        return off <= WINCH.aim;
+        return looksAtPoint(this.drum, eye, yaw, pitch);
     }
 
     /**
@@ -149,16 +202,28 @@ export class Winch {
      * (otherwise it goes on to the rest of the grab: picking things up, the sawmill, the ute...).
      */
     grab(i: number, eye: Vec3, yaw: number, pitch: number, held: number, out: WinchEvent[]): boolean {
+        // the lowered hook, lying at its rest: a beaver with empty hands takes it there
+        if (this.carrier < 0 && held < 0 && this.looksAtHook(eye, yaw, pitch)) {
+            this.resting = false;
+            this.carrier = i;
+            out.push({ kind: 'take', player: i });
+            return true;
+        }
         // carrying the hook: it goes into the piece you look at
         if (this.carrier === i) {
             const hit = this.pw.viewHit(eye, yaw, pitch, i);
-            if (!hit || !this.hookable(hit.pb.id)) return true; // (nothing it can go into: you keep the hook)
+            if (!hit) return true; // (nothing it can go into: you keep the hook)
             const b = hit.pb.body;
             const t = b.translation();
             const q = b.rotation();
-            const local = inverseRotate(q, hit.point.x - t.x, hit.point.y - t.y, hit.point.z - t.z);
+            const local = this.hookAt(
+                hit.pb.id,
+                inverseRotate(q, hit.point.x - t.x, hit.point.y - t.y, hit.point.z - t.z)
+            );
+            if (!local) return true;
+            const at = inverseRotate({ x: -q.x, y: -q.y, z: -q.z, w: q.w }, local.x, local.y, local.z);
             const d = this.drum;
-            const span = Math.hypot(hit.point.x - d.x, hit.point.y - d.y, hit.point.z - d.z);
+            const span = Math.hypot(t.x + at.x - d.x, t.y + at.y - d.y, t.z + at.z - d.z);
             const id = this.ropes.tie(hit.pb.id, local, GROUND, d, span + WINCH.slack, WINCH_ROPE);
             if (id < 0) return true;
             this.ropeId = id;
@@ -175,7 +240,7 @@ export class Winch {
             this.cranker = i;
             this.stalled = 0;
             out.push({ kind: 'crank', player: i });
-        } else if (this.carrier < 0) {
+        } else if (this.carrier < 0 && !this.resting) {
             this.ropeId = -1;
             this.carrier = i;
             out.push({ kind: 'take', player: i });
@@ -234,9 +299,15 @@ export class Winch {
             if (this.stalled++ % WINCH.clickTicks === 0) out.push({ kind: 'click', player: this.cranker });
             return;
         }
-        this.stalled = 0;
         const r = this.ropes.get(this.ropeId)!;
-        this.ropes.setLength(this.ropeId, r.length - WINCH.windSpeed * SIM_DT);
+        const stop = this.spot.minLength ?? 0;
+        if (r.length <= stop) {
+            // at its stop: the crank turns no further (the ratchet clicks)
+            if (this.stalled++ % WINCH.clickTicks === 0) out.push({ kind: 'click', player: this.cranker });
+            return;
+        }
+        this.stalled = 0;
+        this.ropes.setLength(this.ropeId, Math.max(stop, r.length - (this.spot.windSpeed ?? WINCH.windSpeed) * SIM_DT));
     }
 
     /** The rope as it is now, for drawing it; null: wound on the drum. */
@@ -244,25 +315,32 @@ export class Winch {
         const r = this.ropeId >= 0 ? this.ropes.get(this.ropeId) : undefined;
         if (r) return { from: this.drum, body: r.a, local: { ...r.la }, player: -1 };
         if (this.carrier >= 0) return { from: this.drum, body: -1, local: { x: 0, y: 0, z: 0 }, player: this.carrier };
+        if (this.resting && this.spot.hookRest)
+            return { from: this.drum, body: -1, local: { ...this.spot.hookRest }, player: -1, rest: true };
         return null;
     }
+}
 
-    /** Lets go of everything (a level reset). */
-    reset(): void {
-        if (this.ropeId >= 0) this.ropes.cut(this.ropeId);
-        this.ropeId = -1;
-        this.carrier = -1;
-        this.cranker = -1;
-    }
+/** Is `p` within a winch's reach of `eye`, and the view aimed at it (within WINCH.aim)? */
+function looksAtPoint(p: Vec3, eye: Vec3, yaw: number, pitch: number): boolean {
+    const dx = p.x - eye.x;
+    const dy = p.y - eye.y;
+    const dz = p.z - eye.z;
+    if (Math.hypot(dx, dy, dz) > WINCH.reach) return false;
+    const v = viewDir(yaw, pitch, { x: 0, y: 0, z: 0 });
+    const along = dx * v.x + dy * v.y + dz * v.z;
+    if (along <= 0) return false;
+    return Math.hypot(dx - v.x * along, dy - v.y * along, dz - v.z * along) <= WINCH.aim;
 }
 
 /**
  * The rope on the wire (and for the host's own drawing), by entity index: [] wound on the drum;
  * [1, slot] the hook in that player's hand; [2, index, x, y, z] hooked into entity `index` at a
- * point of its frame (cm). Sent only when it changes (the presence keeps the last value).
+ * point of its frame (cm); [3] the hook lying at its rest (the level's WinchSpot.hookRest, #86). Sent only when it changes (the presence keeps the last value).
  */
 export function encodeWinchRope(v: WinchRopeView | null, indexOf: (id: number) => number): number[] {
     if (!v) return [];
+    if (v.rest) return [3];
     if (v.body < 0) return [1, v.player];
     const k = indexOf(v.body);
     if (k < 0) return [];
@@ -270,12 +348,13 @@ export function encodeWinchRope(v: WinchRopeView | null, indexOf: (id: number) =
     return [2, k, cm(v.local.x), cm(v.local.y), cm(v.local.z)];
 }
 
-export type WinchRopeEnd = { hand: number } | { index: number; local: Vec3 };
+export type WinchRopeEnd = { hand: number } | { index: number; local: Vec3 } | { rest: true };
 
 /** A rope off the wire, checked (null: on the drum, or not a rope). */
 export function decodeWinchRope(a: unknown, entityCount: number, players: number): WinchRopeEnd | null {
     if (!Array.isArray(a) || !a.every((x) => typeof x === 'number' && Number.isFinite(x))) return null;
     const n = a as number[];
+    if (n[0] === 3 && n.length === 1) return { rest: true };
     if (n[0] === 1 && n.length === 2 && Number.isInteger(n[1]) && n[1] >= 0 && n[1] < players) return { hand: n[1] };
     if (n[0] === 2 && n.length === 5 && Number.isInteger(n[1]) && n[1] >= 0 && n[1] < entityCount) {
         const ok = n.slice(2).every((c) => Math.abs(c) <= 1000);

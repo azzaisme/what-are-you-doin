@@ -51,6 +51,24 @@ export function plankAsset(name = 'plank', length = PLANK_LENGTH): VoxelAsset {
     return rigid(name, [{ name: 'plank', volume: v, priority: 1, refColor: 0xc48d55 }]);
 }
 
+/**
+ * The works' loading skid (Epic 9, #86): a heavy timber ramp, 3.2 x 1.2 m and 0.12 m thick, five
+ * boards on cross battens, long axis X. Too heavy for one grip to drag: the works winch hauls it up
+ * against the retaining wall, where it leans as a ramp.
+ */
+export const SKID_HALF = { x: 1.6, y: 0.06, z: 0.6 } as const;
+export function skidAsset(name = 'skid'): VoxelAsset {
+    const g = grain(M.Timber, 'x', 0.12, 7);
+    const v = box(SKID_HALF.x, SKID_HALF.y, SKID_HALF.z, (x, y, z) => {
+        // cross battens every 0.8 m, in the end-grain colour; the gaps between the boards darker
+        if (Math.abs(((x + SKID_HALF.x) % 0.8) - 0.4) > 0.34) return voxel(M.TimberEnd, latticeShade(x, y, z, 0.1, 4));
+        if (Math.abs(((z + SKID_HALF.z) % 0.24) - 0.12) > 0.108)
+            return voxel(M.TimberEnd, latticeShade(x, y, z, 0.1, 5));
+        return g(x, y, z);
+    });
+    return rigid(name, [{ name: 'skid', volume: v, priority: 1, refColor: 0xa8743f }]);
+}
+
 /** 3.2 x 0.2 x 0.15 m beam (long enough to span the timber yard's 2.7 m creek gap), long axis X. */
 export const BEAM_HALF = { x: 1.6, y: 0.1, z: 0.075 };
 export function beamAsset(name = 'beam'): VoxelAsset {
