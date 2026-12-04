@@ -1206,6 +1206,25 @@ export class VoxelService {
         return unit;
     }
 
+    /** Per dynamic region (its unit's key), the objects with cells in it (tests: what a unit holds). */
+    regionOwners(): Record<number, number[]> {
+        const sets = new Map<number, Set<number>>();
+        for (const [id, objs] of this.world.objectsByChunk()) {
+            const c = this.world.chunks[id];
+            const key = regionKey(
+                Math.floor((c.cx * CHUNK_SIZE) / DYNAMIC_REGION),
+                Math.floor((c.cy * CHUNK_SIZE) / DYNAMIC_REGION),
+                Math.floor((c.cz * CHUNK_SIZE) / DYNAMIC_REGION)
+            );
+            let s = sets.get(key);
+            if (!s) sets.set(key, (s = new Set()));
+            for (const o of objs) s.add(o);
+        }
+        const out: Record<number, number[]> = {};
+        for (const [key, s] of sets) out[key] = [...s].sort((a, b) => a - b);
+        return out;
+    }
+
     /** The mesh in `out` as a standalone, transferable unit. */
     private packUnit(
         key: number,

@@ -290,6 +290,11 @@ export class VoxelRenderer {
         mi.visible = true;
     }
 
+    /** Keys of the dynamic units (tests). */
+    dynamicKeys(): number[] {
+        return [...this.dynUnits.keys()];
+    }
+
     /** The particle unit (#161), if it is drawing: its triangles and its box's size (m). */
     particleUnit(): { triangles: number; size: [number, number, number] } | null {
         const u = this.dynUnits.get(PARTICLE_UNIT_KEY);

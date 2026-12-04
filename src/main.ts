@@ -113,6 +113,7 @@ import {
 import { pose, quatFromYawPitchRoll, quatRotate, vec3 } from './voxels/math.ts';
 import { SAMPLING_POLICIES } from './voxels/rasterizer.ts';
 import type { SamplingPolicy } from './voxels/rasterizer.ts';
+import { PARTICLE_OBJECT_ID, PARTICLE_UNIT_KEY } from './workers/protocol.ts';
 import type { FromSmoothWorker, ToSmoothWorker } from './workers/smooth-worker.ts';
 
 import './style.css';
@@ -2901,6 +2902,25 @@ window.__riverLab = {
         };
     },
     dynamicHash: () => pipeline.query<number>('hash'),
+    /**
+     * Every dynamic unit on every lattice, with the names of the objects it holds cells of
+     * ('particles' for the particle cells; none for an emptied unit waiting to be freed).
+     */
+    dynamicUnitOwners: async () => {
+        const owners = await pipeline.query<Record<number, number[]>[]>('owners');
+        const names = new Map<number, string>(sim.entities.map((e) => [e.id, e.name]));
+        names.set(PARTICLE_OBJECT_ID, 'particles');
+        return pipeline.renderers.flatMap((r, i) =>
+            r.dynamicKeys().map((key) => ({
+                cm: Math.round(r.cellSize * 1000) / 10,
+                key,
+                owners:
+                    key === PARTICLE_UNIT_KEY
+                        ? ['particles']
+                        : (owners[i][key] ?? []).map((id) => names.get(id) ?? String(id))
+            }))
+        );
+    },
     /** Per object name: cells an object on another lattice takes from it (lattice priority, #107). */
     latticeHidden: async () => {
         const by = await pipeline.query<Record<number, number>>('lattice');

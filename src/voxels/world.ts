@@ -805,6 +805,21 @@ export class VoxelWorld {
     }
 
     /** Per object id: the cells a mask (another lattice's object) currently takes from it. */
+    /** The objects (masks left out) with cells in each chunk, by chunk id (tests). */
+    objectsByChunk(): Map<number, Set<number>> {
+        const out = new Map<number, Set<number>>();
+        for (const e of this.order) {
+            if (e.mask) continue;
+            for (const key of e.cells.keys()) {
+                const id = key >>> 12;
+                let s = out.get(id);
+                if (!s) out.set(id, (s = new Set()));
+                s.add(e.id);
+            }
+        }
+        return out;
+    }
+
     latticeHiddenByObject(): Map<number, number> {
         const out = new Map<number, number>();
         for (const key of this.latticeHiddenCells)
