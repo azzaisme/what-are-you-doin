@@ -20,8 +20,9 @@ export function hookDolly(sim: LabSim, w: Winch = sim.winch!): number[] {
         yaw: Math.atan2(-(at.x - eye.x), -(at.z - eye.z)),
         pitch: Math.atan2(at.y - eye.y, Math.hypot(at.x - eye.x, at.z - eye.z))
     });
-    // at the drum, empty-handed: take the hook
-    const d = w.drum;
+    // at the drum, empty-handed: take the hook (or where it lies lowered, a winch that keeps it there
+    // at the start: the works hoist, #86)
+    const d = w.spot.hookRest && w.atRest ? w.spot.hookRest : w.drum;
     const atDrum = { x: d.x + 1, y: d.y + 0.3, z: d.z };
     const a = look(atDrum, d);
     expect(w.grab(0, atDrum, a.yaw, a.pitch, -1, out)).toBe(true);
