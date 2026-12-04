@@ -615,7 +615,11 @@ export class StressMeter {
                 }
                 if (ahead <= MIN_REACH && behind > MIN_REACH) far = behind;
             }
-            if (far > 0) reach = Math.min(NAIL.faceReach, far);
+            // (a longer lever only, never a shorter one: the case is a lever too short on the wrong
+            // side. Shortened to a contact behind the nails, a crevasse lap pressed only at its end, a
+            // V between a cantilever tipped down and a span rising off it, read 0.12 m for 0.56 and
+            // tore under its builder as it was nailed: prying.test.ts, #184)
+            if (far > 0) reach = Math.max(reach, Math.min(NAIL.faceReach, far));
         }
         let pull: number;
         let moment: number;
