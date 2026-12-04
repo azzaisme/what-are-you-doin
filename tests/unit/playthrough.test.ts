@@ -45,7 +45,7 @@ import { WATER } from '../../src/sim/water.ts';
 import { pose } from '../../src/voxels/math.ts';
 
 import { Player } from './play.ts';
-import { gapsAt, layBeam, ut, walkUpRoad } from './valley-play.ts';
+import { CULVERT, bridge, gapsAt, layBeam, ut, walkUpRoad } from './valley-play.ts';
 import type { LaidBeam } from './valley-play.ts';
 
 beforeAll(() => initPhysics());
@@ -280,12 +280,15 @@ describe('release playthroughs, solo, by input', () => {
             cu: number,
             names: string[],
             gaps = gapsAt(cu),
-            lanes = [roadT(cu) - 0.12, roadT(cu) + 0.12]
+            lanes = [roadT(cu) - 0.12, roadT(cu) + 0.12],
+            /** What each beam must bear across, where that isn't the gap itself (the culvert's seat faces). */
+            spans = gaps
         ) => {
             const laid: LaidBeam[] = [];
             let n = 0;
-            for (const g of gaps)
+            for (const [gi, g] of gaps.entries())
                 for (const [i, lane] of lanes.entries()) {
+                    const span = spans[gi];
                     // the second beam beside the first as it lies (on top of it, it slides off)
                     const t = i === 0 ? lane : laid[laid.length - 1].t + (lanes[1] - lanes[0]);
                     // (set down and taken again before the first rim: the second span's are carried over the first)
@@ -294,8 +297,8 @@ describe('release playthroughs, solo, by input', () => {
                     built.push(b.line);
                     laid.push(b);
                     // the beam is 3.2 m: its middle within (3.2 - gap) / 2 of the gap's, less 0.15 m on each rim
-                    const slack = (2 * BEAM_HALF.x - (g[1] - g[0])) / 2 - 0.15;
-                    expect(Math.abs(b.u - (g[0] + g[1]) / 2), `${b.line}: spans the gap`).toBeLessThan(slack);
+                    const slack = (2 * BEAM_HALF.x - (span[1] - span[0])) / 2 - 0.15;
+                    expect(Math.abs(b.u - (span[0] + span[1]) / 2), `${b.line}: spans the gap`).toBeLessThan(slack);
                     expect(Math.abs(b.t - t), `${b.line}: in its lane`).toBeLessThan(0.2);
                     expect(b.skew, `${b.line}: square with the road`).toBeLessThan(0.1);
                 }
@@ -350,8 +353,13 @@ describe('release playthroughs, solo, by input', () => {
             p.walkTo(past.x, past.z, 0.3, 600, 0.5);
         };
         /** Walks up the road holding the bucket, over a crossing (`cu`) straight along the bridge. */
-        const walkRoad = (to: number, cu = NaN, mid = roadT(cu)) => {
-            const lane = (u: number) => (Math.abs(u - cu) < 6 ? mid : roadT(u));
+        const walkRoad = (to: number, cu = NaN, mid = roadT(cu), half = 6) => {
+            // the bridge's line within `half` of the crossing, easing back to the road's over the next 4 m
+            // (a step from one to the other is a sharp turn, and the bucket swings out over its rim)
+            const lane = (u: number) => {
+                const k = Math.max(0, Math.min(1, (Math.abs(u - cu) - half) / 4));
+                return Number.isNaN(cu) ? roadT(u) : mid + (roadT(u) - mid) * k;
+            };
             const n = walkUpRoad(p, to, lane, { moveZ: 0.6 });
             expect(
                 n,
@@ -422,17 +430,27 @@ describe('release playthroughs, solo, by input', () => {
         setDown();
         done(1);
 
-        // 2 Forest Road: two long beams from the log dump over the culvert
-        const culvertLane = build(DITCH.u, ['beam-2', 'beam-3']);
+        // 2 Forest Road: two long beams from the log dump over the culvert, side by side on its old
+        // right-hand headwalls (D1: on the road the culvert is wider than a beam)
+        const cl = CULVERT.lane(CULVERT.mid);
+        const culvertLane = build(
+            DITCH.u,
+            ['beam-2', 'beam-3'],
+            [[CULVERT.gap[0], CULVERT.gap[1]]],
+            [cl - 0.11, cl + 0.11],
+            [[CULVERT.seats.near, CULVERT.seats.far]]
+        );
         pickUp();
-        walkRoad(CHECKPOINTS[2].u, DITCH.u, culvertLane);
+        walkRoad(CHECKPOINTS[2].u, DITCH.u, culvertLane, 4);
         setDown();
         done(2);
 
-        // 3 the Gorge: two beams to the pier, two more from the pier on
-        const gorgeLane = build(GORGE.u, ['beam-5', 'beam-6', 'beam-7', 'beam-8']);
+        // 3 the Gorge: TODO(#105a PR2) by input once Epic 5's gorge change is in epics-part-3 (a nailed
+        // cantilever from each rim to a beam on the pier, or the lever). Until then (dev only) D2's
+        // gorge is placed as foot-crossings.test builds it.
+        bridge(s, GORGE.u, ['beam-5', 'beam-6', 'beam-7']);
         pickUp();
-        walkRoad(CHECKPOINTS[3].u, GORGE.u, gorgeLane);
+        walkRoad(CHECKPOINTS[3].u, GORGE.u, 0);
         setDown();
         done(3);
 
