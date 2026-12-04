@@ -467,7 +467,7 @@ bucket. The creek is unchanged: it is the Timber Yard's loose-beam lesson, and t
 | gorge    | cantilevers loose                         | 0/5                              |
 | gorge    | loose beams rim to pier (the old way)     | 0/5                              |
 
-- **Deflection:** a beaver with the bucket 1.9 m out on the gorge's 2.4 m cantilever: down 6.4 mm, it
+- **Deflection:** a beaver with the bucket 1.9 m out on the gorge's 2.4 m cantilever: down 6.1 mm, it
   holds. The nails must go at the back end: 3 nails just behind the edge let it go.
 - **Building the gorge alone (no bucket), 5/5 each:**
     - rim → pier by a sprint jump;
@@ -476,12 +476,49 @@ bucket. The creek is unchanged: it is the Timber Yard's loose-beam lesson, and t
 - **A beaver who falls into the crevasse** comes back by the checkpoint path, at its last safe footing
   behind the rim. The bucket's recovery is #154's.
 
+### A free cantilever sleeps (found by #89's awake guard, on e79c3c8)
+
+The guard (a late Valley run, bridges built, 60 s) read 3.94 awake bodies on average against its 1.5.
+Two causes, each fixed in its own commit:
+
+- **The crevasse's cantilevers never slept** (`stress.ts`). Each time one fell asleep, Rapier zeroed
+  its velocity (about 3.5 mm/s), and the stress meter read that change as a load: 7.7 N on the
+  36.5 kg beam, over the 2 % steadiness margin. So it was marked unsettled, woken, and so on, every
+  half second. Now a connection whose pieces all fell asleep in the step takes no new reading: they
+  keep what they last carried, as they do in every step they sleep through, and what next loads them
+  wakes them first.
+    - A lone cantilever is asleep 2.95 s after its prop comes away, the meeting pair 2.32 s. Neither
+      wakes in the next 10 s.
+    - Real loads wake it: a beaver walking on (by input) on the tick of the first touch, the bucket
+      dropped on on the tick it lands, a plank knocked into its side 1 tick after.
+    - Every other row is unchanged, old code against new on the same tree: creep, breaking, joints,
+      joints-sleep, bridge-gate (#151) and the D1 and D2 rows. The one number that moved: the gorge
+      cantilever's deflection, 6.4 to 6.1 mm.
+    - A bridge asleep before the load: bridge-gate's new row (proper and underbuilt left until every
+      nailed piece sleeps, then the loaded ute) gives the same results as before: proper across at
+      peak 0.04; underbuilt creak@385, break@484, break@486, in the creek. joints-sleep's log dropped
+      on a sleeping bridge is unchanged too (peak 0.130).
+    - Without the change, the cantilever tests fail and the guard reads 1.94.
+    - Making the moment's margin scale with the piece's length was tried first; it isn't needed (the
+      tests pass without it), and it would loosen every joint's steadiness, so it was left out.
+- **The gorge's beam pile rocked** (level). Laid on the hillside, three of its four beams rocked on
+  the terrain's 0.2 m collision cells (0.3 rad/s) and crept 2.6 cm in 20 s, the whole run, in every
+  game (before #54 too: beam-8, left there, was the guard's 1.00). It now rests on two timber
+  bearers, one under each end, level: the beams are asleep from 0.53 s and don't move. The pile is
+  where it was, its beams 1 cm higher.
+
+With both, the guard reads 0.00.
+
 ### Nails
 
 The required worst case is **46** of the level's 160 (#164): the culvert's nailed deck 34, the
 crevasse 6, the gorge 6. The culvert's loose 15-plank deck takes 8 instead.
 
 ### Tests changed for the new widths (no assert loosened; each new number measured)
+
+- **`valley-awake-guard`** (#89): the gorge takes three names (a beam on the pier, two cantilevers),
+  not four. A new row: the gorge's pile asleep within 1 s at the start, and no creep in 20 s.
+- **`friction-optin`:** 0.8 +2, the pile's bearers.
 
 - **`valley.test`:** a beam now spans only the culvert's headwalls. Over the gorge's spans and the
   crevasse, a beam laid centred falls in.
