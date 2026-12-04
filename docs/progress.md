@@ -185,9 +185,13 @@ top while it walks on over the edge.
 
 - **The limits:** `CHARACTER.stepHeight` 0.32 m empty-handed, `CHARACTER.stepHeightBucket` 0.26 m
   with the bucket (LabSim passes it), at every walking speed from a quarter of a walk up.
-- **Rapier's autostep stays on**, set each tick to the tick's limit: without it, the controller
-  stops dead against a dynamic body met at a slant (the ute, a staked log) instead of sliding
-  along it.
+- **Rapier's autostep stays on**, set each tick to the tick's limit (with the bucket, 0.07 m under
+  it): without it, the controller stops dead against a dynamic body met at a slant (the ute, a
+  staked log) instead of sliding along it.
+- **A step taken away while it is stepped onto** (gone, or moved 5 cm) ends the step: the beaver
+  comes down at once (it had hung 0.17 m up for 42 ticks). Its feet go up no higher than the sweep
+  up cleared (a low roof). "Nailed" timber is any in at least one joint: two beams nailed only to
+  each other are footing, as a span nailed into a pier beam is.
 - **Rules from the suite:** no step-up below a quarter of a walk (a beaver shuffling into place to
   nail popped onto a loose plank's 3 cm edge and down 220 times, and the yard gate's beam was nailed
   with a 5.5 cm gap); no ground snap while the feet are held at a step's top (they sank 4.8 cm); and
@@ -196,17 +200,19 @@ top while it walks on over the edge.
 
 **The highest step walked up** (`step-up.test.ts`, a floor built 5 m over the yard):
 
-|                         | before          | now                                             |
-| ----------------------- | --------------- | ----------------------------------------------- |
-| empty-handed, moveZ 0.3 | none (not 0.10) | **0.32**                                        |
-| empty-handed, sprinting | 0.39            | 0.39 (reported)                                 |
-| the bucket, moveZ 0.5   | 0.16            | **0.26**                                        |
-| the bucket, moveZ 1.0   | 0.24            | **0.26**                                        |
-| the bucket, sprinting   | 0.39            | 0.33 (reported; never the works' 0.45 m risers) |
+|                         | before          | now                     |
+| ----------------------- | --------------- | ----------------------- |
+| empty-handed, moveZ 0.3 | none (not 0.10) | **0.32**                |
+| empty-handed, sprinting | 0.39            | 0.39 (reported)         |
+| the bucket, moveZ 0.5   | 0.16            | **0.26**                |
+| the bucket, moveZ 1.0   | 0.24            | **0.26**                |
+| the bucket, sprinting   | 0.39            | **0.26** (0.27 refused) |
 
-Rapier's autostep under the limit instead (measured, not taken): 0.07 m under, the sprint stays at
-the limit (the bucket 0.26, empty-handed 0.32) but the forestry gate's and the solo stringer's runs
-changed; 0.12 under, the joints and yard counterplay tests did.
+Rapier's autostep at the bucket's limit itself let a sprint carry it up 0.33 m, onto a beam's end
+over the road by the gorge's cap (0.317 m), which the level means to refuse; 0.07 m under, 0.26.
+Empty-handed it stays at the limit: 0.07 m under, the forestry gate's and the solo stringer's runs
+changed. The gorge's beam end, nailed onto the cap: the bucket sprinting is refused, empty-handed a
+walk gets on.
 
 **The crevasse cantilever with the bucket** (`crevasse-step.test.ts`, by input): built alone, the
 bucket walked onto it at moveZ 0.5 from two builder starts: the step met 0.178 m both times, on it,

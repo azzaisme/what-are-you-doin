@@ -15,12 +15,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { BEAM_HALF } from '../../src/assets/props.ts';
 import { timberYardLevel } from '../../src/levels/timber-yard.ts';
+import { GORGE, ROUTE_YAW, VALLEY_STAGES, WALL, routeToWorld, routeU, valleyLevel } from '../../src/levels/valley.ts';
 import { neutralCommand } from '../../src/sim/commands.ts';
 import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import { CHARACTER, initPhysics } from '../../src/sim/physics/world.ts';
 import { pose, quatFromYawPitchRoll } from '../../src/voxels/math.ts';
 
 import { hammerAt } from './bridge-helpers.ts';
+import { ALONG_U } from './crossing-helpers.ts';
 import { Player } from './play.ts';
 
 /** A beam lying on its wide face with its length along x, as the yard lays them (timber-yard.ts). */
@@ -61,7 +63,9 @@ export function walkAtStep(
     bucket = false,
     sprint = false,
     /** Instead of the static step: the yard's beam-0 laid flat across the way, loose or nailed down. */
-    beam?: 'loose' | 'nailed'
+    beam?: 'loose' | 'nailed',
+    /** Called after each walking tick, with the static step's collider (null: none). */
+    each?: (s: LabSim, step: RAPIER.Collider | null) => void
 ): StepRun {
     const s = new LabSim({ level: timberYardLevel, hazards: false });
     s.step(neutralCommand(0));
@@ -91,7 +95,9 @@ export function walkAtStep(
                 hammerAt(s.joints, { x: bx + dx, y: F + h, z: FACE - BEAM_HALF.z }, s.tick);
     }
     // the step: 3 m wide, 1.5 m deep, its top h over the floor
-    else s.physics.addStatic(RAPIER.ColliderDesc.cuboid(1.5, h / 2, 0.75).setTranslation(X0, F + h / 2, FACE - 0.75));
+    const stepCol = beam
+        ? null
+        : s.physics.addStatic(RAPIER.ColliderDesc.cuboid(1.5, h / 2, 0.75).setTranslation(X0, F + h / 2, FACE - 0.75));
     s.placePlayer(X0, Z0, 0);
     // (placePlayer finds the terrain's ground: set it on the floor)
     const p = s.players[0];
@@ -115,6 +121,7 @@ export function walkAtStep(
     for (let k = 0; k < WALK && s.player.z > FACE - 1; k++) {
         const y0 = s.player.y;
         pl.step({ moveZ, sprint });
+        each?.(s, stepCol);
         const q = s.player;
         if (q.y - y0 > 0.05) popped = Math.max(popped, q.y);
         if (!run.up && popped > -Infinity) run.sag = Math.max(run.sag, popped - q.y);
@@ -176,7 +183,23 @@ describe('the step-up is the same at every walking speed (Epic 5)', () => {
         expect(loaded.up, 'with the bucket').toBe(false);
     }, 300_000);
 
-    it(`sprinting (reported): the highest step taken at a sprint, with the bucket and without; with the bucket, never the works' 0.45 m risers`, () => {
+    it(`with the bucket: ${CHARACTER.stepHeightBucket} m is walked up at every walking speed, and 0.27 m refused at every walking speed and at a sprint`, () => {
+        const up = SPEEDS.map((mz) => walkAtStep(CHARACTER.stepHeightBucket, mz, true));
+        const over = [...SPEEDS.map((mz) => walkAtStep(0.27, mz, true)), walkAtStep(0.27, 1, true, true)];
+        console.log(
+            `the bucket: ${CHARACTER.stepHeightBucket} m at moveZ ${SPEEDS.join('/')}: ${up.map((r) => (r.up ? 'up' : 'not up')).join('/')}; 0.27 m at those and sprinting: ${over.map((r) => (r.up ? 'up' : 'not up')).join('/')}`
+        );
+        up.forEach((r, i) => {
+            expect(r.up, `${CHARACTER.stepHeightBucket} m at moveZ ${SPEEDS[i]}`).toBe(true);
+            expect(r.held, `still holding it at moveZ ${SPEEDS[i]}`).toBe(true);
+        });
+        over.forEach((r, i) => {
+            expect(r.held, `0.27 m, run ${i}: still holding it`).toBe(true);
+            expect(r.up, `0.27 m, ${i < SPEEDS.length ? `moveZ ${SPEEDS[i]}` : 'sprinting'}`).toBe(false);
+        });
+    }, 600_000);
+
+    it(`sprinting (reported): the highest step taken at a sprint, with the bucket (not over ${CHARACTER.stepHeightBucket}) and without`, () => {
         const highest = (bucket: boolean) => {
             let best = 0;
             for (let h = 0.2; h <= 0.4501; h += 0.01) if (walkAtStep(h, 1, bucket, true).up) best = h;
@@ -184,13 +207,43 @@ describe('the step-up is the same at every walking speed (Epic 5)', () => {
         };
         const loaded = highest(true);
         const empty = highest(false);
-        // (before: 0.39 m both ways, Rapier's autostep alone)
+        // (before: 0.39 m both ways, Rapier's autostep alone; with it at the bucket's limit, 0.33)
         console.log(
             `sprinting: the highest step taken with the bucket ${loaded.toFixed(2)} m, empty-handed ${empty.toFixed(2)} m`
         );
-        expect(loaded, 'with the bucket: under the works risers (works-winch.test.ts)').toBeLessThan(0.45);
-        expect(walkAtStep(0.45, 1, true, true).up, 'the bucket sprinted at a 0.45 m step').toBe(false);
+        expect(loaded).toBeLessThanOrEqual(CHARACTER.stepHeightBucket + 1e-9);
     }, 600_000);
+
+    it(`the step taken away while it steps up: it comes down at once, in the air (no jump from it)`, () => {
+        // (setup: the static step removed the tick the beaver's feet go up onto it)
+        let gone = -1;
+        let ended = -1;
+        let lowest = Infinity;
+        let airborne = false;
+        let k = 0;
+        let top = 0;
+        walkAtStep(0.25, 0.3, false, false, undefined, (s, step) => {
+            k++;
+            const r = s.physics.rig(0)!;
+            if (gone < 0 && !Number.isNaN(r.stepY) && step) {
+                top = r.stepY;
+                s.physics.world.removeCollider(step, true);
+                gone = k;
+            } else if (gone >= 0 && ended < 0 && Number.isNaN(r.stepY)) ended = k;
+            if (gone >= 0 && k <= gone + 40) {
+                lowest = Math.min(lowest, s.player.y);
+                // (in the air, not grounded: a jump pressed now does nothing)
+                if (!s.players[0].grounded) airborne = true;
+            }
+        });
+        console.log(
+            `the step taken away: the hold ended ${ended - gone} ticks after; the feet went ${(top - lowest).toFixed(2)} m down from the step's top`
+        );
+        expect(gone, 'it stepped up').toBeGreaterThan(0);
+        expect(ended - gone, 'the hold ends at once').toBeLessThanOrEqual(2);
+        expect(top - lowest, 'it fell back down').toBeGreaterThan(0.15);
+        expect(airborne, 'in the air (so no jump from it), not held up there').toBe(true);
+    }, 300_000);
 
     it(`stepping up, its feet stay at the step's top while it walks on over the edge (moveZ 0.3, 0.25 m): they don't sink back`, () => {
         const r = walkAtStep(0.25, 0.3);
@@ -215,5 +268,79 @@ describe('the step-up is the same at every walking speed (Epic 5)', () => {
     it(`a shuffle (moveZ 0.2, under a quarter of a walk) doesn't step up a 0.20 m step; moveZ 0.3 does`, () => {
         expect(walkAtStep(0.2, 0.2).up, 'moveZ 0.2').toBe(false);
         expect(walkAtStep(0.2, 0.3).up, 'moveZ 0.3').toBe(true);
+    }, 300_000);
+});
+
+describe("the gorge's cap: a beam's end over the ground is one step too high for the bucket (valley.ts, GORGE)", () => {
+    /**
+     * Setup: beam-6 laid along the road on the near rim's cap, nailed twice into it, its back end
+     * 0.6 m out past the cap's back over the road (its top 0.27 m over it). Then by input: a beaver
+     * set down 6 m short of that end walks at it, with the bucket (picked up by input, set down by
+     * setup 1.1 m ahead of it) sprinting, or empty-handed at moveZ 0.5.
+     */
+    const onto = (bucket: boolean) => {
+        const s = new LabSim({ level: valleyLevel, hazards: false });
+        s.step(neutralCommand(0));
+        s.fpActive = true;
+        s.progress.step = 3;
+        const b0 = VALLEY_STAGES[3].bucket;
+        s.physics.place(s.bucket.id, pose(b0.x, b0.y + 0.02, b0.z));
+        const t = 0;
+        const near = GORGE.u + 1.2 * Math.sin(0.06 * t) - GORGE.hw;
+        const capTop = WALL.low + 0.12;
+        const back = near - GORGE.capDeep - 0.6;
+        const beam = s.entities.find((e) => e.name === 'beam-6')!;
+        const c = routeToWorld(back + BEAM_HALF.x, t);
+        s.physics.place(beam.id, pose(c.x, capTop + BEAM_HALF.z + 0.02, c.z, ALONG_U));
+        for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
+        const top = s.physics.bodies.get(beam.id)!.body.translation().y + BEAM_HALF.z;
+        for (const [du, dt] of [
+            [1.0, -0.05],
+            [1.0, 0.05],
+            [1.1, -0.05],
+            [1.1, 0.05]
+        ]) {
+            if (s.joints.graph.nailCount >= 2) break;
+            const w = routeToWorld(back + du, t + dt);
+            hammerAt(s.joints, { x: w.x, y: top, z: w.z }, s.tick);
+        }
+        expect(s.joints.graph.nailCount, 'nailed to the cap').toBe(2);
+        const st = routeToWorld(back - 6, t);
+        s.placePlayer(st.x, st.z, ROUTE_YAW);
+        const ground = s.player.y;
+        const pl = new Player(s);
+        pl.yaw = ROUTE_YAW;
+        pl.step({}, 20);
+        if (bucket) {
+            const bw = routeToWorld(back - 4.9, t);
+            s.physics.place(s.bucket.id, pose(bw.x, ground + 0.05, bw.z));
+            pl.step({}, 20);
+            expect(pl.grabBucket(), 'picked up the bucket').toBe(true);
+            pl.lookAt(c.x, ground + EYE_HEIGHT, c.z, 20);
+            pl.yaw = ROUTE_YAW;
+        }
+        let on = false;
+        for (let k = 0; k < 360 && !on; k++) {
+            pl.step(bucket ? { moveZ: 1, sprint: true } : { moveZ: 0.5 });
+            const u = routeU(s.player.x, s.player.z);
+            if (u > back + 0.3 && s.player.y > top - 0.05) on = true;
+        }
+        return {
+            on,
+            step: top - ground,
+            held: s.physics.heldIdOf(0) === s.bucket.id
+        };
+    };
+
+    it('a beaver sprinting with the bucket is refused it; empty-handed, walking, one steps up onto it', () => {
+        const loaded = onto(true);
+        const empty = onto(false);
+        console.log(
+            `the beam's end over the road by the gorge's cap, ${loaded.step.toFixed(3)} m up: sprinting with the bucket ${loaded.on ? 'ON IT' : 'refused'}; empty-handed ${empty.on ? 'on it' : 'NOT on it'}`
+        );
+        expect(loaded.step, "over the bucket's limit").toBeGreaterThan(CHARACTER.stepHeightBucket);
+        expect(loaded.held, 'still holding the bucket').toBe(true);
+        expect(loaded.on, 'with the bucket, sprinting').toBe(false);
+        expect(empty.on, 'empty-handed').toBe(true);
     }, 300_000);
 });

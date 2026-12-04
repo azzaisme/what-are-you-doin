@@ -262,6 +262,14 @@ const STEP_MIN_RISE = 0.03;
 const STEP_MIN_WISH = 0.25 * CHARACTER.walk;
 /** How far under its feet (m) a character stepping up looks for the ground it measures from. */
 const STEP_GROUND_REACH = 0.1;
+/**
+ * With the bucket, Rapier's autostep is set this far (m) under the bucket's limit: at the limit, a
+ * sprint carried the bucket up 0.33 m; 0.07 under, 0.26 at most (step-up.test.ts). Empty-handed
+ * it stays at the limit (lower, the forestry gate's and the solo stringer's runs changed).
+ */
+const AUTOSTEP_BUCKET_MARGIN = 0.07;
+/** What a character is stepping onto, moved this far (m) since, is no longer its step. */
+const STEP_ONTO_SHIFT = 0.05;
 /** How far (m) the top under a stepping character's middle may lie from where its foot meets it. */
 const STEP_TOP_MATCH = 0.03;
 /** All of a character, a little wider: what it brushes against. */
@@ -321,11 +329,13 @@ export class Rig {
     /**
      * Stepping up (see PhysicsWorld.moveCharacter): the height (m) its feet are held at while it
      * walks on over the step's edge, or NaN; the way it is stepping (unit, level); and how far it
-     * has still to go before its middle is over the step's top.
+     * has still to go before its middle is over the step's top; and what it is stepping onto (a
+     * collider, and where it was): gone or moved, the step ends there.
      */
     stepY = NaN;
     stepDir = { x: 0, z: 0 };
     stepLeft = 0;
+    stepOnto = { handle: -1, x: 0, y: 0, z: 0 };
     readonly body: RAPIER.RigidBody;
     readonly collider: RAPIER.Collider;
     readonly controller: RAPIER.KinematicCharacterController;
@@ -848,7 +858,10 @@ export class PhysicsWorld {
         const wish = Math.hypot(wishX, wishZ);
         if (
             !Number.isNaN(r.stepY) &&
-            (!s.grounded || wish < 0.05 || (wishX * r.stepDir.x + wishZ * r.stepDir.z) / wish < 0.5)
+            (!s.grounded ||
+                wish < 0.05 ||
+                (wishX * r.stepDir.x + wishZ * r.stepDir.z) / wish < 0.5 ||
+                !this.stepStillThere(r))
         )
             r.stepY = NaN;
         const stepping = !Number.isNaN(r.stepY);
@@ -859,8 +872,11 @@ export class PhysicsWorld {
         // the step the same at every speed (stepUp is: alone, it lifted nothing at a stroll), but
         // without it the controller stops dead against a dynamic body met at a slant (the ute, a
         // staked log) instead of sliding along it. At a sprint, momentum takes it over the limit
-        // (measured: the bucket 0.33 m, empty-handed 0.39 m; step-up.test.ts)
-        k.enableAutostep(maxStep, C.stepMinWidth, true);
+        // (measured: empty-handed 0.39 m; step-up.test.ts)
+        // (with the bucket, AUTOSTEP_BUCKET_MARGIN under its limit: at the limit itself, a sprint took
+        // it up 0.33 m, onto a beam's end over the ground at the gorge's cap, 0.27 m, a step the
+        // level means it to be refused)
+        k.enableAutostep(maxStep < C.stepHeight ? maxStep - AUTOSTEP_BUCKET_MARGIN : maxStep, C.stepMinWidth, true);
         // (and no snapping to the ground while its feet are held at a step's top: the snap pulled
         // them back down to the ground it stepped up from)
         if (stepping) k.disableSnapToGround();
@@ -910,6 +926,7 @@ export class PhysicsWorld {
         } else if (s.grounded && s.vy <= 0 && wish >= STEP_MIN_WISH && Math.hypot(m.x, m.z) < 0.5 * wantH) {
             // walked into something: a step it can go up?
             const rise = this.stepUp(r, t, wishX / wish, wishZ / wish, maxStep, heldHandle);
+            // (stepUp left in r.stepOnto what it stepped onto)
             if (rise > 0) {
                 my = Math.max(my, rise);
                 r.stepY = t.y + rise;
@@ -986,6 +1003,8 @@ export class PhysicsWorld {
         // (onto ground, stone and nailed timber only: a loose piece, a plank lying about, a loose
         // beam's end, the bucket, is left to the controller as before, to tip or be shoved. Stepped
         // onto cleanly, three loose beams laid across the gorge's pier carried the bucket over)
+        // ("nailed": in at least one joint. Two beams nailed only to each other are footing too, as
+        // a span nailed into a pier beam is)
         if (!top) return 0;
         const onto = this.byCollider.get(top.collider.handle);
         if (onto && onto.kind === 'dynamic' && !onto.nailed) return 0;
@@ -1011,7 +1030,20 @@ export class PhysicsWorld {
             return 0;
         // the step's height over the ground; its feet go up by that, to the same gap above its top
         const h = up - top.time_of_impact + gap;
-        return h < STEP_MIN_RISE || h > maxStep ? 0 : h;
+        if (h < STEP_MIN_RISE || h > maxStep) return 0;
+        const ct = top.collider.translation();
+        r.stepOnto = { handle: top.collider.handle, x: ct.x, y: ct.y, z: ct.z };
+        // (its feet up by the step's height, but no higher than the sweep up cleared: under a low
+        // roof, a step whose top lies within the gap would have put the capsule into the roof)
+        return Math.min(h, up);
+    }
+
+    /** Whether what a stepping character stepped onto is still there, where it was (within 5 cm). */
+    private stepStillThere(r: Rig): boolean {
+        const c = this.world.getCollider(r.stepOnto.handle);
+        if (!c || !c.isEnabled() || (c.parent() && !c.parent()!.isEnabled())) return false;
+        const p = c.translation();
+        return Math.hypot(p.x - r.stepOnto.x, p.y - r.stepOnto.y, p.z - r.stepOnto.z) < STEP_ONTO_SHIFT;
     }
 
     /**
