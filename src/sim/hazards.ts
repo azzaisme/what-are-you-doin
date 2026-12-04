@@ -27,6 +27,8 @@ import { GooseHazard } from './hazard-goose.ts';
 import type { GooseEntity, GooseSpec } from './hazard-goose.ts';
 import { RoadClosure } from './hazard-road.ts';
 import type { ClosureEntities, RoadClosureSpec } from './hazard-road.ts';
+import { SurgeHazard } from './hazard-surge.ts';
+import type { SurgeSpec } from './hazard-surge.ts';
 import { TreeHazard } from './hazard-tree.ts';
 import type { TreeHazardHost } from './hazard-tree.ts';
 import type { SimEvent } from './lab-sim.ts';
@@ -83,6 +85,8 @@ export interface HazardSpec {
     roadClosure?: RoadClosureSpec;
     /** The goose that goes for the bucket (#78, src/sim/hazard-goose.ts). */
     goose?: GooseSpec;
+    /** The gorge's surge from the works' outfall (Epic 9, #88, src/sim/hazard-surge.ts). */
+    surge?: SurgeSpec;
 }
 
 /** Timings (seconds) and budgets. */
@@ -143,6 +147,8 @@ export interface HazardNet {
      */
     weatherZone?: number;
     weather?: number;
+    /** The gorge surge's phase (#88; SURGE_PHASE). Absent from an older host's state: read as none. */
+    surge?: number;
 }
 
 /** The parts of the simulation the director reads and acts on. */
@@ -229,6 +235,8 @@ export class HazardDirector {
     road: RoadClosure | null = null;
     /** The goose (#78), in levels that have one. */
     goose: GooseHazard | null = null;
+    /** The gorge surge (#88), in levels that have one. */
+    surge: SurgeHazard | null = null;
     /** The handbrake prank: phase, ticks in it, count, how long the ute has stood parked. */
     brakePhase: number = PHASE.idle;
     brakeT = 0;
@@ -265,6 +273,7 @@ export class HazardDirector {
         this.spec = enabled ? level.hazards : undefined;
         if (this.spec?.roadClosure) this.road = new RoadClosure(this.spec.roadClosure);
         if (this.spec?.goose) this.goose = new GooseHazard(this.spec.goose);
+        if (this.spec?.surge) this.surge = new SurgeHazard(this.spec.surge);
         this.weather = this.spec?.weather ? new WeatherScheduler(this.spec.weather) : null;
         this.seed = level.hazards?.seed ?? 1;
         this.baseY = level.water.y;
@@ -281,6 +290,7 @@ export class HazardDirector {
         this.outcomes.length = 0;
         this.brakeChockedEver = false;
         this.goose?.reset();
+        this.surge?.reset();
         this.waterY = this.baseY;
         this.rise = 0;
         this.floodPhase = this.gustPhase = PHASE.idle;
@@ -311,6 +321,7 @@ export class HazardDirector {
             this.tree.busy ||
             !!this.road?.busy ||
             !!this.goose?.busy ||
+            !!this.surge?.busy ||
             this.floodPending >= 0
         );
     }
@@ -332,7 +343,8 @@ export class HazardDirector {
             ...(this.weather && {
                 weatherZone: this.weather.busy ? this.weather.zone : -1,
                 weather: this.weather.busy ? this.weather.strength : 0
-            })
+            }),
+            ...(this.surge && { surge: this.surge.phase })
         };
     }
 
@@ -359,6 +371,20 @@ export class HazardDirector {
         }
         if (this.road && h.closure) this.stepRoadClosure(h, this.road, h.closure, tick);
         if (this.goose && h.goose) this.stepGoose(h, this.goose, h.goose, tick);
+        if (this.surge)
+            this.surge.step(
+                {
+                    tick,
+                    physics: h.physics,
+                    bucketId: h.bucket.id,
+                    bucketPos: h.bucket.pose.p,
+                    seed: this.seed,
+                    say: (t) => this.say(h, t),
+                    outcome: (t) => this.outcome(tick, 'gorge surge', t),
+                    nameOf: (id) => h.entities.find((e) => e.id === id)?.name.replace(/^extra-|-\d+$/g, '') ?? 'piece'
+                },
+                this.canStart(h, tick)
+            );
         if (this.busy) this.quietFrom = tick + S(HAZARD.safeS);
         if (this.weather) this.stepWeather(h, this.weather, tick);
     }
@@ -899,7 +925,8 @@ export function readHazardNet(v: unknown, baseY: number): HazardNet {
         ...(a.length > 6 && {
             weatherZone: Math.max(-1, Math.min(63, Math.round(n(a[6], 0)) - 1)),
             weather: Math.max(0, Math.min(1, n(a[7], 0)))
-        })
+        }),
+        ...(a.length > 8 && { surge: Math.max(0, Math.min(3, Math.round(n(a[8], 0)))) })
     };
 }
 
@@ -913,6 +940,10 @@ export function packHazardNet(h: HazardNet): number[] {
         h.gustSlot,
         h.brake,
         // the weather's zone + 1 (0: none), and its strength (levels with weather)
-        ...(h.weatherZone === undefined ? [] : [h.weatherZone + 1, Math.round((h.weather ?? 0) * 1000) / 1000])
+        ...(h.weatherZone === undefined && h.surge === undefined
+            ? []
+            : [(h.weatherZone ?? -1) + 1, Math.round((h.weather ?? 0) * 1000) / 1000]),
+        // the gorge surge's phase (levels with one)
+        ...(h.surge === undefined ? [] : [h.surge])
     ];
 }
