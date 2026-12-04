@@ -193,30 +193,28 @@ describe('remappable controls', () => {
         }
     });
 
-    it('a tap stays a tap through a long frame: timed by its events and the frame, not by the polls (#181)', () => {
-        // (a 700 ms frame from 1010: the key went down at 1000 and was let go during the frame,
-        // but the release waits in the event queue while the frame's catch-up steps each take a
-        // command; their frame time is the frame's, 1010, however long the steps take, and the
-        // release is stamped with it too when it is handled)
+    it('a tap stays a tap through long frames: timed by its events and the frame, not by the polls (#181)', () => {
+        // (600 ms frames starting at 1000, 1600, 2200...: the key goes down at 1100 and up at 1220,
+        // its events stamped with those times (event.timeStamp); each frame's catch-up steps take
+        // a command each, all with the frame's own time, while the release waits in the queue)
         const h = new HoldButton();
-        h.press(1000);
-        for (let k = 0; k < 42; k++) expect(h.update(true, 1010), `catch-up step ${k}`).toBe(ACTION_NONE);
-        // the frame after: the release has been handled (stamped with the long frame's time)
-        h.release(1010);
-        expect(h.update(false, 1710)).toBe(ACTION_ROPE);
-        // a real hold across frames is still a hold: let go in the frame at 1650 after going down
-        // at 1000, with no poll in between that saw it held long enough
-        h.press(1000);
-        expect(h.update(true, 1010)).toBe(ACTION_NONE);
-        h.release(1650);
-        expect(h.update(false, 1660)).toBe(ACTION_ROPE_ALT);
-        // held on, polled each frame: the hold comes once its frame time reaches 0.5 s
-        h.press(2000);
-        expect(h.update(true, 2010)).toBe(ACTION_NONE);
-        expect(h.update(true, 2499)).toBe(ACTION_NONE);
-        expect(h.update(true, 2500)).toBe(ACTION_ROPE_ALT);
-        h.release(2600);
-        expect(h.update(false, 2610)).toBe(ACTION_NONE);
+        h.press(1100);
+        for (let k = 0; k < 36; k++) expect(h.update(true, 1000), `catch-up step ${k}`).toBe(ACTION_NONE);
+        // the next frame, 600 ms on: the release is handled (at its own time) before it starts
+        h.release(1220);
+        expect(h.update(false, 1600)).toBe(ACTION_ROPE);
+        // a real hold across frames is still a hold: down at 1100, up at 1800 (700 ms), the frame
+        // at 1600 polling it down 500 ms on: one hold, nothing on release
+        h.press(1100);
+        expect(h.update(true, 1000)).toBe(ACTION_NONE);
+        expect(h.update(true, 1600)).toBe(ACTION_ROPE_ALT);
+        h.release(1800);
+        expect(h.update(false, 2200)).toBe(ACTION_NONE);
+        // held and let go between two polls, 700 ms after going down: a hold, by the events' times
+        h.press(3000);
+        expect(h.update(true, 3100)).toBe(ACTION_NONE);
+        h.release(3700);
+        expect(h.update(false, 3800)).toBe(ACTION_ROPE_ALT);
     });
 
     it('saves only what differs, loads back exactly, and survives junk and duplicates', () => {
