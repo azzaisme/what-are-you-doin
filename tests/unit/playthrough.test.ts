@@ -349,6 +349,7 @@ describe('release playthroughs, solo, by input', () => {
             p.walkTo(side.x, side.z, 0.3, 2400, 0.6);
             go(at(b.u - 2.5, b.t), 'below the bucket', 0.3, 0.6);
             go(at(b.u - 1.1, b.t), 'to the bucket', 0.25, 0.5);
+            idle();
             const got = p.grabBucket();
             expect(
                 got,
@@ -360,9 +361,22 @@ describe('release playthroughs, solo, by input', () => {
             p.lookAt(ahead.x, s.player.y + EYE_HEIGHT, ahead.z, 30);
         };
         /** Sets the bucket down, then steps back, aside and past it (walking on would knock it over). */
+        /** Where the bucket was last set down, with what was in it then. */
+        let left: { site: string; litres: number } | null = null;
+        /** Litres lost while the bucket waited where it was set down, each time it is taken again. */
+        const idleLost: string[] = [];
+        const idle = () => {
+            if (!left) return;
+            const lost = left.litres - s.water.volume;
+            idleLost.push(`${left.site} ${lost.toFixed(2)} L`);
+            trace?.(`taken again at ${left.site}: ${lost.toFixed(2)} L lost while it waited`);
+            // (measured 0.00 at every site: nothing knocks it while it waits)
+            expect(lost, `${left.site}: litres lost while the bucket waited there`).toBeLessThan(0.1);
+            left = null;
+        };
         /** Set-downs where the bucket was still swinging when the wait ran out (logged, not failed). */
         const unsettled: string[] = [];
-        const setDown = () => {
+        const setDown = (site: string) => {
             // stood still until the bucket hangs still (tilted under 10 degrees, turning slower than 0.3
             // rad/s), 3 s at most: set down mid-swing, it tips a few degrees further and spills
             const bb = s.physics.bodies.get(s.bucket.id)!.body;
@@ -375,12 +389,13 @@ describe('release playthroughs, solo, by input', () => {
             let waited = 0;
             for (; waited < 180 && !still(); waited++) p.step();
             if (!still()) {
-                const l = `${VALLEY_STAGES[stage()]?.name ?? 'the summit'}: the bucket still swinging after 3 s, set down anyway`;
+                const l = `${site}: the bucket still swinging after 3 s, set down anyway`;
                 unsettled.push(l);
                 trace?.(l);
-            } else trace?.(`set down after ${waited} ticks' wait for the bucket to hang still`);
+            } else trace?.(`${site}: set down after ${waited} ticks' wait for the bucket to hang still`);
             p.step({ grab: true });
             p.step({}, 150);
+            left = { site, litres: s.water.volume };
             const b = ut(s.bucket.pose.p);
             const me = ut(s.player);
             // (best effort: where something is in the way, the litres at the next flag tell)
@@ -438,7 +453,7 @@ describe('release playthroughs, solo, by input', () => {
         expect(p.grabBucket(), 'holding the bucket').toBe(true);
         picked = s.water.volume;
         go(at(CHECKPOINTS[0].u, CHECKPOINTS[0].t), 'to the first flag');
-        setDown();
+        setDown('the first flag');
         done(0);
 
         // 1 Shallow Creek: a finished bridge sets off the flood (#72), whose counterplay is the bucket
@@ -452,11 +467,12 @@ describe('release playthroughs, solo, by input', () => {
         const creekT = (dx: number) => ut(yardToWorld(BRIDGE_X + dx, BRIDGE.zc)).t;
         pickUp();
         go(at(creekGap[0] - 3, creekT(0) - 1.6), 'the bucket to the bank by the bridge', 0.25, 0.5);
-        setDown();
+        setDown('the creek bank');
         const creekLane = build(0, ['beam-0', 'beam-1'], [creekGap], [creekT(-0.12), creekT(0.12)]);
         const sirenAt = s.tick;
         const nb = ut(s.bucket.pose.p);
         go(at(nb.u, nb.t + 1.1), 'back to the bucket', 0.2, 0.6);
+        idle();
         expect(p.grabBucket(), 'holding the bucket').toBe(true);
         picked = s.water.volume;
         p.pitch = -0.1;
@@ -466,7 +482,7 @@ describe('release playthroughs, solo, by input', () => {
             `over the creek ${((s.tick - sirenAt) / 60).toFixed(1)} s after the bridge was finished (flood phase ${s.hazards.floodPhase}), ${s.water.volume.toFixed(2)} L`
         );
         go(at(CHECKPOINTS[1].u, CHECKPOINTS[1].t), 'to the far-bank flag');
-        setDown();
+        setDown('the far-bank flag');
         done(1);
 
         // 2 Forest Road: two long beams from the log dump over the culvert, side by side on its old
@@ -481,7 +497,7 @@ describe('release playthroughs, solo, by input', () => {
         );
         pickUp();
         walkRoad(CHECKPOINTS[2].u, DITCH.u, culvertLane, 4);
-        setDown();
+        setDown('the culvert flag');
         done(2);
 
         // 3 the Gorge: alone from the near side, Epic 5's lever with every piece nailed (gorgeByInput):
@@ -501,7 +517,7 @@ describe('release playthroughs, solo, by input', () => {
         const beyond = at(GORGE_AT.far + 2, gb.t);
         p.lookAt(beyond.x, s.player.y + EYE_HEIGHT, beyond.z, 30);
         walkRoad(CHECKPOINTS[3].u, GORGE.u, gb.t);
-        setDown();
+        setDown('the gorge flag');
         done(3);
 
         // 4 the Old Industrial Works, by its winch (Epic 9, #86), alone, as works-winch.test plays it
@@ -530,6 +546,8 @@ describe('release playthroughs, solo, by input', () => {
         p.yaw = a.yaw;
         p.pitch = a.pitch;
         done(4);
+        // (the winch route's toFlag set it down at the works flag)
+        left = { site: 'the works flag', litres: s.water.volume };
 
         // 5 Mountain Approach: the crevasse as Epic 5 designed it (D2), alone, by input
         // (crevasseTwoCantilevers): a cantilever off the near rim, 4 nails spread; beam-10 carried round
@@ -551,7 +569,7 @@ describe('release playthroughs, solo, by input', () => {
         const before = cracks();
         walkRoad(CHECKPOINTS[5].u, CREVASSE.u, cv.t);
         expect(cracks() - before, 'no creak or break with the bucket on the crevasse bridge').toBe(0);
-        setDown();
+        setDown('the crevasse flag');
         done(5);
 
         // 6 Flower Summit: up to the ring of stones and pour
@@ -577,7 +595,7 @@ describe('release playthroughs, solo, by input', () => {
             `Flower Summit ${((s.tick - from) / 60).toFixed(0)} s, carried ${carried.toFixed(1)} L, poured ${s.water.poured.toFixed(1)} L`
         );
         console.info(
-            `the Valley, one run, ${(s.tick / 60).toFixed(0)} s of game time: ${log.join('; ')}; falls ${s.progress.falls}; ${s.events.filter((e) => e.kind === 'hazard').length} hazard warnings on the way; set down still swinging: ${unsettled.length ? unsettled.join(', ') : 'none'}\n  ${built.join('\n  ')}`
+            `the Valley, one run, ${(s.tick / 60).toFixed(0)} s of game time: ${log.join('; ')}; falls ${s.progress.falls}; ${s.events.filter((e) => e.kind === 'hazard').length} hazard warnings on the way; set down still swinging: ${unsettled.length ? unsettled.join(', ') : 'none'}; lost while waiting where set down: ${idleLost.join(', ')}\n  ${built.join('\n  ')}`
         );
         expect(s.progress.falls).toBe(0);
     }, 1_800_000);

@@ -493,7 +493,9 @@ export const CREVASSE_AT = (() => {
 })();
 
 /**
- * The crevasse by input, alone from the near side, as Epic 5 means it to be built (#54 D2):
+ * The crevasse's old single-cantilever build, by input, alone from the near side. Not the design (D2 is
+ * crevasseTwoCantilevers): kept for Epic 5's crevasse-step row, which reports it, as its anchor or its
+ * lap tears under a beaver with the bucket (#183):
  * 1. `near` (a beam) held out by its back end until its tip reaches the middle, lowered until its
  *    back end rests on the rim, and nailed there while held (the blow nails it and lets go of it),
  *    then two nails more behind the first;
@@ -911,7 +913,7 @@ export function crevasseTwoCantilevers(
     const tip9 = ut(ent('beam-9').pose.p).u + BEAM_HALF.x;
     const tip10 = ut(e.pose.p).u - BEAM_HALF.x;
     log(
-        `beam-10: ${far} nails, its tip at u ${tip10.toFixed(2)} (beam-9's at ${tip9.toFixed(2)}: ${(tip9 - tip10).toFixed(2)} m overlap)`
+        `beam-10: ${far} nails, its tip at u ${tip10.toFixed(2)} (beam-9's at ${tip9.toFixed(2)}: ${tip10 >= tip9 ? `${(tip10 - tip9).toFixed(2)} m apart` : `overlapping by ${(tip9 - tip10).toFixed(2)} m`})`
     );
     const carryTicks = s.tick - t0;
     // back round by the boulders to the near side

@@ -26,14 +26,19 @@ with the hazards on, by input alone. Every crossing is now built by input; nothi
     - Measured on the way there: a single cantilever with a beam lapped onto its tip tore at its
       anchor or its lap under a beaver with the bucket, in every layout tried, with or without #182's
       meter, once the surge (#179) had shifted the run's timeline.
-- **Setting the bucket down:** every set-down now eases into its stop over the last 1.2 m and waits for
-  the bucket to hang still (under 10 degrees, turning slower than 0.3 rad/s, 3 s at most, logged if
-  reached). Stopped dead and set down half a second later, it swung to 39-41 degrees: just under the
-  spill angle before the surge, just over it after, at the Mountain Approach flag.
+- **Setting the bucket down:** every set-down in the playthrough's own route waits for the bucket to hang
+  still (under 10 degrees, turning slower than 0.3 rad/s, 3 s at most, logged by its site if reached).
+  The walks up the road to a flag (stages 2, 3 and 5) also ease in over their last 1.2 m; the walks to
+  the first two flags (`walkTo`) slow over their last metre by themselves; the works flag is the winch
+  route's own set-down (works-play.ts). Stopped dead and set down half a second later, the bucket swung
+  to 39-41 degrees: just under the spill angle before the surge, just over it after, at the Mountain
+  Approach flag.
+- **While it waits:** what the bucket loses where it was set down, until it is taken again, is checked at
+  each site (under 0.1 L; measured 0.00 at all seven).
 - **One run:** 919 s of game time, no falls, 8.7 L poured on the flower; the same at 5 and 10 cm. By
   stage: Timber Yard 34 s, Shallow Creek 91 s, Forest Road 209 s, Gorge 219 s, Old Industrial Works
-  74 s (the crate stair took 57 s), Mountain Approach 248 s (0.04 L lost; at its flag the bucket was
-  still swinging after the 3 s wait), Flower Summit 43 s. Each stage's ceiling is 1.25 times its
+  74 s (the crate stair took 57 s), Mountain Approach 248 s (0.04 L lost; at the crevasse flag the bucket
+  was still swinging after the 3 s wait), Flower Summit 43 s. Each stage's ceiling is 1.25 times its
   measured time.
 
 ## The gorge rebuilt alone after a surge, and the mountain fog moved up for the ravine (2026-12-04, Epic 9, #88 follow-ups)
