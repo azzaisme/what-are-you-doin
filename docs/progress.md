@@ -333,7 +333,7 @@ its ends 4/5, 0.7 m 1/5.
       bucket standing on the 0.3 m pier);
     - the set-down test places its beavers on the pier and the far rim by setup (no jump gets there).
 
-## A big celebration at the goal: the orbit, the petals, the beavers' cheer and a stats card (2026-12-04, Epic 10, #105b, NET_PROTOCOL 5)
+## A big celebration at the goal: the orbit, the petals, the beavers' cheer and a stats card (2026-12-04, Epic 10, #105b, NET_PROTOCOL 6)
 
 When the flower drinks (or any level's goal is reached), the run is celebrated. Everything is timed
 from game time since the goal (`src/sim/celebration.ts`), so split-screen views and online guests
