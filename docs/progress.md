@@ -175,6 +175,44 @@ Triangles and dynamic units are the same in each pair. The frame times are from 
 - **The counts stay right:** `VoxelWorld.checkSplit()` recomputes the split cells and every chunk's count from scratch. `tests/unit/particle-unit.test.ts` checks them after every frame through a stand tree felled, regrown and leaning under leaves, the bucket swinging through them and then removed, a long gap between voxel frames (Voxels: Off and on again), and the Valley's tiles let go and built again under 800 leaves. A level reset makes a new worker service (`voxel-worker.ts`, `init`), so its counts start at zero.
 - **Not done, measured:** the particle unit re-meshes every particle region each time. Re-meshing only the regions whose particles changed would mesh 8.1 of 30.9 regions a frame at the start (1.35 of 5.47 ms) and 59.9 of 60 in the snow squall (9.16 of 9.17 ms): a saving where leaves lie still, none in wind.
 
+## Epic 5: the character's own step-up, the same at every walking speed (2026-12-04, #54)
+
+Rapier's autostep alone lifted nothing at a stroll: on a level floor, a 0.19 m step was climbed
+only from moveZ 0.6 up, and 0.25 m or more at no speed. `PhysicsWorld.moveCharacter` now steps up
+itself (`stepUp`): the capsule is swept up, on and down onto the step's top, which must be a face it
+can stand on under its middle; its feet go up in one tick (the camera smooths it) and are held at the
+top while it walks on over the edge.
+
+- **The limits:** `CHARACTER.stepHeight` 0.32 m empty-handed, `CHARACTER.stepHeightBucket` 0.26 m
+  with the bucket (LabSim passes it), at every walking speed from a quarter of a walk up.
+- **Rapier's autostep stays on**, set each tick to the tick's limit: without it, the controller
+  stops dead against a dynamic body met at a slant (the ute, a staked log) instead of sliding
+  along it.
+- **Rules from the suite:** no step-up below a quarter of a walk (a beaver shuffling into place to
+  nail popped onto a loose plank's 3 cm edge and down 220 times, and the yard gate's beam was nailed
+  with a 5.5 cm gap); no ground snap while the feet are held at a step's top (they sank 4.8 cm); and
+  onto ground, stone and nailed timber only (stepped onto cleanly, the gorge's three loose beams
+  carried the bucket 2 of 5 at 0.7 m; loose pieces are left to the controller as before).
+
+**The highest step walked up** (`step-up.test.ts`, a floor built 5 m over the yard):
+
+|                         | before          | now                                             |
+| ----------------------- | --------------- | ----------------------------------------------- |
+| empty-handed, moveZ 0.3 | none (not 0.10) | **0.32**                                        |
+| empty-handed, sprinting | 0.39            | 0.39 (reported)                                 |
+| the bucket, moveZ 0.5   | 0.16            | **0.26**                                        |
+| the bucket, moveZ 1.0   | 0.24            | **0.26**                                        |
+| the bucket, sprinting   | 0.39            | 0.33 (reported; never the works' 0.45 m risers) |
+
+Rapier's autostep under the limit instead (measured, not taken): 0.07 m under, the sprint stays at
+the limit (the bucket 0.26, empty-handed 0.32) but the forestry gate's and the solo stringer's runs
+changed; 0.12 under, the joints and yard counterplay tests did.
+
+**The crevasse cantilever with the bucket** (`crevasse-step.test.ts`, by input): built alone, the
+bucket walked onto it at moveZ 0.5 from two builder starts: the step met 0.178 m both times, on it,
+0.00 L lost. Epic 10's steeper build (0.204 m as met) is a follow-up, once its `crevasseByInput`
+merges.
+
 ## Epic 5: the gorge's loose-timber shortcuts closed (2026-12-04, #54)
 
 Measuring whether one beaver could build the gorge turned up a crossing with no nails, which #167's
