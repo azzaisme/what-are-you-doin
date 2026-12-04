@@ -17,19 +17,50 @@ beforeAll(() => initPhysics());
  * piece) fails here.
  */
 
-/** Average awake dynamic bodies over the run (measured: 1.00, the same every run: the sim is deterministic). */
+/**
+ * Average awake dynamic bodies over the run (measured: 0.00 since #54 D2, the same every run: the
+ * sim is deterministic; the bound is the one #89 set). Before, it was 1.00: beam-8, on the gorge's
+ * beam pile, rocking on the hillside (three of the pile's four beams did, until it was given bearers).
+ */
 const AWAKE_BOUND = 1.5;
 /** Physics ms per tick, the run's median tick (measured: see the log line; a wide margin for slower or
  * loaded machines). */
 const PHYSICS_MS_CEILING = 5;
 
 describe('a late Valley run keeps far bodies asleep (#89)', () => {
+    it('at the start, the gorge’s beam pile sleeps on its bearers within 1 s and creeps not at all in 20 s', () => {
+        // (measured: all four asleep from 0.53 s; laid on the bare hillside, three rocked at 0.3 rad/s
+        // and crept 2.6 cm in 20 s, the whole run)
+        const s = new LabSim({ level: valleyLevel, hazards: true });
+        s.step(neutralCommand(0));
+        const ids = ['beam-5', 'beam-6', 'beam-7', 'beam-8'].map((n) => s.entities.find((e) => e.name === n)!.id);
+        const body = (id: number) => s.physics.bodies.get(id)!.body;
+        for (let i = 0; i < 60; i++) s.step(neutralCommand(s.tick));
+        for (const id of ids) expect(body(id).isSleeping(), `${id} asleep after 1 s`).toBe(true);
+        const at = ids.map((id) => ({ ...body(id).translation() }));
+        let awake = 0;
+        for (let i = 0; i < 60 * 20; i++) {
+            s.step(neutralCommand(s.tick));
+            for (const id of ids) if (!body(id).isSleeping()) awake++;
+        }
+        expect(awake, 'awake ticks in the next 20 s').toBe(0);
+        ids.forEach((id, k) => {
+            const p = body(id).translation();
+            expect(Math.hypot(p.x - at[k].x, p.y - at[k].y, p.z - at[k].z), `${id} crept`).toBeLessThan(0.003);
+        });
+    }, 120_000);
+
     it('bridges placed at three crossings, hazards on, the player at the summit: 60 s', () => {
         const s = new LabSim({ level: valleyLevel, hazards: true });
         s.step(neutralCommand(0));
         s.fpActive = true;
         bridge(s, DITCH.u, ['beam-0', 'beam-1']);
-        bridge(s, GORGE.u, ['beam-2', 'beam-3', 'beam-4', 'beam-5']);
+        // (three for the gorge since #54 D2: a beam across the pier and a cantilever nailed at each rim;
+        // beam-5 stays on the pile, asleep on its bearers)
+        bridge(s, GORGE.u, ['beam-2', 'beam-3', 'beam-4']);
+        // (two cantilevers nailed at their back ends, nothing under their tips: they sleep since the
+        // stress meter stopped reading their falling asleep as a load, #54 D2; before, they kept 2
+        // bodies awake for ever)
         bridge(s, CREVASSE.u, ['beam-6', 'beam-7']);
         const summit = VALLEY_STAGES[6].bucket;
         s.placePlayer(summit.x, summit.z, 0);
