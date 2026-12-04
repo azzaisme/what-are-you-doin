@@ -50,6 +50,8 @@ For a joint between two pieces of timber, the prying edge must be one its pieces
   about the furthest point they press at there. "Press" means 10 % or more of the strongest
   contact's impulse.
     - The lever is the distance to that point, up to `NAIL.faceReach`.
+    - **It only ever lengthens the lever** (amended, #184). Where the contact behind the nails is
+      nearer than the geometric edge ahead, the geometric lever stands. See the amendment below.
     - The moment's size stays what the solve gave; only the edge comes from the physics.
 - **With no folded contacts:** the geometric rule stands as it was.
 - **Joints into stone keep the geometric rule.** The probes measured them pivoting on the right side.
@@ -105,6 +107,8 @@ For a joint between two pieces of timber, the prying edge must be one its pieces
       the yard bridge's spike (see Decision, joints into stone), here on timber.
     - Smoothing it is not free. Holding the long lever would hide an overloaded lap, and holding the
       short one is the spike. So it is a follow-up with a row of its own, not part of this change.
+    - **The shortening half is closed** (the amendment below). What is left of #184 is the
+      lengthening half: an edge that swings to the long side for a step.
 - **The 10 % threshold (`BEARING_SHARE`) is untuned.** 0, 0.05, 0.2 and 0.5 all pass the suite.
   An absolute floor (an impulse below which a contact never counts as pressing) is worth trying
   with the follow-up above.
@@ -112,3 +116,30 @@ For a joint between two pieces of timber, the prying edge must be one its pieces
   crosses, on a rope bridge). It tears because the deck acts as one rigid continuous beam fighting
   the cables' sag, with no contacts at the joints, so this rule never engages. The meter reads it
   correctly. It is recorded as a known case in Epic 11's rope ADR (ADR 0016); the tray deck ships.
+
+## Amendment (#184): lengthen only
+
+**The finding (Epic 10's crevasse playthrough, measured by Epic 5).** A layout of D2 tore its lap
+under its builder alone, as the lap was being nailed:
+
+- beam-9 a cantilever off the near rim, tipped down 0.2 m to its tip;
+- beam-10 lapped 0.66 m onto that tip, rising to the far rim and nailed into it.
+
+The two beams form a V and touch only at beam-10's end, just behind its nails. The solve's edge (the
+tip side) had no contact, so the rule took the contact behind, 0.116 m away, as the lever. The
+geometric lever was 0.556 m. Withdrawal read 4.2 kN instead of about 0.95, and the lap tore at 1.38
+with 2 nails in. With the rule off, it held.
+
+**The change.** The rule may lengthen the lever, never shorten it:
+`reach = max(geometric, min(faceReach, far))`. The case it is for is a lever too short on the wrong
+side (the gorge lap: 0.038 → 0.26 m). Shortening a long lever to one contact was never the intent:
+it is the yard bridge's spike, and 2,965 of the audit's 3,484 flicker firings.
+
+**Measured.**
+
+- The row in `tests/unit/prying.test.ts`: the crevasse lap placed as it was, by setup, and nailed as
+  it was. It holds at 0.37. With the shortening, it tears at 2.18, at both cell sizes.
+- Epic 10's layouts on the playthrough: layout 4's lap no longer tears as it is nailed; layout 5's
+  lap holds, and its stone anchor gives way near the far rim, as on the meter before ADR 0017.
+- Unchanged: the gate row (the rule fires 0 times there), `UNDERBUILT_CREAK` (stone), Epic 9's
+  layout (a lengthening), the full suite.
