@@ -274,26 +274,49 @@ the rope event's sound ("Snap! A rope parted"). The winch keeps its own straight
 | `bridge-online.test.ts`, `net-robust.test.ts`, `victory-net.test.ts`, `celebration.test.ts` | rerun; they use `NET_PROTOCOL − 1`           |
 | `smoke.spec.ts`, `accessibility.spec.ts`, `split-screen.spec.ts`                            | new button, prompts and outlines             |
 
-## Content (PR B, layout to agree with the Conductor and Epic 9)
+## Content (PR B): the ravine and its rope bridge
 
-A 14–18 m crossing fits on its own only on the climb, around u 125–160. The other free stretches
-are too short. I propose a new channel, a ravine of about 16 m, at about u 150. It would be listed
-in `CHANNELS` (which gives terrain cutting, safe ground and lost-in-gap behaviour for free), with:
+**Where (agreed with the Conductor and Epic 9):**
 
-- a rock outcrop or stump behind each rim, for backstays and ground ties;
-- a staging pile of beams and planks;
-- a checkpoint before the rim.
+- A 16 m ravine across the climb, rims at u 129.5 and 145.5. It is part of stage 6, not a new stage;
+  the stage starts at u 125 and its objective says to rope-bridge the ravine. It is in `CHANNELS`,
+  so terrain cutting, safe ground and lost-in-gap come with it. Its bed is 4 m down.
+- The works moved to make room: the hall's near face is at t ≥ 9, the tanks moved, the pipe run went.
+- The bridge's line is t 1.1, where the road (bending past u 140) meets the far rim. A rock pillar
+  stands 2 m behind each rim, 2.9 m either side of the line: anchors for the cables, clear of the road.
+- Feet-only ramps down each wall and a path over the bed (`ravine-ramps`, a detour): how a beaver
+  walks a rope's end over before there is a bridge. The bucket can't be held on a ramp.
+- The ravine's own pile: the sawmill's 4 spare beams and 15 spare planks, plus 3 planks of its own
+  (`RAVINE_PLANKS`: 3 more entities, measured within the headroom).
 
-The designed layout:
+**The designed bridge** (tests/unit/ravine-helpers.ts `ravineBridge`):
 
-- two beam towers on each rim, nailed to the rim rock;
-- two main cables with about 1.6 m of sag (1/10 of the span), backstayed to the rocks;
-- hangers every 2 m;
-- a deck of beams lapped and nailed end to end, decked with planks.
+- a nailed cantilever from each rim, 1.2 m out, so the deck meets each rim flat;
+- the walkway, two planks wide, lapped under the near tip and over the far one: six bays, each
+  two planks nailed (4 nails each) to a cross plank under their near end. The cross plank hangs from
+  its tips, 2.2 m apart, so a bay doesn't roll; the planks' far ends hang from the cable on the
+  other side (crossed, so the two pull each other in, not apart);
+- two main cables rock to rock, 1.8 m of sag, tied short by what the deck's weight stretches them,
+  knotted over each joint. 54 nails, 36 ropes, 12 knots;
+- built level on props; the props go; the hangers are taken up a little at a time until the deck is
+  back where it was built (under its weight the cables swing in and stretch, and it sank about 1 m
+  in the middle), as a builder shortens a rope that hangs low.
 
-It must be built and crossed by input, solo and duo, with measured rows as in
-`foot-crossings.test.ts`. The fog zone (138–166) and the surge (#88) are Epic 9's, and I'll fit
-around them.
+**What didn't work, and why:**
+
+- _One plank wide:_ it rolled and slid a few cm under a walker, who walked off its 0.2 m. It is kept
+  as a reported row.
+- _A ladder_ (both lines nailed to cross planks shared at every joint): settling pried 14 to 40
+  nails out. Each plank end bears on 5 cm of cross plank, so a small bend reads as 20–100 kN of
+  pull. It still tears with Epic 5's prying rule (ADR 0017): 38 of 54 nails. No nailed joint
+  between bays, and no nailed loop, is the rule here.
+- _Narrow hangers at the planks' ends:_ the bays rolled. _Hangers to the same side:_ the two planks
+  of a bay splayed apart.
+- _Camber:_ superseded by taking the hangers up; it bent the deck against its nails.
+
+**Measured (rows in tests/unit/ravine.test.ts, 10 cm tier):** see the PR. Solo by input crosses 5 of
+5 with the bucket. Duo is a separate decision (the Conductor's, with the owner): the main cables
+give 0.5–0.7 m under one beaver, so two walking close set the deck bouncing.
 
 ## Consequences
 
