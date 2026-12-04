@@ -10,7 +10,7 @@
 // e.g. serve each build with `npx vite preview --port 4391 --outDir <dir>`, capture both, compare.
 // Capture the same build twice first: the two must match exactly, or the harness is noisy.
 //
-// A scene is { name, q (query string), cams: [...], fp?: true }. With no fp, a cam is
+// A scene is { name, q (query string), cams: [...], fp?: true, players?: n }. With no fp, a cam is
 // [px, py, pz, fx, fy, fz] for the orbit camera, or null for the level's own view. With fp, a cam
 // is [x, z, yaw, pitch]: the player is placed there in first person, then the sim runs on to an
 // exact time (1 s, 2 s, ... for cam 0, 1, ...) and pauses, the same in every run.
@@ -38,6 +38,8 @@ async function capture(base, label, scenesFile, noShadows, noSort, noWater = fal
         await page.addInitScript(hook);
         await page.goto(`${base}/${sc.q}`);
         await page.waitForFunction(() => window.__riverLab?.ready === true, null, { timeout: 200_000 });
+        // split screen: that many local players, each view its own camera
+        if (sc.players) await page.evaluate((n) => window.__riverLab.setPlayers(n), sc.players);
         for (const [i, cam] of sc.cams.entries()) {
             if (sc.fp)
                 // place the player (two sim steps), then run the sim to a fixed time and pause there
