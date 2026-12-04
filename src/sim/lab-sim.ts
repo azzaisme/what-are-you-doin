@@ -25,7 +25,7 @@ import {
     BEAVER_WALK_PHASE
 } from '../assets/beaver.ts';
 import { BODY } from '../assets/player-body.ts';
-import { BUCKET_HANDLE_TOP, BUCKET_HEIGHT, BUCKET_LITRES, LOG_RADIUS } from '../assets/props.ts';
+import { BUCKET_HANDLE_TOP, BUCKET_HEIGHT, BUCKET_LITRES, LOG_RADIUS, SKID_HALF } from '../assets/props.ts';
 import {
     UTE_ANIM_CHANNELS,
     UTE_DROP_0,
@@ -94,7 +94,7 @@ import type { AnimEvents, AnimOutput } from './player-anim.ts';
 import { Sawmill } from './sawmill.ts';
 import { ANIM_MAX, SnapshotRing, writeEntity } from './snapshots.ts';
 import { WATER } from './water.ts';
-import { WINCH_ROPE, Winch } from './winch.ts';
+import { SKID_HOOK_IN, WINCH_ROPE, Winch, endHookPoint } from './winch.ts';
 import type { WinchEvent, WinchEventKind } from './winch.ts';
 
 export type { PlayerCommand, SimEntity };
@@ -455,9 +455,14 @@ export class LabSim {
         this.vehicle = drivable ? new UteVehicle(pw, this.ute.id, ute.pose) : null;
         this.joints = new JointSystem(pw);
         this.ropes = new RopeSystem(pw);
-        // (its hook never goes into the bucket: the bucket crosses only over what is built, #132)
+        // (its hook never goes into the bucket: the bucket crosses only over what is built, #132; it
+        // goes into the works' skid at an end, #86)
+        const skid = this.entities.find((e) => e.name === 'skid')?.id ?? -1;
         this.winches = (this.level.winches ?? []).map(
-            (spot) => new Winch(pw, this.ropes, spot, (id) => id !== this.bucket.id)
+            (spot) =>
+                new Winch(pw, this.ropes, spot, (id, local) =>
+                    id === this.bucket.id ? null : id === skid ? endHookPoint(local, SKID_HALF.x - SKID_HOOK_IN) : local
+                )
         );
         this.seats.fill(-1);
         this.uteSafeSet = false;

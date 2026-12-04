@@ -52,6 +52,18 @@ export interface WinchSpot {
     minLength?: number;
 }
 
+/** How far in from the skid's very end its hook goes (m). */
+export const SKID_HOOK_IN = 0.2;
+
+/**
+ * The hook point on a long piece hooked by its end (the works' skid, #86): wherever the view meets it,
+ * the hook goes in at the nearer end (`half` out along its length, x), on the face the view met, in
+ * the middle across. Hooked in the middle, the hauled skid would lean steeper than a beaver climbs.
+ */
+export function endHookPoint(local: Vec3, half: number): Vec3 {
+    return { x: local.x < 0 ? -half : half, y: local.y, z: 0 };
+}
+
 /** A winch's drum height above its ground (m). */
 export function drumHeightOf(s: WinchSpot): number {
     return s.drumHeight ?? WINCH.drumHeight;
@@ -117,14 +129,23 @@ export class Winch {
     private stalled = 0;
     /** The hook lies at its rest (WinchSpot.hookRest), lowered, until a beaver takes it. */
     private resting: boolean;
-    /** What the hook may go into (the bucket is not: it crosses only over what is built, #132). */
-    private readonly hookable: (id: number) => boolean;
+    /**
+     * Where the hook goes into body `id`, given where the view met it (its frame): null, it won't go in
+     * (the bucket: it crosses only over what is built, #132); or a point of the body's own (the skid's
+     * ends, #86); by default where the view met it.
+     */
+    private readonly hookAt: (id: number, local: Vec3) => Vec3 | null;
 
-    constructor(pw: PhysicsWorld, ropes: RopeSystem, spot: WinchSpot, hookable: (id: number) => boolean = () => true) {
+    constructor(
+        pw: PhysicsWorld,
+        ropes: RopeSystem,
+        spot: WinchSpot,
+        hookAt: (id: number, local: Vec3) => Vec3 | null = (_id, local) => local
+    ) {
         this.pw = pw;
         this.ropes = ropes;
         this.spot = spot;
-        this.hookable = hookable;
+        this.hookAt = hookAt;
         this.resting = !!spot.hookRest;
     }
 
@@ -191,13 +212,18 @@ export class Winch {
         // carrying the hook: it goes into the piece you look at
         if (this.carrier === i) {
             const hit = this.pw.viewHit(eye, yaw, pitch, i);
-            if (!hit || !this.hookable(hit.pb.id)) return true; // (nothing it can go into: you keep the hook)
+            if (!hit) return true; // (nothing it can go into: you keep the hook)
             const b = hit.pb.body;
             const t = b.translation();
             const q = b.rotation();
-            const local = inverseRotate(q, hit.point.x - t.x, hit.point.y - t.y, hit.point.z - t.z);
+            const local = this.hookAt(
+                hit.pb.id,
+                inverseRotate(q, hit.point.x - t.x, hit.point.y - t.y, hit.point.z - t.z)
+            );
+            if (!local) return true;
+            const at = inverseRotate({ x: -q.x, y: -q.y, z: -q.z, w: q.w }, local.x, local.y, local.z);
             const d = this.drum;
-            const span = Math.hypot(hit.point.x - d.x, hit.point.y - d.y, hit.point.z - d.z);
+            const span = Math.hypot(t.x + at.x - d.x, t.y + at.y - d.y, t.z + at.z - d.z);
             const id = this.ropes.tie(hit.pb.id, local, GROUND, d, span + WINCH.slack, WINCH_ROPE);
             if (id < 0) return true;
             this.ropeId = id;
@@ -292,15 +318,6 @@ export class Winch {
         if (this.resting && this.spot.hookRest)
             return { from: this.drum, body: -1, local: { ...this.spot.hookRest }, player: -1, rest: true };
         return null;
-    }
-
-    /** Lets go of everything (a level reset). */
-    reset(): void {
-        if (this.ropeId >= 0) this.ropes.cut(this.ropeId);
-        this.ropeId = -1;
-        this.carrier = -1;
-        this.cranker = -1;
-        this.resting = !!this.spot.hookRest;
     }
 }
 

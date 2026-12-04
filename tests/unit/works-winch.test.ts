@@ -10,6 +10,7 @@ import {
     WORKS_HOOK_REST,
     WORKS_SKID,
     WORKS_STEPS,
+    WORKS_STEP_RISER,
     WORKS_STEPS_T,
     WORKS_WINCH,
     routeT,
@@ -24,7 +25,7 @@ import { ACTION_DROP, neutralCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
 import { EYE_HEIGHT, HEAVY_JUMP_TEXT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
-import { WINCH_PULL, drumHeightOf } from '../../src/sim/winch.ts';
+import { SKID_HOOK_IN, WINCH_PULL, drumHeightOf } from '../../src/sim/winch.ts';
 import type { Winch } from '../../src/sim/winch.ts';
 import { pose, quatRotate, vec3 } from '../../src/voxels/math.ts';
 
@@ -264,13 +265,17 @@ function* takeHook(a: Actor): Script {
     expect(worksWinch(a.s).carrying, 'took the lowered hook').toBe(a.slot);
 }
 
-/** By input: carrying the hook, to the skid's wall-side end; look at it and grab (the hook goes in). */
-function* hookSkid(a: Actor): Script {
+/**
+ * By input: carrying the hook, to the skid's wall-side end; look at it (at `along` m out from the
+ * skid's middle, towards the wall; default near its end) and grab (the hook goes in).
+ */
+function* hookSkid(a: Actor, along = SKID_HALF.x - 0.2): Script {
     const e = skidEnd(a.s);
-    const by = routeToWorld(routeU(e.x, e.z) + 0.9, LANE);
+    // (stood 1.1 m from the point looked at, along the skid's line)
+    const by = routeToWorld(routeU(e.x, e.z) + 0.9 - (SKID_HALF.x - 0.2 - along), LANE);
     expect(yield* a.walkTo(by.x, by.z, 0.25, 1200), 'by the skid').toBe(true);
     const k = skidOf(a.s);
-    const o = quatRotate(k.pose.q, SKID_HALF.x - 0.2, SKID_HALF.y, 0, vec3());
+    const o = quatRotate(k.pose.q, along, SKID_HALF.y, 0, vec3());
     yield* a.lookAt(k.pose.p.x + o.x, k.pose.p.y + o.y, k.pose.p.z + o.z, 20);
     yield* a.step({ grab: true });
     yield* a.step();
@@ -490,6 +495,36 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         expect(Math.hypot(e2.x - at.x, e2.y - at.y, e2.z - at.z), 'at rest on the wall').toBeLessThan(0.01);
     }, 180_000);
 
+    it('the hook goes into the skid at its nearer end: aimed at its middle, by input, it goes in at the end, and the hauled ramp leans as from the end', () => {
+        const s = run();
+        setUp(s);
+        const a = new Actor(s);
+        const w = worksWinch(s);
+        act(a, standAt(a, WALL.u - 4, LANE + 1.5));
+        act(a, takeHook(a));
+        // looking at the skid's middle (5 cm towards the wall, so the nearer end is the wall-side one)
+        act(a, hookSkid(a, 0.05));
+        expect(w.hooked, 'hooked into the skid').toBe(skidOf(s).id);
+        const v = w.view();
+        expect(v.body).toBe(skidOf(s).id);
+        expect(v.local.x, 'the hook in at the wall-side end').toBeCloseTo(SKID_HALF.x - SKID_HOOK_IN, 6);
+        expect(v.local.z, 'in the middle across').toBe(0);
+        // cranked by input to the stop and let go: a ramp a beaver climbs
+        act(a, outOfTheWay(a));
+        act(a, standAt(a, WALL.u + 2.2, LANE));
+        act(a, crankUp(a));
+        act(a, a.step({}, 120));
+        const along = quatRotate(skidOf(s).pose.q, 1, 0, 0, vec3());
+        const angle = (Math.asin(along.y) * 180) / Math.PI;
+        const e = skidEnd(s);
+        console.log(
+            `works hook: aimed at the skid's middle, hooked at local x ${v.local.x.toFixed(2)}; hauled, the ramp at ${angle.toFixed(1)}°`
+        );
+        expect(routeU(e.x, e.z), 'its end over the wall').toBeGreaterThan(WALL.u - 0.05);
+        expect(angle).toBeGreaterThan(28);
+        expect(angle).toBeLessThan(40);
+    }, 180_000);
+
     it('the hook starts lowered: at the drum there is none to take; below, a beaver takes it where it lies', () => {
         const s = run();
         setUp(s);
@@ -511,6 +546,80 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         expect(w.carrying).toBe(-1);
         expect(w.atRest, 'back on the drum, not lowered again').toBe(false);
     }, 120_000);
+
+    it('carrying the works hook, a grab at another winch goes to the works hook alone: that winch hands out no second hook, and is not cranked', () => {
+        // (the Valley's two winches are further apart than a hook's rope reaches: a copy of it with the
+        // yard's winch set down in the lower yard, by the works hook)
+        const near = routeToWorld(WALL.u - 7, LANE - 3);
+        const level = {
+            ...valleyLevel,
+            winches: [{ x: near.x, z: near.z, y: WALL.low, yaw: ROUTE_YAW }, WORKS_WINCH]
+        };
+        const s = new LabSim({ level, hazards: false });
+        s.step(neutralCommand(0));
+        s.fpActive = true;
+        s.progress.step = 4;
+        setUp(s);
+        const a = new Actor(s);
+        const w = worksWinch(s);
+        const other = s.winches.find((x) => x !== w)!;
+        act(a, standAt(a, WALL.u - 4, LANE + 1.5));
+        act(a, takeHook(a));
+        expect(w.carrying).toBe(0);
+        // by input: to the other winch, a metre off its drum; look at the drum and grab
+        const d = other.drum;
+        const by = routeToWorld(WALL.u - 7 + 1, LANE - 3);
+        expect(act(a, a.walkTo(by.x, by.z, 0.25, 1200)), 'to the other winch').toBe(true);
+        act(a, a.lookAt(d.x, d.y, d.z, 20));
+        expect(other.looksAt(vec3(a.p.x, a.p.y + EYE_HEIGHT, a.p.z), a.yaw, a.pitch), 'its drum in view').toBe(true);
+        expect(w.carrying, 'still carrying the works hook there').toBe(0);
+        act(a, a.step({ grab: true }));
+        act(a, a.step({}, 5));
+        expect(other.carrying, 'no hook from the other winch').toBe(-1);
+        expect(other.cranking, 'not cranking it').toBe(-1);
+        expect(w.carrying, 'still carrying the works hook').toBe(0);
+        // (with empty hands, the same grab takes that winch's hook: it was in reach)
+        act(a, a.step({ action: ACTION_DROP }));
+        act(a, a.step({}, 5));
+        expect(w.carrying, 'the works hook back to its drum').toBe(-1);
+        act(a, a.step({ grab: true }));
+        act(a, a.step({}, 5));
+        expect(other.carrying, 'empty-handed, the other winch’s hook').toBe(0);
+    }, 60_000);
+
+    it('Restart level: the works hook lies lowered again, the skid back where it lay, no rope out', () => {
+        const s = run();
+        setUp(s);
+        const a = new Actor(s);
+        const k0 = { ...skidOf(s).pose.p };
+        act(a, standAt(a, WALL.u - 4, LANE + 1.5));
+        act(a, takeHook(a));
+        act(a, hookSkid(a));
+        act(a, outOfTheWay(a));
+        act(a, standAt(a, WALL.u + 2.2, LANE));
+        act(a, startCrank(a));
+        act(
+            a,
+            until(a, () => skidEnd(s).y > WALL.low + 0.8)
+        );
+        expect(worksWinch(s).hooked).toBe(skidOf(s).id);
+        // the menu's Restart level
+        s.reset();
+        s.step(neutralCommand(0));
+        const w = worksWinch(s);
+        expect(w.atRest, 'the hook lowered again').toBe(true);
+        expect(w.hooked, 'no rope out').toBe(-1);
+        expect(w.carrying).toBe(-1);
+        expect(w.cranking).toBe(-1);
+        expect(w.view().rest, 'drawn lying at its rest').toBe(true);
+        const k = skidOf(s).pose.p;
+        expect(Math.hypot(k.x - k0.x, k.y - k0.y, k.z - k0.z), 'the skid back where it lay').toBeLessThan(0.05);
+        // and by input, a beaver below takes it there again
+        const b = new Actor(s);
+        s.fpActive = true;
+        act(b, standAt(b, WALL.u - 4, LANE + 1.5));
+        act(b, takeHook(b));
+    }, 180_000);
 
     it('the bucket: the works hook won’t go into it', () => {
         const s = run();
@@ -667,6 +776,66 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
         act(ad, standAt(ad, WALL.u + 0.6, STEPS_T));
         expect(act(ad, ad.grabBucket()), 'out of reach from the top').toBe(false);
     }, 180_000);
+
+    it('guard: holding the bucket, no approach gets a beaver above the steps’ first tread (sprint or walk, weaving, with and without jumps)', () => {
+        // the steps' first tread's top at its back (its highest point), over the lower yard
+        const top0 = WORKS_STEPS[0].back - WALL.low;
+        const s = run();
+        const a = new Actor(s);
+        let worst = -Infinity;
+        let worstAt = '';
+        let runs = 0;
+        for (const ang of [-30, -20, -10, 0, 10, 20, 30])
+            for (const amp of [0, 0.3, 0.5])
+                for (const sprint of [true, false])
+                    for (const jump of [false, true]) {
+                        // set-up: the full bucket on the yard floor, the beaver behind it, 2.5 m out from the
+                        // steps at the angle; then by input: it grabs the bucket and runs at the steps
+                        const rad = (ang * Math.PI) / 180;
+                        const bu = WORKS_STEPS[0].u - Math.cos(rad) * 2.5;
+                        const bt = STEPS_T + Math.sin(rad) * 2.5;
+                        const bw = routeToWorld(bu, bt);
+                        const pw = routeToWorld(bu - Math.cos(rad) * 1.1, bt + Math.sin(rad) * 1.1);
+                        s.physics.place(s.bucket.id, pose(bw.x, WALL.low + 0.02, bw.z));
+                        s.placePlayer(pw.x, pw.z, ROUTE_YAW, 0);
+                        a.yaw = ROUTE_YAW;
+                        a.pitch = 0;
+                        act(a, a.step({}, 20));
+                        expect(act(a, a.grabBucket()), `grabbed (ang ${ang})`).toBe(true);
+                        a.pitch = 0;
+                        let hi = -Infinity;
+                        act(
+                            a,
+                            (function* () {
+                                for (let n = 0; n < 420; n++) {
+                                    const tgt =
+                                        n < 200
+                                            ? routeToWorld(WORKS_STEPS[0].u, STEPS_T)
+                                            : routeToWorld(WALL.u + 0.6, STEPS_T);
+                                    a.yaw =
+                                        Math.atan2(-(tgt.x - a.p.x), -(tgt.z - a.p.z)) +
+                                        (n % 200 < 100 ? Math.sin(n * 0.07) * amp : 0);
+                                    yield a.cmd({ moveZ: 1, sprint, jump: jump && a.p.grounded && n % 10 === 0 });
+                                    if (s.physics.heldIdOf(0) === s.bucket.id) hi = Math.max(hi, a.p.y - WALL.low);
+                                }
+                            })()
+                        );
+                        runs++;
+                        if (hi > worst) {
+                            worst = hi;
+                            worstAt = `ang ${ang} amp ${amp} ${sprint ? 'sprint' : 'walk'}${jump ? ' jumping' : ''}`;
+                        }
+                        expect(
+                            hi,
+                            `holding the bucket, never above the first tread (ang ${ang} amp ${amp} ${sprint ? 'sprint' : 'walk'}${jump ? ' jumping' : ''})`
+                        ).toBeLessThan(top0 + 0.05);
+                        act(a, a.step({ action: ACTION_DROP }));
+                        act(a, a.step({}, 30));
+                    }
+        console.log(
+            `works steps guard: ${runs} approaches; the highest a beaver holding the bucket got: ${worst.toFixed(3)} m over the yard (${worstAt}); the first tread's top at its back ${top0.toFixed(3)} m, the risers ${WORKS_STEP_RISER.toFixed(3)} m`
+        );
+    }, 600_000);
 
     it('deterministic: the same haul twice gives the same skid, tick by tick', () => {
         const trace = () => {

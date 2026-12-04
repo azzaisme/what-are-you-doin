@@ -71,14 +71,16 @@ const EXPECTED: Record<string, { histogram: Record<string, number>; hash: string
             '0.030 min': 4,
             '0.500 avg': 56,
             '0.600 avg': 1785,
-            // (#86, the works winch: the six crates at 0.7 gone; the skid, the hoist's seven pieces and
-            // the operator's three steps at 0.8)
-            '0.700 avg': 57,
+            '0.700 avg': 74,
             '0.750 avg': 16,
-            '0.800 avg': 657,
+            '0.800 avg': 669,
             '0.900 avg': 86
         },
-        hash: '08526332'
+        // (#54 D1 and D2 on d7c43bd: 0.7 +17, the culvert's planks; 0.8 +11, the static pieces: its 4
+        // headwall seats, 2 kerbs and 2 cills, and 3 more boulders in the wider crevasse; then 0.8 +2,
+        // the gorge pile's bearers. #86, the works winch: 0.7 -6, the six crates gone; 0.8 +10, the
+        // skid, the hoist's seven pieces and the operator's two steps)
+        hash: 'a314fd4f'
     },
     yard: {
         histogram: {
