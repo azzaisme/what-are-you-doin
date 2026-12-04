@@ -306,10 +306,24 @@ the rope event's sound ("Snap! A rope parted"). The winch keeps its own straight
 
 - _One plank wide:_ it rolled and slid a few cm under a walker, who walked off its 0.2 m. It is kept
   as a reported row.
-- _A ladder_ (both lines nailed to cross planks shared at every joint): settling pried 14 to 40
-  nails out. Each plank end bears on 5 cm of cross plank, so a small bend reads as 20–100 kN of
-  pull. It still tears with Epic 5's prying rule (ADR 0017): 38 of 54 nails. No nailed joint
-  between bays, and no nailed loop, is the rule here.
+- _A ladder_ (both lines nailed to cross planks shared at every joint) is **a known case: it tears
+  while settling, and the meter is right.** Nailed at both ends onto shared crosses, the planks make
+  one stiff 13.6 m beam (Rapier's joints are rigid), which has to follow the cables' uneven sag on
+  stretchy hangers. Each joint carries that bending, up to 1.25 kN·m, through a lever of about 3 cm
+  (the plank end's 5 cm on its cross plank), so it reads as 12–36 kN of pull. Epic 5 traced it
+  (no folded contacts, so ADR 0017's prying rule doesn't apply) and the Conductor ruled no meter
+  change. Measured on the same set-up:
+
+    | Deck                                           | Nails        | Joints broken while settling                                         |
+    | ---------------------------------------------- | ------------ | -------------------------------------------------------------------- |
+    | Ladder, plank ends nailed at both ends         | 54 (38 torn) | 19                                                                   |
+    | Ladder, plank ends nailed at the near end only | 34           | 2 (a cross nailed on one side of its middle, turning in the take-up) |
+    | Tray (shipped)                                 | 54           | 0 (settled peak utilization 0.07)                                    |
+
+    Real rope bridges lash their planks instead of nailing them into one beam. Here the rule is no
+    nailed joint between bays and no nailed loop. For a ladder look, nail each plank at one end only
+    and let the other rest (and nail each cross on both sides of its middle).
+
 - _Narrow hangers at the planks' ends:_ the bays rolled. _Hangers to the same side:_ the two planks
   of a bay splayed apart.
 - _Camber:_ superseded by taking the hangers up; it bent the deck against its nails.

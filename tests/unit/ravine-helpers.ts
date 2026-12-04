@@ -75,7 +75,7 @@ export interface RavineBridge {
  *   under their near end (4 nails each) and hung by it from its tips, 2.2 m apart (so a bay doesn't
  *   roll), and by its planks' far ends, each from the cable on the other side (crossed: the two pull
  *   each other in, not apart). No nailed joint between bays, and no nailed loop: nailed into one
- *   ladder, settling pried 14 to 40 nails out (ADR 0016; still so with ADR 0017's prying rule);
+ *   ladder, settling pried up to 38 of 54 nails out (ADR 0016's known case);
  * - two main cables slung between the rock pillars, CABLE_SAG of sag, tied short by what the deck's
  *   weight stretches them, knotted over each joint;
  * - built level from rim to rim on props, which then go; the hangers are then taken up, a little at
