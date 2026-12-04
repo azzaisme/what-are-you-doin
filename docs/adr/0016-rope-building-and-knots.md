@@ -330,9 +330,10 @@ the rope event's sound ("Snap! A rope parted"). The winch keeps its own straight
 
 **Measured (rows in tests/unit/ravine.test.ts, 10 cm tier):** see the PR. Solo by input crosses 5 of
 5 with the bucket. **Duo** (two beavers 1.5 m apart, both on the bridge at once) stays a reported row:
-the owner's call is **one beaver at a time**. It crosses 3 of 3 since the step-up (#180) and ADR 0017
-landed (0 to 1 of 3 before, on the same layout), but the main cables give 0.5–0.7 m under one beaver,
-so two walking close set the deck bouncing. In co-op, the first time a second beaver stands on a
+the owner's call is **one beaver at a time**. It crossed 3 of 3 once the step-up (#180) and ADR 0017
+landed (0 to 1 of 3 before, on the same layout), and 2 of 3 since the meter's prying rule only
+lengthens the lever (#184: in one run a bay's 2 nails break and it drops). The main cables give
+0.5–0.7 m under one beaver, so two walking close set the deck bouncing. In co-op, the first time a second beaver stands on a
 rope-hung deck (a body nailed into a group a player's rope is tied to) while another is on one, the
 hint "The rope bridge takes one beaver at a time: wait for the other to cross." is shown once a run
 (LabSim's `ROPE_BRIDGE_TEXT`). Solo never shows it. What the feet are on comes from
