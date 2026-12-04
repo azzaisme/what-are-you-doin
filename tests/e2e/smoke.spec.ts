@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import pngjs from 'pngjs';
@@ -1143,6 +1145,214 @@ test('the Valley draws whole tile columns: draw calls at the start, settled (#10
     }
     expect(s.voxel.rejected).toBe(0);
     expect(s.voxel.maskRejected).toBe(0);
+    expect(problems).toEqual([]);
+});
+
+test('the water cameras draw no shadow pass of their own: they sample the main camera’s cascades; in split screen every camera keeps its own (#24)', async ({
+    page
+}) => {
+    test.setTimeout(600_000);
+    await page.addInitScript({ path: path.resolve('.claude/skills/inspect-runtime/scripts/devtools-hook.js') });
+    const problems = await boot(page, '?level=valley&t=0.01&quality=high&noui#cell100');
+    type W = Lab & {
+        nearTiles(): number;
+        setPlayers(n: number): void;
+        waterShadows(on?: boolean): { installed: boolean; enabled: boolean; reason: string };
+        set(id: string, v: string | number | boolean): void;
+    };
+    // the near world built round the start (it is streamed in), then the counts
+    let last = -1;
+    let stable = 0;
+    for (let i = 0; i < 300 && stable < 6; i++) {
+        await page.waitForTimeout(1000);
+        const n = await lab(page, (l) => (l as W).nearTiles());
+        stable = n === last ? stable + 1 : 0;
+        last = n;
+    }
+    /** Over 5 frames: the sun's shadow passes (one per cascade) per camera, and draw calls a frame. */
+    const passes = () =>
+        page.evaluate(async () => {
+            type R = {
+                renderFace(
+                    light: unknown,
+                    camera: { node?: { name: string } } | null,
+                    face: number,
+                    clear: boolean
+                ): void;
+            };
+            const apps = (globalThis as unknown as { __playcanvasApps: Map<unknown, unknown> }).__playcanvasApps;
+            const app = [...apps.keys()][0] as {
+                renderer: { shadowRenderer: R };
+                graphicsDevice: { draw(...a: unknown[]): unknown };
+                stats: { drawCallCount: number };
+                once(e: string, f: () => void): void;
+            };
+            const sr = app.renderer.shadowRenderer;
+            const counts: Record<string, number> = {};
+            /** Draw calls made in each camera's shadow passes. */
+            const shadowDraws: Record<string, number> = {};
+            let inPass: string | null = null;
+            const face = sr.renderFace;
+            sr.renderFace = function (this: R, light, camera, f, clear) {
+                const k = camera?.node?.name ?? '(none)';
+                counts[k] = (counts[k] ?? 0) + 1;
+                inPass = k;
+                face.call(this, light, camera, f, clear);
+                inPass = null;
+            };
+            const dev = app.graphicsDevice;
+            const draw = dev.draw;
+            dev.draw = function (this: unknown, ...a: unknown[]) {
+                if (inPass) shadowDraws[inPass] = (shadowDraws[inPass] ?? 0) + 1;
+                return draw.apply(this, a);
+            };
+            const frame = () => new Promise<void>((r) => app.once('frameend', r));
+            await frame();
+            let draws = 0;
+            for (const k of Object.keys(counts)) delete counts[k];
+            for (const k of Object.keys(shadowDraws)) delete shadowDraws[k];
+            for (let i = 0; i < 5; i++) {
+                await frame();
+                draws += app.stats.drawCallCount;
+            }
+            sr.renderFace = face;
+            dev.draw = draw;
+            for (const k of Object.keys(shadowDraws)) shadowDraws[k] /= 5;
+            return { counts, shadowDraws, draws: draws / 5 };
+        });
+    /** For each water camera: whether the sun gives it the main camera's shadow data. */
+    const sameData = () =>
+        page.evaluate(() => {
+            type Cam = { camera?: { camera: object } } | null;
+            const apps = (globalThis as unknown as { __playcanvasApps: Map<unknown, unknown> }).__playcanvasApps;
+            const app = [...apps.keys()][0] as {
+                root: {
+                    findByName(n: string): { light: { light: { getRenderData(c: object, f: number): object } } };
+                    find(f: (n: { script?: { has?(s: string): boolean } }) => boolean): {
+                        script: { water: { cameraEntity: Cam; _reflectionEntity: Cam; _refractionEntity: Cam } };
+                    }[];
+                };
+            };
+            const sun = app.root.findByName('Sun').light.light;
+            const w = app.root.find((n) => !!n.script?.has?.('water'))[0].script.water;
+            const main = w.cameraEntity!.camera!.camera;
+            const out: Record<string, boolean> = {};
+            for (const [k, e] of [
+                ['River:WaterReflection', w._reflectionEntity],
+                ['River:WaterRefraction', w._refractionEntity]
+            ] as const) {
+                const c = e?.camera?.camera;
+                if (c) out[k] = sun.getRenderData(c, 0) === sun.getRenderData(main, 0);
+            }
+            return out;
+        });
+    /** The water's reflection source and refraction (and sets the source, if given). */
+    const waterSetting = (source?: string) =>
+        page.evaluate((src) => {
+            const apps = (globalThis as unknown as { __playcanvasApps: Map<unknown, unknown> }).__playcanvasApps;
+            const app = [...apps.keys()][0] as {
+                root: {
+                    find(f: (n: { script?: { has?(s: string): boolean } }) => boolean): {
+                        script: { water: { reflectionSource: string; refraction: boolean } };
+                    }[];
+                };
+            };
+            const w = app.root.find((n) => !!n.script?.has?.('water'))[0].script.water;
+            if (src) w.reflectionSource = src;
+            return { reflectionSource: w.reflectionSource, refraction: w.refraction };
+        }, source);
+    /**
+     * The shadow resolution changed (as a quality change does): the light's shadow map is destroyed,
+     * and the culler makes a blank one. Shadow passes per camera in the frame after the change and
+     * in the one after that.
+     */
+    const resolutionChange = () =>
+        page.evaluate(async () => {
+            type R = { renderFace(light: unknown, camera: { node?: { name: string } } | null, ...a: unknown[]): void };
+            const apps = (globalThis as unknown as { __playcanvasApps: Map<unknown, unknown> }).__playcanvasApps;
+            const app = [...apps.keys()][0] as {
+                renderer: { shadowRenderer: R };
+                root: { findByName(n: string): { light: { shadowResolution: number } } };
+                once(e: string, f: () => void): void;
+            };
+            const sr = app.renderer.shadowRenderer;
+            const sun = app.root.findByName('Sun').light;
+            const frame = () => new Promise<void>((r) => app.once('frameend', r));
+            let counts: Record<string, number> = {};
+            const face = sr.renderFace;
+            sr.renderFace = function (this: R, light, camera, ...a) {
+                const k = camera?.node?.name ?? '(none)';
+                counts[k] = (counts[k] ?? 0) + 1;
+                face.call(this, light, camera, ...a);
+            };
+            await frame();
+            const was = sun.shadowResolution;
+            sun.shadowResolution = was / 2;
+            counts = {};
+            await frame();
+            const first = counts;
+            counts = {};
+            await frame();
+            const second = counts;
+            sr.renderFace = face;
+            sun.shadowResolution = was;
+            await frame();
+            await frame();
+            return { first, second };
+        });
+    const water = ['River:WaterReflection', 'River:WaterRefraction'];
+    expect(await lab(page, (l) => (l as W).waterShadows())).toEqual({ installed: true, enabled: true, reason: '' });
+    const shared = await passes();
+    // the water's cameras use the main camera's shadow data (its render data, the same object)
+    expect(await sameData()).toEqual({ 'River:WaterReflection': true, 'River:WaterRefraction': true });
+    // a frame that begins with no shadow map (destroyed by the change; the culler makes a blank one):
+    // the water's cameras draw their own that frame, rather than sample the blank map, and share again
+    // in the next
+    const change = await resolutionChange();
+    console.info(`shadow resolution changed: ${JSON.stringify(change)}`);
+    for (const w of water) expect(change.first[w], `${w}, the frame after the change`).toBe(change.first.MainCamera);
+    expect(change.first.MainCamera).toBe(3);
+    for (const w of water) expect(change.second[w] ?? 0, `${w}, the frame after that`).toBe(0);
+    expect(change.second.MainCamera).toBe(3);
+    // the engine default, for comparison (the water's cameras draw the cascades again each)
+    await lab(page, (l) => (l as W).waterShadows(false));
+    const engine = await passes();
+    await lab(page, (l) => (l as W).waterShadows(true));
+    console.info(
+        `shadow passes in 5 frames: ${JSON.stringify(shared.counts)} (engine default ${JSON.stringify(engine.counts)}); ` +
+            `draw calls a frame ${shared.draws} (engine default ${engine.draws})`
+    );
+    // the measure sees the water cameras' passes when they are drawn: 3 cascades a frame each
+    for (const w of water) expect(engine.counts[w], `${w}, engine default`).toBe(15);
+    for (const w of water) expect(shared.counts[w] ?? 0, w).toBe(0);
+    expect(shared.counts.MainCamera).toBe(15);
+    // and the frame draws that much less: what the water cameras' shadow passes drew (measured at
+    // the start, High, 1280 x 720: 2,320 draw calls a frame with the default, 1,166 shared); 10% of
+    // slack for the world moving between the two counts
+    const saved = water.reduce((n, w) => n + (engine.shadowDraws[w] ?? 0), 0);
+    expect(saved).toBeGreaterThan(200);
+    expect(engine.draws - shared.draws).toBeGreaterThan(saved * 0.9);
+    // two views: the sun's shadow map is the light's, drawn again for each player's camera, so the
+    // water would sample whichever view drew last. The quality setting must not turn the planar
+    // water back on (it reflects the sky in split screen), and forced on, it shares nothing
+    await lab(page, (l) => (l as W).setPlayers(2));
+    await lab(page, (l) => (l as W).set('quality', 'high'));
+    await page.waitForTimeout(2000);
+    expect(await waterSetting()).toEqual({ reflectionSource: 'sky', refraction: false });
+    const split = await passes();
+    console.info(`split screen, shadow passes in 5 frames: ${JSON.stringify(split.counts)}`);
+    expect(split.counts.MainCamera).toBe(15);
+    expect(split.counts.Player2Camera).toBe(15);
+    await waterSetting('planar');
+    await page.waitForTimeout(2000);
+    const forced = await passes();
+    console.info(`split screen, planar reflection forced on: ${JSON.stringify(forced.counts)}`);
+    expect(forced.counts['River:WaterReflection'], 'its own pass').toBe(15);
+    expect(forced.counts.MainCamera).toBe(15);
+    expect(forced.counts.Player2Camera).toBe(15);
+    expect((await sameData())['River:WaterReflection'], 'its own shadow data').toBe(false);
+    await waterSetting('sky');
+    await lab(page, (l) => (l as W).setPlayers(1));
     expect(problems).toEqual([]);
 });
 
