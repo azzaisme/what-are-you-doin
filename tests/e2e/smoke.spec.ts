@@ -43,6 +43,14 @@ type Lab = {
         seat: number;
         nail: number;
     };
+    ropes(): {
+        ropes: number;
+        knots: number;
+        carried: boolean;
+        drawn: number;
+        lines: { x: number; y: number; z: number }[][];
+        hud: { tap: string; hold: string; out: number };
+    };
     joints(): {
         connections: number;
         nails: number;
@@ -915,6 +923,87 @@ test('the Timber Yard ute: get in, drive it with the keyboard, get out', async (
     const p = await lab(page, (l) => l.player());
     const u1 = await lab(page, (l) => l.ute());
     expect(Math.hypot(p.x - u1.x, p.z - u1.z)).toBeGreaterThan(1);
+    expect(problems).toEqual([]);
+});
+
+test('the Timber Yard rope (#176): X ties a beam, walked out it pays out, X ties it to the ground and it is drawn; X held on it cuts it', async ({
+    page
+}) => {
+    test.setTimeout(300_000);
+    const problems = await boot(page, '?level=yard&t=0.01&quality=low#cell100');
+    await lab(page, (l) => l.action('pause'));
+    const p0 = await lab(page, (l) => l.player());
+    // a beam flat on the ground 1 m in front of you (yaw 0 looks along -z), looked at steeply
+    await page.evaluate(
+        ([x, y, z, eye]) => {
+            const l = (window as unknown as { __riverLab: Lab }).__riverLab;
+            l.teleport(x, z, 0);
+            l.placeProp('beam-0', x, y + 0.1, z - 1, 0);
+            l.look(0, -Math.atan2(eye - 0.1, 1));
+        },
+        [p0.x, p0.y, p0.z, p0.eyeHeight]
+    );
+    await page.waitForFunction(
+        () => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().hud.tap === 'tie-first',
+        null,
+        { timeout: 60_000 }
+    );
+    await page.keyboard.press('KeyX');
+    await page.waitForFunction(() => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().carried, null, {
+        timeout: 30_000
+    });
+    // back off 3 m and look at the ground in front: the rope pays out, drawn to the hands
+    await page.evaluate(
+        ([x, z, eye]) => {
+            const l = (window as unknown as { __riverLab: Lab }).__riverLab;
+            l.teleport(x, z + 3, 0);
+            l.look(0, -Math.atan2(eye, 1.4));
+        },
+        [p0.x, p0.z, p0.eyeHeight]
+    );
+    await page.waitForFunction(
+        () => {
+            const r = (window as unknown as { __riverLab: Lab }).__riverLab.ropes();
+            return r.hud.tap === 'tie' && r.hud.out > 2 && r.drawn === 1;
+        },
+        null,
+        { timeout: 60_000 }
+    );
+    await page.keyboard.press('KeyX');
+    await page.waitForFunction(
+        () => {
+            const r = (window as unknown as { __riverLab: Lab }).__riverLab.ropes();
+            return r.ropes === 1 && !r.carried && r.drawn === 1;
+        },
+        null,
+        { timeout: 30_000 }
+    );
+    await page.screenshot({ path: 'test-results/rope-tied.png' });
+    // look at its middle from beside it: a hold would cut it; X held, it is cut
+    await page.evaluate(() => {
+        const l = (window as unknown as { __riverLab: Lab }).__riverLab;
+        const line = l.ropes().lines[0];
+        const m = line[Math.floor(line.length / 2)];
+        l.teleport(m.x + 1.6, m.z, Math.PI / 2);
+        const p = l.player();
+        const eye = { x: p.x, y: p.y + p.eyeHeight, z: p.z };
+        const dx = m.x - eye.x;
+        const dz = m.z - eye.z;
+        l.look(Math.atan2(-dx, -dz), Math.atan2(m.y - eye.y, Math.hypot(dx, dz)));
+    });
+    await page.waitForFunction(
+        () => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().hud.hold === 'cut',
+        null,
+        { timeout: 60_000 }
+    );
+    await page.keyboard.down('KeyX');
+    await page.waitForFunction(() => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().ropes === 0, null, {
+        timeout: 30_000
+    });
+    await page.keyboard.up('KeyX');
+    await ticks(page, 30);
+    // let go of: no tap after the hold (nothing tied on)
+    expect(await lab(page, (l) => l.ropes())).toMatchObject({ ropes: 0, carried: false, drawn: 0 });
     expect(problems).toEqual([]);
 });
 

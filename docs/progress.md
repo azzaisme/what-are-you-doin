@@ -8,14 +8,23 @@
     - Back on the bank it fetches the far span, carries it out over the near span and lays it: 0.37 m onto the pier beam's far end and 0.43 m onto the far cap.
     - All 12 nails held under the beaver carrying the 36 kg span, and the bucket was carried over with no falls.
 - **What does the holding:** the near span's own nails.
-    - With them left out, the near span and pier beam fell into the gorge as the beaver carried the far span out (the pier beam's one nail gave).
+    - With them left out (that run also left out the pier nails), the near span and pier beam ended in the gorge, the pier beam's one nail given. It likely gave before the far span was even fetched, as the beaver walked out on the lone span.
     - With the near span nailed but no extra pier nails, it still held (9 nails). The pier nails add margin, as Epic 5 recommends.
-    - The nails need a fairly steep view (within about 35° of square): from 0.85 m back every blow glanced off, so the beaver stands about 0.45 m behind each spot.
+    - The nails need a fairly steep view (within about 35° of square). From 0.85 m behind the near span's back end every blow glanced off, so the beaver stands 0.45 m behind it. The tip nails are driven from 0.9 m short of the tip (0.69–0.85 m from each spot), because nearer, the lone span's tip end sinks under the beaver.
 - **The mountain fog starts at u 149 now (it was 138)**, past the far bank of Epic 11's planned ravine (about u 129.5–145.5), so a fog bank never hides the rope tie-offs.
     - The fog walk test starts at u 149.5 and still walks to u 166 by the edge posts. Its in-fog check point moved from u 150 to 156.
     - The first icy pitch (u 150–162) is still under the fog, as before.
     - The browser weather spec's fog stop moved from u 148 to 149.5, just inside the zone. At 148 its two full-fog tests waited for fog that never came, and timed out.
-- **Tests:** `tests/unit/gorge-surge.test.ts`'s rebuild row now does the whole rebuild by input, with nothing laid as set-up but the bridge before the surge. `valley-weather.test.ts` follows the fog's new start. Both pass in both tiers.
+- **Tests:** `tests/unit/gorge-surge.test.ts`'s rebuild row now does the whole rebuild by input, with nothing laid as set-up but the bridge before the surge. (For the carry, the set-up also sets the bucket down on the road short of the near rim and puts the beaver back behind it, as every carry row does.) `valley-weather.test.ts` follows the fog's new start. Both pass in both tiers.
+
+## The rope tool: tie, walk out, tie tight or slack; knots; ropes on the wire (2026-12-04, Epic 11, #176, NET_PROTOCOL 7)
+
+Players carry rope as they carry nails: **X** (D-pad left, a Rope button on touch) ties a rope's first end to a piece, anchor ground or a player rope, and it pays out as the beaver walks. A tap ties the other end tight, and a hold ties it slack at the length paid out. A hold on a player rope cuts it. With empty hands, Drop lets go of a carried rope. Design: `docs/adr/0016-rope-building-and-knots.md`.
+
+- **Knots** are massless points solved to equilibrium each step (Newton per group), carrying the rope's own weight. Tying onto a rope splits it there, so a main cable is a chain of segments between hanger knots. A 16 m cable with seven hangers and 126 kg at midspan: the towers carry 3365 N of 3371 N and it settles still. Small knot bodies were measured too: the stiffness limit saw their mass, and the cables stretched metres and never settled.
+- **Many ropes on one piece:** the 60 Hz stiffness limit is now shared among a body's ropes. Each rope held to the limit on its own, a plank with 12 or more short ropes rang apart (4–17 m/s; 24 ropes snapped 13). Shared, it is still with 2 to 24. Two ropes on one body (both winches on the dolly) now stretch twice as far: 37.3 mm instead of 18.9 mm, with 583 N held instead of 586 N of 589 N. The winch, works-winch and dolly rows log the same figures as before.
+- **On the wire:** player ropes are a second list in the nail section (21-byte records, acknowledged one by one, sharing the nails' reserve). Worst case with 64 ropes and 160 nails, everything moving, eight players: **4032 B**, longest wait 2 snapshots. A late joiner has every rope and nail after 7 snapshots (350 ms). Guests draw the ropes and settle the knots themselves; in the row a knot is drawn 4 mm from where the host's physics put it.
+- **Timber Yard:** a deck of two planks under two outriggers, hung in the creek gap on six ropes tied by input. A beaver carrying a beam walks onto it, and the ropes take what it adds (104 %, in `breaking.test.ts`'s band). A single plank hung by its edges rolled over under a standing beaver.
 
 ## The gorge surges: the works' outfall sweeps loose timber off the crossing (2026-12-04, Epic 9, #88)
 

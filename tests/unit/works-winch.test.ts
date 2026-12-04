@@ -950,11 +950,11 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
             hs.stop();
         }, 240_000);
 
-    it('online: a guest of protocol 4 (before the winch ropes went on the wire as a list) is not seated (the protocol is 6 since #105b)', async () => {
+    it('online: a guest of protocol 4 (before the winch ropes went on the wire as a list) is not seated (the protocol is 7 since #176)', async () => {
         const hub = new MemoryHub();
         const host = run();
         const hs = await HostSession.start(hub.transport('host'), host, 'valley', 'wkv4');
-        expect(NET_PROTOCOL).toBe(6);
+        expect(NET_PROTOCOL).toBe(7);
         const old = await hub.transport('old-guest').join('ue-wkv4');
         old.setState({ role: 'guest', v: 4, in: {} });
         for (let i = 0; i < 30; i++) {

@@ -775,6 +775,13 @@ body.touch-play .cell-size {
     background: #3a3f48a6;
 }
 
+/* the rope (#176): the free slot left of Nail, so the buttons below keep their places */
+.touch-buttons .touch-rope {
+    grid-column: 1;
+    grid-row: 1;
+    background: #5a4a2ea6;
+}
+
 .touch-buttons .touch-grab {
     background: #6a4a1aa6;
 }

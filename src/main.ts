@@ -51,6 +51,8 @@ import { viewDistance } from './levels/view-distance.ts';
 import { degradedTransport, parseConditions } from './net/netsim.ts';
 import type { P2PTransport } from './net/p2p.ts';
 import { forgetGame, gameToRejoin, rejoinToken, rememberGame } from './net/rejoin.ts';
+import { ropeMarks, ropeWires } from './net/rope-wire.ts';
+import type { RopeMark } from './net/rope-wire.ts';
 import { GuestSession, HostSession, NET_PROTOCOL, listGames } from './net/session.ts';
 import type { GameAd } from './net/session.ts';
 import { localTransport, roomTransport } from './net/transport.ts';
@@ -59,6 +61,7 @@ import { PLAYTEST_STORAGE_KEY, PlaytestLog } from './playtest/telemetry.ts';
 import { FogDome } from './render/fog-dome.ts';
 import { NailMarkers } from './render/nail-markers.ts';
 import { ReferenceRenderer } from './render/reference.ts';
+import { RopeLines } from './render/rope-lines.ts';
 import { MAX_VIEWS, QUALITY, createLabScene } from './render/scene.ts';
 import type { Quality } from './render/scene.ts';
 import { SmoothRenderer } from './render/smooth-renderer.ts';
@@ -78,6 +81,7 @@ import type { NailMark } from './sim/joints/wire.ts';
 import { EYE_HEIGHT, LabSim, MAX_PLAYERS } from './sim/lab-sim.ts';
 import type { PropsMode } from './sim/lab-sim.ts';
 import { initPhysics } from './sim/physics/world.ts';
+import { unpackRopeHud } from './sim/rope-tool.ts';
 import { ANIM_MAX } from './sim/snapshots.ts';
 import { WATER } from './sim/water.ts';
 import { weatherCovers, weatherFog } from './sim/weather.ts';
@@ -90,6 +94,7 @@ import { withHammer } from './ui/hammer-hud.ts';
 import { OnlinePanel } from './ui/online-panel.ts';
 import { PlaytestPanel } from './ui/playtest-panel.ts';
 import { controlNames, interactionPrompt } from './ui/prompts.ts';
+import { ropeButtonLabel, withRope } from './ui/rope-hud.ts';
 import { SettingsMenu } from './ui/settings-menu.ts';
 import type { SettingValue } from './ui/settings-menu.ts';
 import {
@@ -359,6 +364,8 @@ function applyVoxels(on: boolean): void {
 const nailMarkers = new NailMarkers(app, scene.worldLayer, scene.viewLayers);
 /** One drawn rope per winch of the level (#86: the Valley has two). */
 const winchRopes = (level.winches ?? []).map(() => new WinchRope(app, scene.worldLayer));
+/** The players' ropes (#176): the host's own, or what it sent a guest. */
+const ropeLines = new RopeLines(app, scene.worldLayer);
 const fpInput = new FirstPersonInput(canvas);
 // remappable controls (#98): one table shared by the keyboard, the pads and the settings menu
 const bindings = loadBindings(settingsStorage);
@@ -1049,6 +1056,7 @@ class LabDirector extends Script {
         reference.update(renderTime);
         updateNails(renderTime);
         updateWinchRope(renderTime);
+        updatePlayerRopes(renderTime);
         if (state.colliders) drawColliders();
         if (state.structure) drawStructure();
         // gusts stir the water
@@ -1954,7 +1962,15 @@ function interactionText(i: number, pad: boolean): string {
     );
     // the hammer's hint, on foot (src/ui/hammer-hud.ts)
     if (it.driving || it.seat >= 0 || it.target === 'ute') return base;
-    return withHammer(base, it.nail, pad ? names.padVerb('nail') : keyVerb('nail'));
+    const hammered = withHammer(base, it.nail, pad ? names.padVerb('nail') : keyVerb('nail'));
+    // the rope's (src/ui/rope-hud.ts)
+    return withRope(
+        hammered,
+        it.rope,
+        pad ? names.padVerb('rope') : keyVerb('rope'),
+        pad ? names.padVerb('drop') : keyVerb('drop'),
+        !it.holding
+    );
 }
 
 /** A stand tree's cut so far, from the newest snapshot (the same for host and guests). */
@@ -1981,10 +1997,11 @@ function guestInteraction(): {
     driving: boolean;
     seat: number;
     nail: number;
+    rope: number;
 } | null {
     if (!guestSession) return null;
     const h = guestSession.hud[guestSession.slot];
-    if (!h) return { holding: null, target: null, shared: false, driving: false, seat: -1, nail: 0 };
+    if (!h) return { holding: null, target: null, shared: false, driving: false, seat: -1, nail: 0, rope: 0 };
     const name = (id: number) => (id < 0 ? null : (sim.entities.find((e) => e.id === id)?.name ?? null));
     return {
         holding: name(h.held),
@@ -1992,7 +2009,8 @@ function guestInteraction(): {
         shared: h.shared,
         driving: h.driving,
         seat: h.seat,
-        nail: h.nail
+        nail: h.nail,
+        rope: h.rope ?? 0
     };
 }
 
@@ -2056,6 +2074,20 @@ function updateWinchRope(time: number): void {
     });
 }
 
+/** The players' ropes (#176): the host's own as it would send them, or what it sent a guest. */
+function updatePlayerRopes(time: number): void {
+    let marks: RopeMark[];
+    if (guestSession) marks = guestSession.ropes;
+    else {
+        const index = new Map(sim.entities.map((e, i) => [e.id, i]));
+        marks =
+            sim.ropes && sim.ropeTool
+                ? ropeMarks(ropeWires(sim.ropes, sim.ropeTool, (id) => index.get(id) ?? -1, 0))
+                : [];
+    }
+    ropeLines.update(marks, sim.ring, time, (n) => (n < sim.avatars.length ? sim.avatars[n].slot : -1));
+}
+
 /** The ute's yaw last render frame, per local view (NaN when that view's player isn't in it). */
 const lastUteYaw = Array.from({ length: MAX_VIEWS }, () => NaN);
 const utePose = pose();
@@ -2088,6 +2120,7 @@ function updatePrompt(): void {
         if (touch.enabled) {
             const it = guestInteraction() ?? sim.interaction(0);
             touch.setHolding(!!it.holding, it.holding === 'bucket');
+            touch.setRopeLabel(ropeButtonLabel(it.rope));
             t = it.driving
                 ? 'Driving · stick to drive · jump to brake · drop to recover · grab to get out'
                 : woodPrompt(it, 'touch', treeCut, sawBeams())
@@ -2095,10 +2128,25 @@ function updatePrompt(): void {
                   : it.seat >= 0
                     ? 'Riding along · grab to get out'
                     : it.holding
-                      ? withHammer(`Holding ${propLabel(it.holding)}${it.shared ? ' together' : ''}`, it.nail, 'Nail')
+                      ? withRope(
+                            withHammer(
+                                `Holding ${propLabel(it.holding)}${it.shared ? ' together' : ''}`,
+                                it.nail,
+                                'Nail'
+                            ),
+                            it.rope,
+                            'Rope',
+                            'Drop',
+                            false
+                        )
                       : it.target === 'ute'
                         ? 'Grab to drive the ute'
-                        : withHammer(it.target ? `Grab ${propLabel(it.target)}` : '', it.nail, 'Nail');
+                        : withRope(
+                              withHammer(it.target ? `Grab ${propLabel(it.target)}` : '', it.nail, 'Nail'),
+                              it.rope,
+                              'Rope',
+                              'Drop'
+                          );
         } else if (!fpInput.locked && !pads.players[0]) t = 'Click to look around';
         else t = interactionText(0, !fpInput.locked);
     }
@@ -3362,6 +3410,15 @@ window.__riverLab = {
     /** Turns weather zone `n` on at full strength now (host only; tests and screenshots). */
     weather: (n: number) => !guestSession && sim.hazards.startWeatherNow(sim, n),
     interaction: () => sim.interaction(),
+    /** The players' ropes (#176): tied, carried by player 1, drawn this frame (and each drawn rope's points), the rope prompt. */
+    ropes: () => ({
+        ropes: [...sim.ropes.ropes()].filter((r) => r.owner === 'player').length,
+        knots: sim.ropes.knotCount,
+        carried: !!sim.ropeTool.carried[0],
+        drawn: ropeLines.drawn,
+        lines: ropeLines.lines.map((l) => l.map((p) => ({ x: p.x, y: p.y, z: p.z }))),
+        hud: unpackRopeHud((guestInteraction() ?? sim.interaction(0)).rope)
+    }),
     /** The joint graph: connections, nails, and nail heads drawn this frame. */
     joints: () => ({
         connections: sim.joints.graph.size,

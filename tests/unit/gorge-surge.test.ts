@@ -673,17 +673,18 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
         const back = routeU(e6.back.x, e6.back.z);
         walkLine(s, pl, back - 0.45);
         const nBack = nailDown(s, pl, 'beam-6', [back + 0.06, back + 0.15, back + 0.24, back + 0.33], 4);
-        walkLine(s, pl, 82.75);
         const tip = routeU(e6.tip.x, e6.tip.z);
+        // (0.9 m short of the tip: nearer, the lone span's tip end sinks under the beaver)
+        walkLine(s, pl, tip - 0.9);
         const nTip = nailDown(s, pl, 'beam-6', [tip - 0.21, tip - 0.13, tip - 0.05], 4);
         walkLine(s, pl, gu - 0.45);
         const nPier = nailDown(s, pl, 'beam-5', [gu - 0.04, gu + 0.05, gu + 0.14], 3);
         console.log(
             `gorge surge rebuilt: nails by input, ${nBack} at the near span's back end, ${nTip} at its tip, ${nPier} more into the pier`
         );
-        expect(nBack, 'its back end nailed into the cap').toBeGreaterThanOrEqual(2);
-        expect(nTip, 'its tip nailed into the pier beam').toBeGreaterThanOrEqual(2);
-        expect(nPier, 'the pier beam nailed into the pier').toBeGreaterThanOrEqual(3);
+        expect(nBack, 'its back end nailed into the cap').toBe(4);
+        expect(nTip, 'its tip nailed into the pier beam').toBe(4);
+        expect(nPier, 'the pier beam nailed into the pier').toBe(3);
         // back to the bank for the far span, out over the near span with it, and laid
         walkLine(s, pl, near - 3);
         fetchSpan(s, pl, 'beam-7');
