@@ -590,22 +590,25 @@ export class StressMeter {
                 a ? support(nearestCollider(a.colliders, P), P, ul) : 0,
                 other ? support(other, P, ul) : Infinity
             );
-            // and only if the pieces touch that way. In a loop of nailed pieces (a span nailed at
-            // both ends, one of them a lap into another beam) the solve can give the moment the
-            // opposite sign to the physics: it tipped a lap onto its tip edge, 4 cm from the nails
-            // (7.1 kN of withdrawal under one beaver), with the tip lifted 12 mm clear and the
-            // pieces bearing at the lap's other edge. Pressed together only the other way, they
-            // can't pry about this edge: the nails hold the moment as a moment (ADR 0017).
+            // where the pieces really press. In a loop of nailed pieces (a span nailed at both
+            // ends, one of them a lap into another beam) the solve can give the moment the opposite
+            // sign to the physics: it tipped a lap onto its tip edge, 4 cm from the nails (7.1 kN
+            // of withdrawal under one beaver), with the tip lifted 12 mm clear and the pieces
+            // bearing at the lap's other edge, 0.26 m away. Pressed together only the other way,
+            // they pry about the furthest point they press at there (ADR 0017).
             const pressed = this.bearings.get(c.id);
             if (pressed && pressed.length > 0) {
                 let most = 0;
                 for (const q of pressed) most = Math.max(most, q.jn);
-                const touches = pressed.some(
-                    (q) =>
-                        q.jn >= BEARING_SHARE * most &&
-                        (q.x - P[0]) * ul[0] + (q.y - P[1]) * ul[1] + (q.z - P[2]) * ul[2] > MIN_REACH
-                );
-                if (!touches) reach = 0;
+                let ahead = 0;
+                let behind = 0;
+                for (const q of pressed) {
+                    if (q.jn < BEARING_SHARE * most) continue;
+                    const s = (q.x - P[0]) * ul[0] + (q.y - P[1]) * ul[1] + (q.z - P[2]) * ul[2];
+                    ahead = Math.max(ahead, s);
+                    behind = Math.max(behind, -s);
+                }
+                if (ahead <= MIN_REACH && behind > MIN_REACH) reach = Math.min(NAIL.faceReach, behind);
             }
         }
         let pull: number;
