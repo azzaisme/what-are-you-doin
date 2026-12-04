@@ -263,9 +263,12 @@ const STEP_MIN_WISH = 0.25 * CHARACTER.walk;
 /** How far under its feet (m) a character stepping up looks for the ground it measures from. */
 const STEP_GROUND_REACH = 0.1;
 /**
- * With the bucket, Rapier's autostep is set this far (m) under the bucket's limit: at the limit, a
- * sprint carried the bucket up 0.33 m; 0.07 under, 0.26 at most (step-up.test.ts). Empty-handed
- * it stays at the limit (lower, the forestry gate's and the solo stringer's runs changed).
+ * Running with the bucket (faster than a walk), Rapier's autostep is set this far (m) under the
+ * bucket's limit: at the limit, a sprint carried the bucket up 0.33 m; 0.07 under, 0.26 at most
+ * (step-up.test.ts). At a walk it stays at the limit: under it, the yard's carry to the creek ended
+ * 1 mm elsewhere and the bucket thrown from there fell short (timber-yard.test.ts), and the goose's
+ * worst peck recorded a fall (goose.test.ts). Empty-handed it stays at the limit too (lower, the
+ * forestry gate's and the solo stringer's runs changed).
  */
 const AUTOSTEP_BUCKET_MARGIN = 0.07;
 /** What a character is stepping onto, moved this far (m) since, is no longer its step. */
@@ -873,10 +876,14 @@ export class PhysicsWorld {
         // without it the controller stops dead against a dynamic body met at a slant (the ute, a
         // staked log) instead of sliding along it. At a sprint, momentum takes it over the limit
         // (measured: empty-handed 0.39 m; step-up.test.ts)
-        // (with the bucket, AUTOSTEP_BUCKET_MARGIN under its limit: at the limit itself, a sprint took
+        // (running with the bucket, AUTOSTEP_BUCKET_MARGIN under its limit: at the limit itself, a sprint took
         // it up 0.33 m, onto a beam's end over the ground at the gorge's cap, 0.27 m, a step the
         // level means it to be refused)
-        k.enableAutostep(maxStep < C.stepHeight ? maxStep - AUTOSTEP_BUCKET_MARGIN : maxStep, C.stepMinWidth, true);
+        k.enableAutostep(
+            maxStep < C.stepHeight && wish > C.walk ? maxStep - AUTOSTEP_BUCKET_MARGIN : maxStep,
+            C.stepMinWidth,
+            true
+        );
         // (and no snapping to the ground while its feet are held at a step's top: the snap pulled
         // them back down to the ground it stepped up from)
         if (stepping) k.disableSnapToGround();
