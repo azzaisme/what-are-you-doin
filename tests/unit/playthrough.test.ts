@@ -84,12 +84,12 @@ const MEASURED = {
     yard: { s: 55, litres: 10 },
     /** The Valley, stage by stage: game time and litres lost from pickup to flag (the summit: poured). */
     valley: [
-        { s: 33, lost: 1.21 }, // spilt as it is lifted off the stump and walked down to the flag
-        { s: 87, lost: 0 },
-        { s: 210, lost: 0 },
-        { s: 216, lost: 0 }, // the gorge built by input and nailed (gorgeByInput)
+        { s: 34, lost: 1.21 }, // spilt as it is lifted off the stump and walked down to the flag
+        { s: 91, lost: 0 },
+        { s: 209, lost: 0 },
+        { s: 219, lost: 0 }, // the gorge built by input and nailed (gorgeByInput)
         { s: 74, lost: 0 }, // the works by its winch (works-play.ts), for the crate stair's 57 s
-        { s: 204, lost: 0 }, // the crevasse by input, the bucket over it on the step-up (it spilt 1.23 L before)
+        { s: 248, lost: 0.04 }, // the crevasse as designed: two cantilevers, beam-10 carried round (D2)
         { s: 43, lost: 0 }
     ]
 };
