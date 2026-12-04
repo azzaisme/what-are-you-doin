@@ -172,7 +172,7 @@ class Online {
 
 describe('nails on the wire (NET_PROTOCOL 4)', () => {
     it('is protocol 4', () => {
-        expect(NET_PROTOCOL).toBe(4);
+        expect(NET_PROTOCOL).toBeGreaterThanOrEqual(4);
         expect(NAIL.maxTotal).toBe(160);
     });
 

@@ -22,6 +22,7 @@ import {
 import type { GameAd } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import type { NetTransport } from '../../src/net/transport.ts';
+import { VICTORY_LIMITS } from '../../src/net/victory-wire.ts';
 import { ACTION_DROP_TEST, ACTION_RESET_PROPS, neutralCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
 import type { SimEntity } from '../../src/sim/lab-entities.ts';
@@ -462,11 +463,31 @@ describe('host state size', () => {
         // a real rope, on the wire in every update (Epic 5, #52)
         const rope = hookDolly(sim);
         const withRope = measure();
+        // and the celebration's block at its largest too (#105b): the goal reached, every field at
+        // its limit, all eight players credited
+        sim.progress.goalReached = true;
+        sim.progress.goalTick = VICTORY_LIMITS.ticks;
+        sim.stats.summary = {
+            ticks: VICTORY_LIMITS.ticks,
+            poured: VICTORY_LIMITS.centilitres / 100,
+            carried: VICTORY_LIMITS.centilitres / 100,
+            falls: VICTORY_LIMITS.count,
+            recoveries: VICTORY_LIMITS.count,
+            stages: VICTORY_LIMITS.stages,
+            credits: Array.from({ length: MAX_PLAYERS }, () => ({
+                bucketM: VICTORY_LIMITS.decimetres / 10,
+                pieces: VICTORY_LIMITS.count,
+                nails: VICTORY_LIMITS.count,
+                played: true
+            }))
+        };
+        const withVictory = measure();
         console.info(
-            `worst-case host state, Valley, 8 players, all ${sim.entities.length} entities: ${bytes} UTF-8 bytes; with the winch rope hooked (wr ${JSON.stringify(rope)}): ${withRope}`
+            `worst-case host state, Valley, 8 players, all ${sim.entities.length} entities: ${bytes} UTF-8 bytes; with the winch rope hooked (wr ${JSON.stringify(rope)}): ${withRope}; and the celebration's block at its largest: ${withVictory}`
         );
         expect(bytes).toBeLessThan(4096);
         expect(withRope).toBeLessThan(4096);
+        expect(withVictory).toBeLessThan(4096);
     });
 });
 
