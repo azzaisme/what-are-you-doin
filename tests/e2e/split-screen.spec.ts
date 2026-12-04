@@ -417,7 +417,7 @@ test('four views at full fog: each view has its own fog sky, round its own camer
     // past the hazards' grace period, then the fog area (zone 2) at full strength
     await lab(page, (l) => l.seek(19.98));
     await lab(page, (l) => l.action('pause'));
-    const fog = valleyAt(148, 0);
+    const fog = valleyAt(149.5, 0);
     expect(
         await page.evaluate((p) => {
             const l = (window as unknown as { __riverLab: Lab }).__riverLab;
