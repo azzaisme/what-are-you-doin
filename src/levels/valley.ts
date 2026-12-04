@@ -261,18 +261,22 @@ export function culvertCills(): { u: number; t: number; hu: number; ht: number; 
 }
 
 /**
- * The gorge, with the old stone pier in the middle of the crossing (#54): 3.4 m from each rim to
- * the pier, so a 3.2 m beam laid rim to pier is 0.1 m short at each end (as at the culvert), within
- * a sprint jump.
+ * The gorge, with the old stone pier in the middle of the crossing (#54): 3.85 m from each rim to
+ * the pier, more than a 3.2 m beam reaches, and beyond a sprint jump (nothing to land on: the pier is
+ * a 0.3 m wall top).
  * Each rim has a stone cap `capDeep` back from its edge: a cantilever 2.4 m out (to meet a beam laid
- * across the pier, 1.0 m out over each span) rests its whole 0.8 m back end on it, 1.2 m in from the
- * cap's back (a beaver with the bucket, who can't jump, steps
- * up onto the cap and then onto the beam: a beam end hanging over the ground is one step too high).
+ * across the pier, 1.45 m out over each span) rests its whole 0.8 m back end on it, 1.2 m in from the
+ * cap's back (a beaver with the bucket, who can't jump, steps up onto the cap and then onto the beam:
+ * a beam end hanging over the ground is one step too high).
+ * The pier is narrow, and it and its cap take no nails (`anchor: false`), so that loose timber can't
+ * cross: three loose beams (one across the pier, one from each rim resting on its ends) carried a
+ * beaver over the 1.2 m pier, and a loose beam on the 0.3 m one tips under a span resting on it. The
+ * crossings that work are built: the rims' nailed cantilevers, or a span nailed into the pier beam.
  */
 export const GORGE = {
     u: 85,
     hw: 4.0,
-    pierHalfU: 0.6,
+    pierHalfU: 0.15,
     pierHalfT: 1.3,
     capDeep: 2.0,
     /** The half-width scenery is scattered clear of (its width before #54), so it stands where it stood. */
@@ -781,8 +785,8 @@ function valleyPieces(): StaticPiece[] {
     // ---- 4: the gorge, its stone pier and a waterfall from the works' outfall
     const gu = GORGE.u;
     const rim = WALL.low;
-    P.push(
-        piece(
+    P.push({
+        ...piece(
             'gorge-pier',
             boxS(GORGE.pierHalfT, (rim - CREEK_BED_Y) / 2, GORGE.pierHalfU),
             gu,
@@ -790,13 +794,15 @@ function valleyPieces(): StaticPiece[] {
             0,
             stone(11),
             { priority: 3 }
-        )
-    );
-    P.push(
-        piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
+        ),
+        anchor: false
+    });
+    P.push({
+        ...piece('pier-cap', boxS(GORGE.pierHalfT + 0.05, 0.05, GORGE.pierHalfU + 0.05), gu, rim + 0.05, 0, stone(13), {
             priority: 3
-        })
-    );
+        }),
+        anchor: false
+    });
     for (const side of [-1, 1]) {
         const eu = gu + side * (GORGE.hw + GORGE.capDeep / 2);
         P.push(

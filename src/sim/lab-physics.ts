@@ -329,14 +329,15 @@ export function buildLabPhysics(level: LevelDef): PhysicsWorld {
                       ? { x: h, y: 0, z: 0, w: h }
                       : { x: 0, y: 0, z: 0, w: 1 };
             d.setRotation(quatMul(p.pose.q, axisRot));
-            pw.addStatic(d.setTranslation(p.pose.p.x, p.pose.p.y, p.pose.p.z).setFriction(0.8));
+            pw.addStatic(d.setTranslation(p.pose.p.x, p.pose.p.y, p.pose.p.z).setFriction(0.8), p.anchor !== false);
             continue;
         }
         const c = pw.addStatic(
             d
                 .setTranslation(p.pose.p.x, p.pose.p.y, p.pose.p.z)
                 .setRotation({ ...p.pose.q })
-                .setFriction(0.8)
+                .setFriction(0.8),
+            p.anchor !== false
         );
         // a foot detour's stepping piece (#87): the sim asks what is under a beaver's footprint
         if (p.detour) pw.detourColliders.set(c.handle, p.detour);
