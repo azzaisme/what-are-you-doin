@@ -1,5 +1,87 @@
 # Progress log
 
+## Epic 5: the gorge's loose-timber shortcuts closed (2026-12-04, #54)
+
+Measuring whether one beaver could build the gorge turned up a crossing with no nails, which #167's
+controls and audits had missed: three loose beams, one across the pier and one from each rim resting
+on its ends. The pier is narrower now, and it takes no nails.
+
+### The level (`GORGE`, `src/levels/valley.ts`)
+
+- **The pier is 0.3 m wide along the road** (`pierHalfU` 0.15; it was 1.2 m), still 2.6 m across.
+  Each rim is 3.85 m from it: more than a beam reaches, and beyond a jump (nothing to land on).
+- **The pier and its cap take no nails** (`StaticPiece.anchor: false`, honoured in `lab-physics.ts`):
+  a hammer aimed at a beam over the pier says "can't nail into that".
+
+### Measured (`foot-crossings.test.ts`, the five variations, the bucket carried by input)
+
+**The three loose beams** (outer tips 0.2–0.7 m onto the pier beam's ends; 0.7 is the most a beam can
+overlap and still bear on its cap), crossings out of 5 per overlap:
+
+| Pier (along the road) | 0.2     | 0.3     | 0.4                   | 0.5     | 0.6     | 0.7     |
+| --------------------- | ------- | ------- | --------------------- | ------- | ------- | ------- |
+| 1.2 m (before)        | 5/5     |         | over (1 run, as laid) |         |         |         |
+| 0.8 m                 | 0/5     | 0/5     | 5/5                   |         |         |         |
+| 0.6 m                 | 0/5     | 0/5     | 0/5                   | 0/5     | 4/5     | 2/5     |
+| **0.3 m**             | **0/5** | **0/5** | **0/5**               | **0/5** | **0/5** | **0/5** |
+
+(The far span's weight on the other end steadies a loose pier beam; only a narrow pier closes every
+overlap.)
+
+**At 0.3 m, asserted:**
+
+| Build                                                                                          | Nails | Over                                                           |
+| ---------------------------------------------------------------------------------------------- | ----- | -------------------------------------------------------------- |
+| three loose beams, 0.6 and 0.7 m onto the pier beam                                            | 0     | 0/5 each                                                       |
+| a loose pier beam, one span resting on its end                                                 | 0     | it tips off under the span's weight alone, 5/5                 |
+| a nail into the pier beam over the pier                                                        | –     | refused, "no nail: can't nail into that"; the blow drives none |
+| **the cantilevers** (3 + 3 into the rim caps), the pier beam loose                             | 6     | **5/5**                                                        |
+| **the lever:** the near span nailed down into the pier beam, 0.6 m onto it, the far span loose | 3     | **5/5**                                                        |
+| the lever's control: the same, no nails                                                        | 0     | 0/5                                                            |
+
+**Reported, not judged:** the near span nailed into the pier beam at 0.3 m onto it, 0/5; both spans
+nailed, 4/5 at 0.3 m and 3/5 at 0.6 m.
+
+- **Two layouts, ruled:** the cantilevers (the designed lesson; they set the nail worst case) and the
+  lever, a span nailed into the pier beam so that the two balance on the pier with the span's far end
+  on its rim. Both fail without their nails. Closed: the three loose beams, and a pier beam nailed to
+  the pier (before the pier refused nails, one nail into it, with two loose spans resting on the pier
+  beam, carried the bucket 5/5).
+- **Mutations:** with the pier taking nails, the refusal test fails ("F to nail"); with the pier back
+  at 1.2 m, the stack crosses 4/5 at 0.6 and 0.7 m, and a lone span no longer tips the pier beam.
+- **Nails:** the worst case is unchanged, **46** of 160 (the gorge's cantilevers 6). The lever takes 3.
+
+### A beaver alone at the gorge
+
+- **Getting about (asserted, the same five variations as before):** never onto the 0.3 m pier by a
+  sprint jump (first touch 3.48–3.56 m out, 0/5); along the near cantilever onto a pier beam laid on
+  the pier, 5/5; from the pier beam to the far rim by a jump only from over the pier (2 of the 5
+  starts; from 0.4 or 1.2 m off it the loose beam tips under the beaver first).
+- **Building it (measured, by input from the stage start; not a test):**
+    1. **The near cantilever:** a beam from the pile, held 1.0 m from its end, carried out over the
+       near rim and lowered onto its cap while still held (lowering draws it 0.45 m in, so it is pushed
+       0.4 m further first), then nailed 3 times into the cap within 5 ticks, inside a new joint's
+       0.25 s settling: 2.4 m out, and it holds.
+    2. **The pier beam:** carried out along the cantilever and lowered across the pier. It rests on the
+       pier and on the cantilever's tip (0.19–0.25 m onto it), and the beaver doesn't fall. Nailed down
+       into the cantilever's tip (2 nails, beam to beam), it then carries the beaver out to its far end.
+    3. **The far span: blocked** in all five tries (the far beam held 0.4 to 1.2 m from its end). To rest
+       on both the pier beam's end and the far cap, the beam's back end must come down where the beaver
+       stands, and lowering draws it 0.45–0.5 m towards the beaver, whose body pushes it 0.09–0.16 m
+       sideways off the 0.2 m pier beam; let go, it falls in.
+- So one beaver can build the near half of the gorge alone, but not, by any way tried, the far span.
+
+### Tests changed
+
+- **`foot-crossings`:** the getting-about test, restated for the 0.3 m pier as measured (above); new:
+  the lever and its control and the stack (asserted) with the reported rows, the lone span tipping
+  the pier beam, and the refused nail (by input).
+- **`valley-water-flags`:**
+    - the gorge can't be jumped without a bridge any more (as the crevasse);
+    - the hand-over across a span checks the near span (the far one is its mirror; no beaver holds the
+      bucket standing on the 0.3 m pier);
+    - the set-down test places its beavers on the pier and the far rim by setup (no jump gets there).
+
 ## Particles in a render unit of their own, and out of the ground (2026-12-03, Epic 10, #161)
 
 **What changed.** Two commits, each revertable on its own.
