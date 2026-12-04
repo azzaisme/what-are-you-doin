@@ -110,7 +110,7 @@ describe('remappable controls', () => {
 
     it('the rope (#176) is bound like the rest: X, D-pad left, its prompt names them; taken by another action it says so', async () => {
         const { controlNames } = await import('../../src/ui/prompts.ts');
-        const { ropeHint } = await import('../../src/ui/rope-hud.ts');
+        const { ropeButtonLabel, ropeHint } = await import('../../src/ui/rope-hud.ts');
         const { packRopeHud } = await import('../../src/sim/rope-tool.ts');
         const b = defaultBindings();
         expect(b.keys.rope).toEqual(['KeyX', '']);
@@ -131,6 +131,12 @@ describe('remappable controls', () => {
         expect(ropeHint(out, names.padVerb('rope'), names.padVerb('drop'))).toBe(
             'Rope out 6.2 m · D-pad ← to tie it tight · hold D-pad ←: slack · B to let go'
         );
+        // the touch button's label: what a tap does, or Cut when only the hold does anything (#181)
+        expect(ropeButtonLabel(first)).toBe('Rope');
+        expect(ropeButtonLabel(out)).toBe('Tie');
+        expect(ropeButtonLabel(packRopeHud({ tap: 'knots', hold: 'cut', out: -1 }))).toBe('Cut');
+        expect(ropeButtonLabel(packRopeHud({ tap: 'limit', hold: 'cut', out: -1 }))).toBe('Cut');
+        expect(ropeButtonLabel(packRopeHud({ tap: 'none', hold: 'none', out: -1 }))).toBe('Rope');
         // rope onto Z: the prompt follows
         expect(bindKey(b, 'rope', 0, 'KeyZ')).toBeNull();
         expect(ropeHint(first, names.keyVerb('rope'), names.keyVerb('drop'))).toBe('Z to tie a rope · hold Z to cut');
@@ -185,6 +191,31 @@ describe('remappable controls', () => {
         } finally {
             spy.mockRestore();
         }
+    });
+
+    it('a tap stays a tap through a long frame: timed by its events and the frame, not by the polls (#181)', () => {
+        // (a 700 ms frame: the key went down at 1000 and up at 1100, but the release waits in the
+        // event queue while the frame's catch-up steps each take a command; their frame time is
+        // the frame's, 1010, however long the steps take)
+        const h = new HoldButton();
+        h.press(1000);
+        for (let k = 0; k < 42; k++) expect(h.update(true, 1010), `catch-up step ${k}`).toBe(ACTION_NONE);
+        // the frame after: the release has been handled, at its own time
+        h.release(1100);
+        expect(h.update(false, 1710)).toBe(ACTION_ROPE);
+        // a real hold across a long frame is still a hold: let go at 1650 after going down at 1000,
+        // with no poll in between that saw it held long enough
+        h.press(1000);
+        expect(h.update(true, 1010)).toBe(ACTION_NONE);
+        h.release(1650);
+        expect(h.update(false, 1710)).toBe(ACTION_ROPE_ALT);
+        // held on, polled each frame: the hold comes once its frame time reaches 0.5 s
+        h.press(2000);
+        expect(h.update(true, 2010)).toBe(ACTION_NONE);
+        expect(h.update(true, 2499)).toBe(ACTION_NONE);
+        expect(h.update(true, 2500)).toBe(ACTION_ROPE_ALT);
+        h.release(2600);
+        expect(h.update(false, 2610)).toBe(ACTION_NONE);
     });
 
     it('saves only what differs, loads back exactly, and survives junk and duplicates', () => {

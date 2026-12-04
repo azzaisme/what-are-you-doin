@@ -13,7 +13,7 @@ import type { PlayerCommand } from '../sim/commands.ts';
 
 import { actionForKey, defaultBindings } from './bindings.ts';
 import type { Action, Bindings } from './bindings.ts';
-import { HoldButton } from './hold-button.ts';
+import { HoldButton, frameNow } from './hold-button.ts';
 
 export class FirstPersonInput {
     yaw = 0;
@@ -48,12 +48,18 @@ export class FirstPersonInput {
             const action = actionForKey(this.bindings, e.code);
             if (!action) return;
             this.keys.add(e.code);
-            this.press(action, e.repeat);
+            this.press(action, e.repeat, e.timeStamp);
             // a bound key is the game's (Space and the arrows would scroll the page)
             if (this.active) e.preventDefault();
         });
-        window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-        window.addEventListener('mouseup', (e) => this.keys.delete(`Mouse${e.button}`));
+        window.addEventListener('keyup', (e) => {
+            this.keys.delete(e.code);
+            if (!this.held('rope')) this.rope.release(e.timeStamp);
+        });
+        window.addEventListener('mouseup', (e) => {
+            this.keys.delete(`Mouse${e.button}`);
+            if (!this.held('rope')) this.rope.release(e.timeStamp);
+        });
         window.addEventListener('blur', () => this.keys.clear());
         document.addEventListener('mousemove', (e) => {
             if (!this.active || document.pointerLockElement !== this.canvas) return;
@@ -72,7 +78,7 @@ export class FirstPersonInput {
             const action = actionForKey(this.bindings, code);
             if (!action) return;
             this.keys.add(code);
-            this.press(action, false);
+            this.press(action, false, e.timeStamp);
             if (e.button === 1) e.preventDefault(); // no autoscroll
         });
         canvas.addEventListener('contextmenu', (e) => {
@@ -90,7 +96,7 @@ export class FirstPersonInput {
     }
 
     /** A bound key or button went down (`repeat`: held, auto-repeating). */
-    private press(action: Action, repeat: boolean): void {
+    private press(action: Action, repeat: boolean, at?: number): void {
         if (action === 'jump') this.jumpQueued = true; // held, it keeps hopping
         if (repeat) return;
         if (action === 'plank') this.onPlank();
@@ -99,7 +105,7 @@ export class FirstPersonInput {
         else if (action === 'throw') this.throwQueued = true;
         else if (action === 'drop') this.actionQueued = ACTION_DROP;
         else if (action === 'nail') this.actionQueued = ACTION_NAIL;
-        else if (action === 'rope') this.rope.press();
+        else if (action === 'rope') this.rope.press(at);
         else if (action === 'pour') this.actionQueued = ACTION_POUR;
         else if (action === 'ragdoll') this.actionQueued = ACTION_RAGDOLL;
         else if (action === 'reachFar') this.reachQueued += 0.2;
@@ -149,7 +155,7 @@ export class FirstPersonInput {
         const h = (a: Action) => (this.held(a) ? 1 : 0);
         const moveZ = h('forward') - h('back');
         const moveX = h('right') - h('left');
-        const rope = this.rope.update(this.active && this.held('rope'), performance.now());
+        const rope = this.rope.update(this.active && this.held('rope'), frameNow());
         if (rope !== ACTION_NONE && this.active) this.actionQueued = rope;
         const cmd: PlayerCommand = {
             seq: ++this.seq,

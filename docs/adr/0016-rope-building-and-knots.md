@@ -187,7 +187,17 @@ because the snapshot fills what is left. The row at risk is the entity wait.
 
 So ropes take **no new reserve**. Their pending records share `NAIL_RESERVE` (520 B per snapshot)
 with the nails, and the must-sends keep their order: tombstones, then strain changes. The worst case
-for the entities is unchanged.
+for the entities is unchanged **in the measured case**: ropes nobody has acknowledged yet, whose
+records ride in the reserve.
+
+**The limit (#181's audit):** the rope must-sends sit outside `NAIL_RESERVE`, as the nails' do
+(`mustBytes` is taken from the entities' budget before they are encoded, nail-sync.ts and
+session.ts). Once guests have acknowledged the ropes, a strain change on every one at once (a load
+swung onto a hung deck) owes 64 × 3 = 192 B in that snapshot, and a mass cut up to 2 B a tombstone.
+That comes on top of the nails' own worst (160 × 3 = 480 B of strain changes), and out of what the
+entities have. It is not measured: the headroom harness has no guest that acknowledges. In such a snapshot fewer entity poses fit,
+so some entities could wait past the 2-snapshot bound. The byte limit itself still holds, by
+construction.
 
 A full rope resync is 64 × 21 = 1344 B: 3 snapshots, 0.15 s. Together with 160 nails it is about 7
 snapshots.

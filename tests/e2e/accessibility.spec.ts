@@ -691,64 +691,69 @@ test('clicking a menu never grabs the timber under the crosshair; a click on the
     expect(problems).toEqual([]);
 });
 
-test('touch controls on a phone: the Rope button ties a rope on, reads Tie while one is carried, and Drop lets it go (#176)', async ({
-    browser
-}) => {
-    test.setTimeout(300_000);
-    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
-    const page = await context.newPage();
-    const problems = await boot(page, '?level=yard&t=1&quality=low#cell100');
-    await lab(page, (l) => l.action('pause')); // play live
-    await expect(page.locator('.touch-ui')).toHaveClass(/\bon\b/);
-    const rope = page.locator('.touch-rope');
-    await expect(rope).toBeVisible();
-    await expect(rope).toHaveText('Rope');
-    // on screen, and clear of the other buttons
-    const box = (await rope.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(390);
-    expect(box.y + box.height).toBeLessThanOrEqual(844);
-    for (const other of ['.touch-nail', '.touch-grab', '.touch-jump']) {
-        const o = (await page.locator(other).boundingBox())!;
-        const overlap =
-            box.x < o.x + o.width && o.x < box.x + box.width && box.y < o.y + o.height && o.y < box.y + box.height;
-        expect(overlap, `Rope overlaps ${other}`).toBe(false);
-    }
-    const cdp = await context.newCDPSession(page);
-    const tap = async (sel: string) => {
-        const b = (await page.locator(sel).boundingBox())!;
-        await cdp.send('Input.dispatchTouchEvent', {
-            type: 'touchStart',
-            touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2, id: 2, radiusX: 4, radiusY: 4, force: 1 }]
+// (both ways up: the portrait layout and the landscape one place the buttons differently, #181)
+for (const [view, width, height] of [
+    ['portrait', 390, 844],
+    ['landscape', 844, 390]
+] as const)
+    test(`touch controls on a phone, ${view}: the Rope button ties a rope on, reads Tie while one is carried, and Drop lets it go (#176)`, async ({
+        browser
+    }) => {
+        test.setTimeout(300_000);
+        const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width, height } });
+        const page = await context.newPage();
+        const problems = await boot(page, '?level=yard&t=1&quality=low#cell100');
+        await lab(page, (l) => l.action('pause')); // play live
+        await expect(page.locator('.touch-ui')).toHaveClass(/\bon\b/);
+        const rope = page.locator('.touch-rope');
+        await expect(rope).toBeVisible();
+        await expect(rope).toHaveText('Rope');
+        // on screen, and clear of the other buttons
+        const box = (await rope.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        expect(box.y + box.height).toBeLessThanOrEqual(height);
+        for (const other of ['.touch-nail', '.touch-grab', '.touch-jump']) {
+            const o = (await page.locator(other).boundingBox())!;
+            const overlap =
+                box.x < o.x + o.width && o.x < box.x + box.width && box.y < o.y + o.height && o.y < box.y + box.height;
+            expect(overlap, `Rope overlaps ${other}`).toBe(false);
+        }
+        const cdp = await context.newCDPSession(page);
+        const tap = async (sel: string) => {
+            const b = (await page.locator(sel).boundingBox())!;
+            await cdp.send('Input.dispatchTouchEvent', {
+                type: 'touchStart',
+                touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2, id: 2, radiusX: 4, radiusY: 4, force: 1 }]
+            });
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        // a beam on the ground in front, looked at
+        const p0 = await lab(page, (l) => l.player());
+        await page.evaluate(
+            ([x, y, z, eye]) => {
+                const l = (window as unknown as { __riverLab: Lab }).__riverLab;
+                l.teleport(x, z, 0);
+                l.placeProp('beam-0', x, y + 0.1, z - 1, 0);
+                l.look(0, -Math.atan2(eye - 0.1, 1));
+            },
+            [p0.x, p0.y, p0.z, p0.eyeHeight]
+        );
+        await page.waitForFunction(
+            () => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().hud.tap === 'tie-first',
+            null,
+            { timeout: 60_000 }
+        );
+        await tap('.touch-rope');
+        await page.waitForFunction(() => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().carried, null, {
+            timeout: 30_000
         });
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    };
-    // a beam on the ground in front, looked at
-    const p0 = await lab(page, (l) => l.player());
-    await page.evaluate(
-        ([x, y, z, eye]) => {
-            const l = (window as unknown as { __riverLab: Lab }).__riverLab;
-            l.teleport(x, z, 0);
-            l.placeProp('beam-0', x, y + 0.1, z - 1, 0);
-            l.look(0, -Math.atan2(eye - 0.1, 1));
-        },
-        [p0.x, p0.y, p0.z, p0.eyeHeight]
-    );
-    await page.waitForFunction(
-        () => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().hud.tap === 'tie-first',
-        null,
-        { timeout: 60_000 }
-    );
-    await tap('.touch-rope');
-    await page.waitForFunction(() => (window as unknown as { __riverLab: Lab }).__riverLab.ropes().carried, null, {
-        timeout: 30_000
+        await expect(rope).toHaveText('Tie');
+        await tap('[data-b="drop"]');
+        await page.waitForFunction(() => !(window as unknown as { __riverLab: Lab }).__riverLab.ropes().carried, null, {
+            timeout: 30_000
+        });
+        await expect(rope).toHaveText('Rope');
+        expect(problems).toEqual([]);
+        await context.close();
     });
-    await expect(rope).toHaveText('Tie');
-    await tap('[data-b="drop"]');
-    await page.waitForFunction(() => !(window as unknown as { __riverLab: Lab }).__riverLab.ropes().carried, null, {
-        timeout: 30_000
-    });
-    await expect(rope).toHaveText('Rope');
-    expect(problems).toEqual([]);
-    await context.close();
-});

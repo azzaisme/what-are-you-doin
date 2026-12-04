@@ -94,7 +94,7 @@ import { withHammer } from './ui/hammer-hud.ts';
 import { OnlinePanel } from './ui/online-panel.ts';
 import { PlaytestPanel } from './ui/playtest-panel.ts';
 import { controlNames, interactionPrompt } from './ui/prompts.ts';
-import { withRope } from './ui/rope-hud.ts';
+import { ropeButtonLabel, withRope } from './ui/rope-hud.ts';
 import { SettingsMenu } from './ui/settings-menu.ts';
 import type { SettingValue } from './ui/settings-menu.ts';
 import {
@@ -2051,13 +2051,6 @@ function followUte(view: number, slot: number, time: number): void {
         const pad = pads.players[view];
         if (pad) pad.yaw += d;
     }
-}
-
-/** The touch rope button's label: Tie while carrying a rope, Cut when only a hold would do anything. */
-function ropeButtonLabel(code: number): string {
-    const h = unpackRopeHud(code);
-    if (h.out >= 0) return 'Tie';
-    return h.tap === 'none' && h.hold === 'cut' ? 'Cut' : 'Rope';
 }
 
 function updatePrompt(): void {

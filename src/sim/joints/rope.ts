@@ -170,6 +170,8 @@ export class RopeSystem {
      */
     tie(a: number, la: Vec3, b: number, lb: Vec3, length?: number, owner = ''): number {
         if (!this.endOk(a) || !this.endOk(b)) return -1;
+        // knot to knot: the two groups become one, which the solve must still take
+        if (this.joinedSize([a, b]) > ROPE.maxGroupKnots) return -1;
         const id = this.nextId++;
         const r: Rope = { id, a, la: { ...la }, b, lb: { ...lb }, length: 0, tension: 0, stretch: 0, owner };
         const [p, q] = this.ends(r);
@@ -188,11 +190,7 @@ export class RopeSystem {
         const r = this.list.get(id);
         if (!r || !(t > 0.02 && t < 0.98) || this.knotList.size >= ROPE.maxKnots) return -1;
         // the knots it would join (those at the rope's ends, and theirs) stay a group the solve can take
-        const ka = knotOf(r.a);
-        const kb = knotOf(r.b);
-        const ga = ka >= 0 ? this.group(ka) : [];
-        const joined = ga.length + (kb >= 0 && !ga.includes(kb) ? this.group(kb).length : 0);
-        if (joined + 1 > ROPE.maxGroupKnots) return -1;
+        if (this.joinedSize([r.a, r.b]) + 1 > ROPE.maxGroupKnots) return -1;
         const [p, q] = this.ends(r);
         const s = ropeSag(Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z), r.length);
         // the lowest free id: knot ids stay below ROPE.maxKnots (they go on the wire)
@@ -257,6 +255,20 @@ export class RopeSystem {
     /** The number of knots in the group joined to knot `k` by ropes (0 if none). */
     groupSize(k: number): number {
         return this.knotList.has(k) ? this.group(k).length : 0;
+    }
+
+    /**
+     * The knots in one group if ends `ends` were joined (each a knot end, or a body or the ground,
+     * which join nothing): the union of their knots' groups, each counted once.
+     */
+    joinedSize(ends: readonly number[]): number {
+        const seen = new Set<number>();
+        for (const e of ends) {
+            const k = knotOf(e);
+            if (k < 0 || seen.has(k) || !this.knotList.has(k)) continue;
+            for (const j of this.group(k)) seen.add(j);
+        }
+        return seen.size;
     }
 
     /** Sets a rope's unstretched length (m; at least ROPE.minLength). A winch changes it a little each step. */
@@ -364,6 +376,57 @@ export class RopeSystem {
             if (okA && okB) continue;
             this.remove(r.id, 'loose', r.b === GROUND ? r.lb : undefined);
         }
+        this.pruneLoose();
+    }
+
+    /**
+     * Takes out knot groups with nothing left to hang from: no rope of theirs ends on the ground or
+     * a body (cut free on both sides, a braced group would fall for ever, still on the wire and
+     * counted against the caps). Each of its ropes comes loose, from where its first knot was.
+     */
+    private pruneLoose(): void {
+        const done = new Set<number>();
+        for (const k of [...this.knotList.keys()]) {
+            if (done.has(k) || !this.knotList.has(k)) continue;
+            const g = this.group(k);
+            const ids = new Set<number>();
+            let held = false;
+            for (const j of g) {
+                done.add(j);
+                for (const id of this.knotList.get(j)!.ropes) {
+                    ids.add(id);
+                    const r = this.list.get(id)!;
+                    if (knotOf(r.a) < 0 || knotOf(r.b) < 0) held = true;
+                }
+            }
+            if (held) continue;
+            const at = { ...this.knotList.get(k)!.p };
+            for (const id of ids) this.remove(id, 'loose', at);
+        }
+    }
+
+    /**
+     * A knot left non-finite (a degenerate step) starts again where its ropes' other ends are, on
+     * average (the finite ones; the world's origin if none is), and the next solve settles it.
+     */
+    private healKnots(): void {
+        const finite = (p: Vec3) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
+        for (const knot of this.knotList.values()) {
+            if (finite(knot.p)) continue;
+            const sum = { x: 0, y: 0, z: 0 };
+            let n = 0;
+            for (const id of knot.ropes) {
+                const r = this.list.get(id)!;
+                const [e, l] = r.a === knotEnd(knot.id) ? [r.b, r.lb] : [r.a, r.la];
+                const q = this.endAt(e, l);
+                if (!finite(q)) continue;
+                sum.x += q.x;
+                sum.y += q.y;
+                sum.z += q.z;
+                n++;
+            }
+            knot.p = n > 0 ? { x: sum.x / n, y: sum.y / n, z: sum.z / n } : { x: 0, y: 0, z: 0 };
+        }
     }
 
     /** The knots joined to knot `k` by ropes between knots (k first). */
@@ -390,6 +453,7 @@ export class RopeSystem {
         this.knotIterations = 0;
         if (this.list.size === 0) return;
         this.prune();
+        this.healKnots();
         const dt = SIM_DT;
         // ropes on each body, of every owner: they share its stiffness limit
         const onBody = new Map<number, number>();
@@ -487,6 +551,7 @@ export class RopeSystem {
             });
         }
         this.knotIterations += settleKnots(pos, segs);
+        this.healKnots();
     }
 
     private world(id: number, l: Vec3): Vec3 {

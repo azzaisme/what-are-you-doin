@@ -2,6 +2,12 @@
  * A button that does one thing when tapped and another when held (the rope, #176): a tap is sent
  * when it is let go before ROPE_HOLD_MS, a hold once when it has been down that long. The sim gets
  * plain edge actions (ACTION_ROPE, ACTION_ROPE_ALT), so commands stay stateless.
+ *
+ * Timed by its events and by the frame, not by the moment it is polled: the game takes a command
+ * for each catch-up step of a long frame, one after another, while a release waits in the event
+ * queue, so a poll's clock would read a quick tap as a hold (#181's audit: a knot became a cut).
+ * Press and release times come from the events (their timeStamp); a hold is judged against the
+ * frame's time (frameNow), which stands still through the frame's steps.
  */
 
 import { ACTION_NONE, ACTION_ROPE, ACTION_ROPE_ALT } from '../sim/commands.ts';
@@ -9,53 +15,73 @@ import { ACTION_NONE, ACTION_ROPE, ACTION_ROPE_ALT } from '../sim/commands.ts';
 /** How long the rope button is held for its other use (slack, or cut), in ms. */
 export const ROPE_HOLD_MS = 500;
 
+/**
+ * The time of the frame being run (ms, the clock events' timeStamps use): the same for every step
+ * taken in it. performance.now() where there is no document timeline (tests).
+ */
+export function frameNow(): number {
+    const t = typeof document !== 'undefined' ? document.timeline?.currentTime : null;
+    return typeof t === 'number' ? t : performance.now();
+}
+
 export class HoldButton {
+    /** When it went down (ms), or -1 while up. */
     private since = -1;
+    /** When it was let go (ms), if a release came before the poll that sees it, else -1. */
+    private upAt = -1;
     private fired = false;
     private pressed = false;
 
-    /** A press seen between polls (so a tap quicker than a poll still counts). */
-    press(): void {
+    /** It went down (`at`: the event's time; else the next poll's). A press between polls still counts. */
+    press(at?: number): void {
         this.pressed = true;
+        if (this.since < 0) {
+            this.since = at ?? -1;
+            this.upAt = -1;
+            this.fired = false;
+        }
+    }
+
+    /** It was let go, at the event's time `at`. */
+    release(at: number): void {
+        if (this.since >= 0 || this.pressed) this.upAt = at;
     }
 
     /**
-     * Polled each tick or frame with whether the button is down and the time (ms): returns
+     * Polled each tick or frame with whether the button is down and the frame's time (ms): returns
      * ACTION_ROPE (a tap, on release), ACTION_ROPE_ALT (a hold, once), or ACTION_NONE.
      */
     update(down: boolean, now: number): number {
-        const isDown = down || this.pressed;
+        if (this.pressed && this.since < 0) this.since = now;
         this.pressed = false;
-        if (isDown) {
-            if (this.since < 0) {
-                this.since = now;
-                this.fired = false;
-            }
+        if (this.since < 0) {
+            if (!down) return ACTION_NONE;
+            this.since = now;
+            this.fired = false;
+        }
+        if (down && this.upAt < 0) {
             if (!this.fired && now - this.since >= ROPE_HOLD_MS) {
                 this.fired = true;
                 return ACTION_ROPE_ALT;
             }
-            // a press and release inside one poll: down now, but not held
-            if (!down) {
-                const tap = !this.fired;
-                this.since = -1;
-                return tap ? ACTION_ROPE : ACTION_NONE;
-            }
             return ACTION_NONE;
         }
-        if (this.since < 0) return ACTION_NONE;
-        const tap = !this.fired;
-        this.since = -1;
-        return tap ? ACTION_ROPE : ACTION_NONE;
+        // let go: a tap if it was let go before a hold's time (by the release's own time, when known)
+        const held = (this.upAt >= 0 ? this.upAt : now) - this.since >= ROPE_HOLD_MS;
+        const fired = this.fired;
+        this.since = this.upAt = -1;
+        this.fired = false;
+        if (fired) return ACTION_NONE;
+        return held ? ACTION_ROPE_ALT : ACTION_ROPE;
     }
 
     /** How far through a hold it is (0..1; 0 when up), for a prompt to show. */
     progress(now: number): number {
-        return this.since < 0 || this.fired ? 0 : Math.min(1, (now - this.since) / ROPE_HOLD_MS);
+        return this.since < 0 || this.fired ? 0 : Math.min(1, Math.max(0, now - this.since) / ROPE_HOLD_MS);
     }
 
     reset(): void {
-        this.since = -1;
+        this.since = this.upAt = -1;
         this.fired = false;
         this.pressed = false;
     }
