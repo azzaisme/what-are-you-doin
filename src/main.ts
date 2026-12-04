@@ -3336,6 +3336,15 @@ window.__riverLab = {
     /** Turns weather zone `n` on at full strength now (host only; tests and screenshots). */
     weather: (n: number) => !guestSession && sim.hazards.startWeatherNow(sim, n),
     interaction: () => sim.interaction(),
+    /** The players' ropes (#176): tied, carried by player 1, drawn this frame (and each drawn rope's points), the rope prompt. */
+    ropes: () => ({
+        ropes: [...sim.ropes.ropes()].filter((r) => r.owner === 'player').length,
+        knots: sim.ropes.knotCount,
+        carried: !!sim.ropeTool.carried[0],
+        drawn: ropeLines.drawn,
+        lines: ropeLines.lines.map((l) => l.map((p) => ({ x: p.x, y: p.y, z: p.z }))),
+        hud: unpackRopeHud((guestInteraction() ?? sim.interaction(0)).rope)
+    }),
     /** The joint graph: connections, nails, and nail heads drawn this frame. */
     joints: () => ({
         connections: sim.joints.graph.size,

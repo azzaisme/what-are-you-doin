@@ -1,6 +1,6 @@
 # ADR 0016 — Rope building: a tie tool, massless knots, shared stiffness and a rope list beside the nails
 
-Status: proposed (Epic 11, issue #176) · Date: 2026-12-04
+Status: accepted for PR A (Epic 11, issue #176; the Conductor approved the knots, the shared clamp, the cap and protocol 7) · Date: 2026-12-04
 
 The number is provisional. If another epic lands an ADR 0016 first, this one is renumbered at merge.
 
@@ -39,7 +39,12 @@ The client times the hold and sends the matching edge action, so commands stay s
 |                          | Keyboard and mouse                   | Gamepad                               | Touch                                               |
 | ------------------------ | ------------------------------------ | ------------------------------------- | --------------------------------------------------- |
 | Rope (tap / hold)        | **X** (remappable; second slot free) | **D-pad left** (free; added to `PAD`) | new **Rope** button beside Nail (long press = hold) |
-| Let go of a carried rope | Drop (**Q**)                         | Drop (**B**)                          | Drop button                                         |
+| Let go of a carried rope | Drop (**Q**), with empty hands       | Drop (**B**), with empty hands        | Drop button, with empty hands                       |
+
+The rope is last in the action lists (`ACTIONS`, `PAD_ACTIONS`): a key used twice keeps its first
+use when bindings load, so a player who had already put X or D-pad left on another action keeps it,
+and the rope's default gives way. The touch button takes the free slot left of Nail, so the buttons
+below keep their places. Guests may send both rope actions (the host's guest allowlist).
 
 Aiming uses the nail's view ray from the eye, with the same reach (2.6 m). A rope end can tie to
 three kinds of target:
@@ -60,12 +65,16 @@ The flow:
    chosen sag, which is the issue's slack option.
 3. **Cut a rope:** with nothing carried, hold while aiming at a player rope. The winch's and hazards'
    ropes cannot be cut.
-4. **Let go:** Drop while carrying lets go of the rope, which frees it.
+4. **Let go:** Drop with empty hands lets go of a carried rope, which frees it. Holding a piece,
+   Drop drops the piece first (a solo builder can carry the rope on, tie the piece on and pick up
+   the next).
 
-Prompts follow `hammerHint`. For example: "X to tie a rope", "X to tie tight · hold X: slack
-(6.2 m out) · Q let go", "hold X to cut", and refusals such as "no rope: out of rope" (the cap),
-"too far" and "moving". Pad prompts read "◀ to tie…". Touch uses the button's label, which changes
-to "Tie" or "Cut".
+Prompts follow `hammerHint` (src/ui/rope-hud.ts). For example: "X to tie a rope · hold X to cut",
+"Rope out 6.2 m · X to tie it tight · hold X: slack · Q to let go", and refusals such as "no rope:
+out of rope" (the cap), "can’t tie: the rope won’t reach", "too close", "not your rope". Pad prompts
+name the binding ("D-pad ← to tie a rope"). Touch uses the button's label: "Rope", "Tie" while one
+is carried, "Cut" when only a hold would do anything. Guests get the prompt in their HUD row as one
+packed number (what a tap does, what a hold does, the length out).
 
 Rejected: a grabbable rope coil like the axe. It ties up the hands that carry timber, so a solo
 builder could not hold a plank and tie it.
@@ -202,15 +211,21 @@ guests draw it to that player's hand. The HUD slot gains a rope aim code, as the
 
 ### 5. Rendering and sound
 
-`src/render/rope-lines.ts` draws instanced thin boxes along each segment:
+`src/render/rope-lines.ts` draws every player rope in one dynamic mesh (two crossed ribbons a
+piece, eight pieces a rope), from the wire records and the snapshot poses, the same on host and
+guests:
 
-- **Taut:** one straight box.
-- **Slack:** a parabolic catenary in the vertical plane, sag = √(3·d·(L−d)/8) for chord d and length
-  L, drawn as 8 pieces.
+- **Taut:** straight.
+- **Slack:** a parabola in the vertical plane for a little slack (L = d + 8s²/3d), blending to a rope
+  hanging doubled (s = L/2) as its ends meet.
+- **Knots:** settled by the renderer with the host's own solver (`settleKnots`, shared with
+  `RopeSystem`), warm from frame to frame: drawn 4 mm from where the host's physics put it in the
+  row.
+- **Carried:** from its tied end to the carrier's hands, hanging a little.
 
 Strain level 1 (creak) starts at T ≥ 0.6·strength and level 2 (groan) at T ≥ 0.85·strength. Both
-tint the line and play the nails' creak and groan cues. A snap uses the winch's snap event and
-sound. The winch keeps its own straight renderer, though it could adopt the sag later.
+tint the line (the nails' amber and red) and creak where the rope is as its strain rises. A snap is
+the rope event's sound ("Snap! A rope parted"). The winch keeps its own straight renderer.
 
 ## Tests
 
@@ -229,7 +244,12 @@ sound. The winch keeps its own straight renderer, though it could adopt the sag 
 - Rope sync rows in `nail-sync.test.ts` and `bridge-online.test.ts`, plus the headroom rows above.
 - An e2e test in `smoke.spec.ts`: Timber Yard, X ties a beam to a stump, the prompt text, and a
   guest seeing the rope. Plus the touch layout in `accessibility.spec.ts`.
-- Timber Yard proof: a plank hung from two ropes over the creek holds a beaver plus a carried beam.
+- Timber Yard proof (`rope-yard.test.ts`): a deck of two planks nailed under two outriggers, hung
+  in the creek gap on six ropes tied by input (a 2.4 m plank can't span the 2.6 m between the
+  abutments). A beaver carrying a beam walks onto it; the ropes carry what it adds in the band
+  `breaking.test.ts` holds a beaver's weight to on nailed beams (measured 104 %), and nothing parts.
+  (A single 0.2 m plank hung by its edges rolls over under a standing beaver, whose weight is a
+  metre above the ties: decks want outriggers, or hangers from above as in PR B.)
 
 **Existing tests that change or must be rerun:**
 
