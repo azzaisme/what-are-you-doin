@@ -22,6 +22,7 @@ import type { AppBase, Layer } from 'playcanvas';
 import { GRID_SIZE } from '../voxels/grid.ts';
 import type { MeshMode } from '../voxels/mesher.ts';
 import { SURFACE_CLASS_COUNT } from '../voxels/palette.ts';
+import { PARTICLE_UNIT_KEY } from '../workers/protocol.ts';
 import type { ClassMesh, UnitMesh } from '../workers/protocol.ts';
 
 import { VOXEL_LIT_DECLARATIONS_GLSL, VOXEL_LIT_MAIN_END_GLSL } from './shader-chunks.ts';
@@ -70,6 +71,8 @@ export class VoxelRenderer {
     readonly last: UploadStats = { units: 0, uploadMs: 0 };
     /** Dynamic units created and destroyed so far (tests: churn where a body sits on a unit border). */
     readonly churn = { created: 0, destroyed: 0 };
+    /** Mesh data uploaded so far (bytes: vertices and indices), and the static units' and the particle unit's shares. */
+    readonly uploaded = { bytes: 0, staticBytes: 0, particleBytes: 0 };
     /** Voxel frames applied so far (the clock for freeing emptied dynamic units). */
     private frames = 0;
     private readonly emptyDyn = new Set<Unit>();
@@ -167,6 +170,12 @@ export class VoxelRenderer {
             u.vMinY = Infinity;
             u.vMaxY = -Infinity;
             for (let c = 0; c < SURFACE_CLASS_COUNT; c++) this.upload(u, c, m.classes[c]);
+            let bytes = 0;
+            for (const c of m.classes)
+                bytes += c.positions.byteLength + c.normals.byteLength + c.colors.byteLength + c.indices.byteLength;
+            this.uploaded.bytes += bytes;
+            if (m.mode === 'static') this.uploaded.staticBytes += bytes;
+            if (m.mode === 'dynamic' && m.key === PARTICLE_UNIT_KEY) this.uploaded.particleBytes += bytes;
             u.quads = m.quads;
             u.triangles = m.classes.reduce((n, c) => n + c.indexCount / 3, 0);
         }
@@ -279,6 +288,19 @@ export class VoxelRenderer {
         mesh.setIndices(b.indices, b.indexCount);
         mesh.update(PRIMITIVE_TRIANGLES, false);
         mi.visible = true;
+    }
+
+    /** Keys of the dynamic units (tests). */
+    dynamicKeys(): number[] {
+        return [...this.dynUnits.keys()];
+    }
+
+    /** The particle unit (#161), if it is drawing: its triangles and its box's size (m). */
+    particleUnit(): { triangles: number; size: [number, number, number] } | null {
+        const u = this.dynUnits.get(PARTICLE_UNIT_KEY);
+        if (!u || u.quads === 0) return null;
+        const h = u.meshes[0].aabb.halfExtents;
+        return { triangles: u.triangles, size: [h.x * 2, h.y * 2, h.z * 2] };
     }
 
     /**

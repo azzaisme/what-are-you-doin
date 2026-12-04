@@ -109,6 +109,16 @@ export interface MeshOptions {
 
 export const DEFAULT_MESH_OPTIONS: MeshOptions = { greedy: true, ao: true };
 
+/**
+ * Splits a dynamic mesh by cell (#161): `cells` holds cell keys (`chunk.id * 4096 + localIndex`).
+ * With `only` false the cells in the set emit no faces; with `only` true nothing else does. Either
+ * way they stay solid, so the faces between the two halves are culled just as in one mesh.
+ */
+export interface CellSplit {
+    cells: ReadonlySet<number>;
+    only: boolean;
+}
+
 // Scratch, grown on demand. The mesher is not re-entrant.
 let _emit = new Uint16Array(0);
 let _solid = new Uint8Array(0);
@@ -131,7 +141,8 @@ export function meshRegion(
     sy: number,
     sz: number,
     out: MeshOutput,
-    opts: MeshOptions = DEFAULT_MESH_OPTIONS
+    opts: MeshOptions = DEFAULT_MESH_OPTIONS,
+    split: CellSplit | null = null
 ): void {
     const PX = sx + 2;
     const PY = sy + 2;
@@ -172,6 +183,7 @@ export function meshRegion(
             let curCx = 0x7fffffff;
             let stat: Uint16Array | null = null;
             let dyn: Uint16Array | null = null;
+            let keyBase = 0;
             let curTile = 0x7fffffff;
             let bedrock = world.bedrock;
             for (let x = 0; x < PX; x++, base++) {
@@ -182,6 +194,7 @@ export function meshRegion(
                     const c = world.getChunk(cx, cy, cz);
                     stat = c ? c.stat : null;
                     dyn = c ? c.dyn : null;
+                    keyBase = c ? c.id * 4096 : 0;
                 }
                 const li = localIndex(i & CHUNK_MASK, ly, lz);
                 const s = stat ? stat[li] : 0;
@@ -194,6 +207,7 @@ export function meshRegion(
                 } else {
                     e = d;
                     sol = s !== 0 || d !== 0 ? 1 : 0;
+                    if (split !== null && d !== 0 && split.cells.has(keyBase + li) !== split.only) e = 0;
                 }
                 if (sol === 0 && anyBedrock) {
                     if (tiled) {
@@ -454,7 +468,8 @@ export function meshRegionBlocked(
     block: number,
     out: MeshOutput,
     opts: MeshOptions = DEFAULT_MESH_OPTIONS,
-    skip: ((i0: number, j0: number, k0: number) => boolean) | null = null
+    skip: ((i0: number, j0: number, k0: number) => boolean) | null = null,
+    split: CellSplit | null = null
 ): void {
     for (let bj = 0; bj < sy; bj += block) {
         for (let bk = 0; bk < sz; bk += block) {
@@ -474,7 +489,7 @@ export function meshRegionBlocked(
                             const c = world.getChunk(cx, cy, cz);
                             if (c && (mode === 'static' ? c.staticCount > 0 : c.dynCount > 0)) any = true;
                         }
-                if (any) meshRegion(world, mode, i0, j0, k0, bx, by, bz, out, opts);
+                if (any) meshRegion(world, mode, i0, j0, k0, bx, by, bz, out, opts, split);
             }
         }
     }
