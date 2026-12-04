@@ -826,7 +826,9 @@ export class LabSim {
             }
         }
         this.jumpWas[i] = cmd.jump ? 1 : 0;
-        pw.moveCharacter((fx * mz + rx * mx) * run, (fz * mz + rz * mx) * run, jump, i);
+        // (and no stepping as high with it: a lower step, at any walking speed; CHARACTER.stepHeightBucket)
+        const maxStep = pw.heldIdOf(i) === this.bucket.id ? CHARACTER.stepHeightBucket : CHARACTER.stepHeight;
+        pw.moveCharacter((fx * mz + rx * mx) * run, (fz * mz + rz * mx) * run, jump, i, maxStep);
         const c = pw.rig(i)!.state;
         this.landingVy[i] = vyBefore;
         // smooth step-ups (and only step-ups) for the camera

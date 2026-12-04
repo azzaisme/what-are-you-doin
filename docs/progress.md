@@ -101,6 +101,33 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
     - a group placed by its lowest middle (its lowest point 0.07 m under the floor);
     - the trigger counting nailed-down bridges (a surge came for one).
 
+## The water cameras share the sun's shadows (2026-12-04, Epic 10, #24)
+
+The engine Water script renders the scene again from a reflection camera and, on High, from a refraction camera. PlayCanvas gave each of them its own sun shadow cascades, fitted to that camera, so the cascades were drawn two or three times a frame. `src/render/water-shadows.ts` now drops the water cameras from the shadow passes and has them sample the cascades of the camera they mirror. They render before that camera, so they sample its shadow map from the frame before.
+
+- It relies on engine internals (`renderer.culler.collectDirectionalShadowLights` and its `cameraDirShadowLights` map, `Light.getRenderData`, and the Water instance's camera fields). It is pinned to PlayCanvas 2.24.x. On another minor version, or with an internal missing, it logs once and keeps the engine default. **An engine upgrade must re-verify the hook** (ADR 0003, addendum). A unit test fails on a new minor version until that is done.
+- Sharing is off with more than one view. The shadow map, its palette and cascade distances belong to the light, which draws them again for each player's camera, so the water would sample whichever view drew last. In split screen the water reflects the sky and has no refraction anyway, and the quality setting no longer turns the planar water back on there (`applyWater` now respects split screen; that was a bug before this change).
+- For a frame that begins with the light having no shadow map (a cascade count, resolution or shadow type change destroys it), the water cameras draw their own, as in the engine default, rather than sample the blank map the engine's culler makes in its place. The hook reads the map before the culler's collect, which makes it again.
+- The hook installs once at a time, and `dispose()` removes it.
+- `?planarShadows=engine` is kept as a debugging escape hatch: it switches sharing off.
+
+**Measured** (base 9871c47 against this branch, Valley, 1280×720, SwiftShader; frame times are software GL, so only the ratio means anything):
+
+| Spot       | Draws: before → after | Water cameras' shadow draws before | Frame median (ms): before → after |
+| ---------- | --------------------- | ---------------------------------- | --------------------------------- |
+| High start | 2,320 → 1,166         | 1,154 (15.0 M triangles)           | 3,040 → 1,936                     |
+| High gorge | 1,557 → 785           | 772 (13.9 M)                       | 2,170 → 1,297                     |
+| High works | 1,410 → 680           | 730 (10.3 M)                       | 1,996 → 1,344                     |
+| Low start  | 1,083 → 762           | 323 (3.4 M)                        | 1,141 → 935                       |
+| Low gorge  | 620 → 439             | 181 (3.0 M)                        | 787 → 685                         |
+| Low works  | 616 → 403             | 213 (1.6 M)                        | 641 → 573                         |
+
+The water cameras' own draws and the main camera's draws are unchanged; the main camera's shadow draws are unchanged or up to 2 more (Low start 323 → 325).
+
+**Pixel gate** (`scripts/verify-pixels-24.json`, 10 frames, including a two-player split-screen Valley): 7 frames are byte-exact. One of them is the split-screen frame, which says nothing about sharing: in split screen the water has no planar cameras. Three differ, all on the water's reflection: lab-0 by 17 pixels (at most 2 levels), lab-1 by 160 pixels (at most 4) and valley-0 by 2 pixels (at most 2). None of those pixels is outside the water: captured with the water hidden (`--no-water`), the two builds match exactly. Crops are in `docs/screenshots/water-shadows/`. A rejected prototype that gave the water cameras no shadows at all changed tens of thousands of pixels, some outside the water.
+
+**Tests:** `tests/unit/water-shadows.test.ts` covers the mapping, the fallbacks and the real engine's internals. A browser test (smoke.spec.ts, "the water cameras draw no shadow pass") counts shadow passes per camera on the real renderer: 15 for each water camera with sharing off, 0 with it on, and 15 for the main camera; with sharing on, the water cameras get the main camera's shadow render data. In two-player split screen, after the quality is set to High, the water still reflects the sky; with the planar reflection forced on, the reflection camera draws its own 15 passes and keeps its own shadow data, beside 15 for each player's camera. After a shadow resolution change in one view, the water cameras draw their own 3 passes in the next frame and none in the frame after.
+
 ## Steam desktop packaging evaluated: an Electron wrapper, if the owner wants Steam (2026-12-04, Epic 10, #106)
 
 **Docs only.** `docs/adr/0015-steam-desktop-packaging.md` (status: proposed) compares Electron, Tauri and NW.js for a Steam build of the unchanged web game. It recommends Electron: one bundled Chromium on Windows, macOS and SteamOS, the engine our browser tests run, where Tauri would put the game on WebKitGTK on the Deck.
@@ -275,6 +302,51 @@ Triangles and dynamic units are the same in each pair. The frame times are from 
 - **Pixels:** byte for byte, shadows off and on, in all 9 frames of `scripts/verify-pixels-161.json`: the #109 scenes and a windy Valley frame in first person among the leaves (1,581 particle pixels against a build without particles).
 - **The counts stay right:** `VoxelWorld.checkSplit()` recomputes the split cells and every chunk's count from scratch. `tests/unit/particle-unit.test.ts` checks them after every frame through a stand tree felled, regrown and leaning under leaves, the bucket swinging through them and then removed, a long gap between voxel frames (Voxels: Off and on again), and the Valley's tiles let go and built again under 800 leaves. A level reset makes a new worker service (`voxel-worker.ts`, `init`), so its counts start at zero.
 - **Not done, measured:** the particle unit re-meshes every particle region each time. Re-meshing only the regions whose particles changed would mesh 8.1 of 30.9 regions a frame at the start (1.35 of 5.47 ms) and 59.9 of 60 in the snow squall (9.16 of 9.17 ms): a saving where leaves lie still, none in wind.
+
+## Epic 5: the character's own step-up, the same at every walking speed (2026-12-04, #54)
+
+Rapier's autostep alone lifted nothing at a stroll: on a level floor, a 0.19 m step was climbed
+only from moveZ 0.6 up, and 0.25 m or more at no speed. `PhysicsWorld.moveCharacter` now steps up
+itself (`stepUp`): the capsule is swept up, on and down onto the step's top, which must be a face it
+can stand on under its middle; its feet go up in one tick (the camera smooths it) and are held at the
+top while it walks on over the edge.
+
+- **The limits:** `CHARACTER.stepHeight` 0.32 m empty-handed, `CHARACTER.stepHeightBucket` 0.26 m
+  with the bucket (LabSim passes it), at every walking speed from a quarter of a walk up.
+- **Rapier's autostep stays on**, set each tick to the tick's limit (running with the bucket, 0.07 m
+  under it): without it, the controller stops dead against a dynamic body met at a slant (the ute, a
+  staked log) instead of sliding along it.
+- **A step taken away while it is stepped onto** (gone, or moved 5 cm) ends the step: the beaver
+  comes down at once (it had hung 0.17 m up for 42 ticks). Its feet go up no higher than the sweep
+  up cleared (a low roof). "Nailed" timber is any in at least one joint: two beams nailed only to
+  each other are footing, as a span nailed into a pier beam is.
+- **Rules from the suite:** no step-up below a quarter of a walk (a beaver shuffling into place to
+  nail popped onto a loose plank's 3 cm edge and down 220 times, and the yard gate's beam was nailed
+  with a 5.5 cm gap); no ground snap while the feet are held at a step's top (they sank 4.8 cm); and
+  onto ground, stone and nailed timber only (stepped onto cleanly, the gorge's three loose beams
+  carried the bucket 2 of 5 at 0.7 m; loose pieces are left to the controller as before).
+
+**The highest step walked up** (`step-up.test.ts`, a floor built 5 m over the yard):
+
+|                         | before          | now                     |
+| ----------------------- | --------------- | ----------------------- |
+| empty-handed, moveZ 0.3 | none (not 0.10) | **0.32**                |
+| empty-handed, sprinting | 0.39            | 0.39 (reported)         |
+| the bucket, moveZ 0.5   | 0.16            | **0.26**                |
+| the bucket, moveZ 1.0   | 0.24            | **0.26**                |
+| the bucket, sprinting   | 0.39            | **0.26** (0.27 refused) |
+
+Rapier's autostep at the bucket's limit itself let a sprint carry it up 0.33 m, onto a beam's end
+over the road by the gorge's cap (0.317 m), which the level means to refuse; 0.07 m under, 0.26.
+That margin applies only faster than a walk: at a walk it changed the yard's bucket throw, the
+goose's worst peck and the gorge's other layouts. Empty-handed it stays at the limit: 0.07 m under, the forestry gate's and the solo stringer's runs
+changed. The gorge's beam end, nailed onto the cap: the bucket sprinting is refused, empty-handed a
+walk gets on.
+
+**The crevasse cantilever with the bucket** (`crevasse-step.test.ts`, by input): built alone, the
+bucket walked onto it at moveZ 0.5 from two builder starts: the step met 0.178 m both times, on it,
+0.00 L lost. Epic 10's steeper build (0.204 m as met) is a follow-up, once its `crevasseByInput`
+merges.
 
 ## Epic 5: the gorge's loose-timber shortcuts closed (2026-12-04, #54)
 
