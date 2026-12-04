@@ -9,7 +9,7 @@
 import { ACTION_DROP, ACTION_NAIL, ACTION_NONE, ACTION_POUR, PITCH_LIMIT } from '../sim/commands.ts';
 import type { PlayerCommand } from '../sim/commands.ts';
 
-import { HoldButton } from './hold-button.ts';
+import { HoldButton, frameNow } from './hold-button.ts';
 
 const STICK_RADIUS = 56;
 const LOOK_SENSITIVITY = 0.0065;
@@ -79,7 +79,10 @@ export class TouchControls {
             });
             const up = () => {
                 b.classList.remove('down');
-                if (b.dataset.b === 'rope') this.ropeDown = false;
+                if (b.dataset.b === 'rope') {
+                    this.ropeDown = false;
+                    this.rope.release();
+                }
             };
             b.addEventListener('touchend', up);
             b.addEventListener('touchcancel', up);
@@ -203,7 +206,7 @@ export class TouchControls {
 
     /** Fields this contributes to a command; presses are consumed. */
     take(): Pick<PlayerCommand, 'moveX' | 'moveZ' | 'sprint' | 'jump' | 'grab' | 'throw' | 'action'> {
-        this.pollRope(performance.now());
+        this.pollRope(frameNow());
         const out = {
             moveX: this.moveX,
             moveZ: this.moveZ,

@@ -2,7 +2,7 @@
 // with rendering frozen and reads the canvas back, then counts differing pixels.
 //
 // Usage:
-//   node scripts/verify-pixels.mjs capture <base url> <label> <scenes.json> [--no-shadows] [--sort none]
+//   node scripts/verify-pixels.mjs capture <base url> <label> <scenes.json> [--no-shadows] [--sort none] [--no-water]
 //                                                                      -> .vp/<label>/*.raw
 //   node scripts/verify-pixels.mjs compare <label a> <label b>
 //       [--order <a again, --sort none>] [--shadows <a --no-shadows> <b --no-shadows> --max-fraction f]
@@ -10,7 +10,7 @@
 // e.g. serve each build with `npx vite preview --port 4391 --outDir <dir>`, capture both, compare.
 // Capture the same build twice first: the two must match exactly, or the harness is noisy.
 //
-// A scene is { name, q (query string), cams: [...], fp?: true }. With no fp, a cam is
+// A scene is { name, q (query string), cams: [...], fp?: true, players?: n }. With no fp, a cam is
 // [px, py, pz, fx, fy, fz] for the orbit camera, or null for the level's own view. With fp, a cam
 // is [x, z, yaw, pitch]: the player is placed there in first person, then the sim runs on to an
 // exact time (1 s, 2 s, ... for cam 0, 1, ...) and pauses, the same in every run.
@@ -29,7 +29,7 @@ const hook = fs.readFileSync(
     'utf8'
 );
 
-async function capture(base, label, scenesFile, noShadows, noSort) {
+async function capture(base, label, scenesFile, noShadows, noSort, noWater = false) {
     const scenes = JSON.parse(fs.readFileSync(scenesFile, 'utf8'));
     fs.mkdirSync(`${OUT}/${label}`, { recursive: true });
     const browser = await launchBrowser();
@@ -38,6 +38,8 @@ async function capture(base, label, scenesFile, noShadows, noSort) {
         await page.addInitScript(hook);
         await page.goto(`${base}/${sc.q}`);
         await page.waitForFunction(() => window.__riverLab?.ready === true, null, { timeout: 200_000 });
+        // split screen: that many local players, each view its own camera
+        if (sc.players) await page.evaluate((n) => window.__riverLab.setPlayers(n), sc.players);
         for (const [i, cam] of sc.cams.entries()) {
             if (sc.fp)
                 // place the player (two sim steps), then run the sim to a fixed time and pause there
@@ -54,6 +56,12 @@ async function capture(base, label, scenesFile, noShadows, noSort) {
                 await page.evaluate(() => {
                     const app = [...globalThis.__playcanvasApps.keys()][0];
                     app.scene.layers.getLayerByName('World').opaqueSortMode = 0;
+                });
+            if (noWater)
+                // the water hidden (a capture that is a mask of the water's pixels)
+                await page.evaluate(() => {
+                    const app = [...globalThis.__playcanvasApps.keys()][0];
+                    for (const e of app.root.find((n) => n.script?.has?.('water'))) e.enabled = false;
                 });
             if (noShadows)
                 await page.evaluate(() => {
@@ -161,7 +169,14 @@ const opt = (name, n = 1) => {
     return i < 0 ? undefined : args.slice(i + 1, i + 1 + n);
 };
 if (cmd === 'capture')
-    await capture(args[0], args[1], args[2], args.includes('--no-shadows'), opt('--sort')?.[0] === 'none');
+    await capture(
+        args[0],
+        args[1],
+        args[2],
+        args.includes('--no-shadows'),
+        opt('--sort')?.[0] === 'none',
+        args.includes('--no-water')
+    );
 else if (cmd === 'compare') {
     const frac = opt('--max-fraction')?.[0];
     compare(args[0], args[1], {

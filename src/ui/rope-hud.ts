@@ -37,3 +37,13 @@ export function withRope(prompt: string, code: number, key: string, drop: string
     if (!r) return prompt;
     return prompt ? `${prompt} · ${r}` : r;
 }
+
+/**
+ * The touch Rope button's label: "Tie" while carrying a rope; "Cut" when the hold would cut and a tap
+ * would do nothing (aimed at a player rope it can't knot: the knot caps, out of rope); else "Rope".
+ */
+export function ropeButtonLabel(code: number): string {
+    const h = unpackRopeHud(code);
+    if (h.out >= 0) return 'Tie';
+    return h.hold === 'cut' && h.tap !== 'tie-first' ? 'Cut' : 'Rope';
+}

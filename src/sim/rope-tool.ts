@@ -200,7 +200,8 @@ export class RopeTool {
         else if (d < ROPE_MIN_SPAN) out.kind = 'too-short';
         else if (d > ROPE.maxLength) out.kind = 'too-far';
         else if (out.target === 'rope' && this.count() + 1 > ROPE.maxTotal) out.kind = 'limit';
-        else if (out.target === 'rope' && !this.canKnot(out.id)) out.kind = 'knots';
+        // (the carried end's knot group joins the rope's: both count)
+        else if (out.target === 'rope' && !this.canKnot(out.id, c.end)) out.kind = 'knots';
         else out.kind = 'tie';
         return out;
     }
@@ -348,15 +349,17 @@ export class RopeTool {
         return k < 0 ? null : { end: knotEnd(k), local: { x: 0, y: 0, z: 0 } };
     }
 
-    /** Whether a knot can be tied onto rope `id` (the world's knots, and its group's). */
-    private canKnot(id: number): boolean {
+    /**
+     * Whether a knot can be tied onto rope `id` (the world's knots, and the group it would make: the
+     * rope's ends' groups, joined to `from`'s, the carried end, when the knot is a rope's second end;
+     * each group counted once).
+     */
+    private canKnot(id: number, from?: number): boolean {
         if (this.ropes.knotCount >= ROPE.maxKnots) return false;
         const r = this.ropes.get(id);
         if (!r) return false;
-        const ka = knotOf(r.a);
-        const kb = knotOf(r.b);
-        const n = (ka >= 0 ? this.ropes.groupSize(ka) : 0) + (kb >= 0 && kb !== ka ? this.ropes.groupSize(kb) : 0);
-        return n + 1 <= ROPE.maxGroupKnots;
+        const ends = from === undefined ? [r.a, r.b] : [r.a, r.b, from];
+        return this.ropes.joinedSize(ends) + 1 <= ROPE.maxGroupKnots;
     }
 
     /** Whether rope `id` is tied to `end` (the knot or piece a carried rope starts from). */

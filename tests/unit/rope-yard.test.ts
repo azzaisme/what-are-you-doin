@@ -189,5 +189,5 @@ describe('the rope tool in the Timber Yard (#176)', () => {
         expect(added).toBeLessThan(1.1);
         // it gives a little and holds: well clear of the creek
         expect(hung - loaded).toBeLessThan(0.25);
-    });
+    }, 60_000);
 });

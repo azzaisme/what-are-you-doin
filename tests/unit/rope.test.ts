@@ -437,6 +437,85 @@ describe('rope building: knots and many ropes (#176)', () => {
         expect(ropes.knot(knots[0])).toBeUndefined();
     });
 
+    it('two knot groups joined by a rope stay within ROPE.maxGroupKnots (#181: 23 + 23 made one of 47)', () => {
+        const pw = world();
+        const ropes = new RopeSystem(pw);
+        /** A cable rock to rock knotted `n` times: its knots. */
+        const cable = (z: number, n: number) => {
+            let rest = ropes.tie(GROUND, { x: 0, y: 3, z }, GROUND, { x: 20, y: 3, z }, 21);
+            const ks: number[] = [];
+            for (let i = 0; i < n; i++) {
+                const k = ropes.tieOnto(rest, 0.1);
+                expect(k).toBeGreaterThanOrEqual(0);
+                ks.push(k);
+                rest = [...ropes.ropes()].find((r) => r.a === knotEnd(k))!.id;
+            }
+            return ks;
+        };
+        const a = cable(0, 23);
+        const b = cable(4, 23);
+        expect(ropes.joinedSize([knotEnd(a[5]), knotEnd(b[5])])).toBe(46);
+        // knot to knot across the two: refused, nothing tied
+        const before = ropes.size;
+        expect(ropes.tie(knotEnd(a[5]), O, knotEnd(b[5]), O, 5)).toBe(-1);
+        expect(ropes.size).toBe(before);
+        // within one group (a brace along a cable): no group grows, so it is tied; a group as big as
+        // the cap may join one knot, no more
+        expect(ropes.tie(knotEnd(a[2]), O, knotEnd(a[9]), O, 3)).toBeGreaterThanOrEqual(0);
+        expect(ropes.joinedSize([knotEnd(a[2]), knotEnd(a[9])])).toBe(23);
+        expect(ropes.joinedSize([knotEnd(a[0]), GROUND, 7])).toBe(23);
+    });
+
+    it('a knot group left hanging from nothing is taken out, its ropes loose (#181: a braced one fell for ever)', () => {
+        const pw = world();
+        const ropes = new RopeSystem(pw);
+        // A - k2 - k1 - k3 - B, rock to rock, and a brace k2 - k3
+        let rest = ropes.tie(GROUND, { x: 0, y: 3, z: 0 }, GROUND, { x: 12, y: 3, z: 0 }, 12.5);
+        const fromA = rest;
+        const k2 = ropes.tieOnto(rest, 0.25);
+        rest = [...ropes.ropes()].find((r) => r.a === knotEnd(k2))!.id;
+        const k1 = ropes.tieOnto(rest, 1 / 3);
+        rest = [...ropes.ropes()].find((r) => r.a === knotEnd(k1))!.id;
+        const k3 = ropes.tieOnto(rest, 0.5);
+        const toB = [...ropes.ropes()].find((r) => r.a === knotEnd(k3))!.id;
+        const brace = ropes.tie(knotEnd(k2), O, knotEnd(k3), O, 6.5);
+        expect(brace).toBeGreaterThanOrEqual(0);
+        expect(ropes.size).toBe(5);
+        // cut free at both rocks: every knot keeps two ropes, so nothing cascades yet
+        ropes.cut(fromA);
+        ropes.cut(toB);
+        expect(ropes.knotCount).toBe(3);
+        // the next step takes the group out, each rope loose where it was
+        pw.step();
+        const ev = ropes.events();
+        expect(ropes.size).toBe(0);
+        expect(ropes.knotCount).toBe(0);
+        expect(ev.map((e) => e.kind)).toEqual(['loose', 'loose', 'loose']);
+        // a group still hanging from something stays: a cable cut at one rock only hangs from the other
+        const pw2 = world();
+        const r2 = new RopeSystem(pw2);
+        const c = r2.tie(GROUND, { x: 0, y: 3, z: 0 }, GROUND, { x: 12, y: 3, z: 0 }, 12.5);
+        const j = r2.tieOnto(c, 0.5);
+        const hang = r2.tie(knotEnd(j), O, GROUND, { x: 6, y: 1, z: 0 }, 2.5);
+        r2.cut(c);
+        pw2.step();
+        expect(r2.knotCount).toBe(1);
+        expect(r2.get(hang)).toBeDefined();
+    });
+
+    it('a knot the solve left non-finite starts again from what it hangs between, and the cable carries on', () => {
+        const { ropes, knots } = suspension(3);
+        const k = ropes.knot(knots[1])!;
+        k.p = { x: NaN, y: NaN, z: NaN };
+        ropes['pw'].step();
+        for (const kn of ropes.knots()) {
+            expect(Number.isFinite(kn.p.x) && Number.isFinite(kn.p.y) && Number.isFinite(kn.p.z)).toBe(true);
+        }
+        for (let i = 0; i < 60; i++) ropes['pw'].step();
+        for (const kn of ropes.knots()) expect(Number.isFinite(kn.p.y)).toBe(true);
+        expect(ropes.events().filter((e) => e.kind === 'snap')).toEqual([]);
+    });
+
     it('a knot whose ropes are all slack hangs from them: a slack cable knotted once drapes in a V of its length', () => {
         const pw = world();
         const ropes = new RopeSystem(pw);

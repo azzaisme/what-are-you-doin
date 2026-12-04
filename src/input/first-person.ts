@@ -13,7 +13,7 @@ import type { PlayerCommand } from '../sim/commands.ts';
 
 import { actionForKey, defaultBindings } from './bindings.ts';
 import type { Action, Bindings } from './bindings.ts';
-import { HoldButton } from './hold-button.ts';
+import { HoldButton, frameNow } from './hold-button.ts';
 
 export class FirstPersonInput {
     yaw = 0;
@@ -52,8 +52,14 @@ export class FirstPersonInput {
             // a bound key is the game's (Space and the arrows would scroll the page)
             if (this.active) e.preventDefault();
         });
-        window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-        window.addEventListener('mouseup', (e) => this.keys.delete(`Mouse${e.button}`));
+        window.addEventListener('keyup', (e) => {
+            this.keys.delete(e.code);
+            if (!this.held('rope')) this.rope.release();
+        });
+        window.addEventListener('mouseup', (e) => {
+            this.keys.delete(`Mouse${e.button}`);
+            if (!this.held('rope')) this.rope.release();
+        });
         window.addEventListener('blur', () => this.keys.clear());
         document.addEventListener('mousemove', (e) => {
             if (!this.active || document.pointerLockElement !== this.canvas) return;
@@ -149,7 +155,7 @@ export class FirstPersonInput {
         const h = (a: Action) => (this.held(a) ? 1 : 0);
         const moveZ = h('forward') - h('back');
         const moveX = h('right') - h('left');
-        const rope = this.rope.update(this.active && this.held('rope'), performance.now());
+        const rope = this.rope.update(this.active && this.held('rope'), frameNow());
         if (rope !== ACTION_NONE && this.active) this.actionQueued = rope;
         const cmd: PlayerCommand = {
             seq: ++this.seq,

@@ -241,10 +241,10 @@ export class HostSession {
     private encoder = new SnapshotEncoder();
     /** The nails, ack-listed like the entities (NET_PROTOCOL 4). */
     nailSync = new NailSyncEncoder();
-    /** Whether the last update carried a nail section (an empty one then clears the field). */
     /** The rope system last listed, and its epoch (a new one, after a reset: every rope is another). */
     private ropeSystem: unknown = null;
     private ropeEpoch = 0;
+    /** Whether the last update carried a nail section (an empty one then clears the field). */
     private nailsSent = false;
     /**
      * guest peer id -> its nail generation: bumped when the host drops what it knew of that guest's

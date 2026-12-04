@@ -10,7 +10,7 @@ import { yardSurfaceY, timberYardLevel } from '../../src/levels/timber-yard.ts';
 import { ACTION_DROP, ACTION_ROPE, ACTION_ROPE_ALT, neutralCommand, sanitizeCommand } from '../../src/sim/commands.ts';
 import type { PlayerCommand } from '../../src/sim/commands.ts';
 import { GROUND } from '../../src/sim/joints/graph.ts';
-import { ROPE, knotOf, ropePoints } from '../../src/sim/joints/rope.ts';
+import { ROPE, knotEnd, knotOf, ropePoints } from '../../src/sim/joints/rope.ts';
 import { EYE_HEIGHT, LabSim, ROPE_HOWTO } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { PLAYER_ROPE, unpackRopeHud } from '../../src/sim/rope-tool.ts';
@@ -191,6 +191,108 @@ describe('the rope tool by input (#176)', () => {
         step({ action: ACTION_ROPE });
         expect(s.ropeTool.carried[0] ?? null).toBeNull();
         expect(s.ropeTool.count()).toBe(ROPE.maxTotal);
+    });
+
+    /**
+     * A player cable slung ground to ground along z at x, `y` up, from z0 to z1, knotted `n` times
+     * along it (set-up): its knots and segments, from z0 on.
+     */
+    function cable(s: LabSim, x: number, z0: number, z1: number, y: number, n: number) {
+        let rest = s.ropes.tie(GROUND, { x, y, z: z0 }, GROUND, { x, y, z: z1 }, z1 - z0, PLAYER_ROPE);
+        const segs = [rest];
+        const knots: number[] = [];
+        for (let i = 0; i < n; i++) {
+            const k = s.ropes.tieOnto(rest, 1 / (n + 1 - i));
+            expect(k).toBeGreaterThanOrEqual(0);
+            knots.push(k);
+            rest = [...s.ropes.ropes()].find((r) => r.a === knotEnd(k))!.id;
+            segs.push(rest);
+        }
+        return { knots, segs };
+    }
+    /** A segment's middle, where the beaver looks at it from 1.6 m to its +x side. */
+    const midOf = (s: LabSim, id: number) => {
+        const [p, q] = s.ropes.ends(s.ropes.get(id)!);
+        return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, z: (p.z + q.z) / 2 };
+    };
+
+    it('a knot onto a rope between two knots of one group counts that group once (#181: refused at 16, not 32)', () => {
+        const { s, gy, step, standLook, hud } = yard();
+        // 31 knots in one group: one more is the cap, and allowed
+        const a = cable(s, -2, 8, 16, gy + 1.4, ROPE.maxGroupKnots - 1);
+        step({}, 5);
+        const at = midOf(s, a.segs[15]);
+        standLook(at.x + 1.6, at.z, at);
+        expect(hud().tap).toBe('tie-first');
+        step({ action: ACTION_ROPE });
+        expect(s.ropeTool.carried[0], 'a knot tied, a rope carried from it').toBeTruthy();
+        expect(s.ropes.groupSize(a.knots[0])).toBe(ROPE.maxGroupKnots);
+        step({ action: ACTION_DROP });
+        // at the cap: the next is refused
+        const at2 = midOf(s, a.segs[5]);
+        standLook(at2.x + 1.6, at2.z, at2);
+        expect(hud().tap).toBe('knots');
+    });
+
+    it("tying a rope's second end onto a rope counts the carried end's knot group with the rope's (#181: 23 + 23 made 47)", () => {
+        const { s, gy, step, standLook, hud } = yard();
+        const a = cable(s, -2, 8, 14, gy + 1.4, 20);
+        const big = cable(s, 2, 8, 14, gy + 1.4, 20);
+        const small = cable(s, 6, 8, 14, gy + 1.4, 5);
+        step({}, 5);
+        // a rope started from a knot on the first cable (its group: 21)
+        const at = midOf(s, a.segs[10]);
+        standLook(at.x + 1.6, at.z, at);
+        step({ action: ACTION_ROPE });
+        const c = s.ropeTool.carried[0]!;
+        expect(s.ropes.groupSize(knotOf(c.end))).toBe(21);
+        // onto the second (20): 21 + 20 + its new knot is over the cap, refused, still carried
+        const at2 = midOf(s, big.segs[10]);
+        standLook(at2.x + 1.6, at2.z, at2);
+        expect(hud().tap).toBe('knots');
+        const n = s.ropes.size;
+        step({ action: ACTION_ROPE });
+        expect(s.ropeTool.carried[0]).toBeTruthy();
+        expect(s.ropes.size).toBe(n);
+        // onto the third (5): 27, tied
+        const at3 = midOf(s, small.segs[3]);
+        standLook(at3.x + 1.6, at3.z, at3);
+        expect(hud().tap).toBe('tie');
+        step({ action: ACTION_ROPE });
+        expect(s.ropeTool.carried[0] ?? null).toBeNull();
+        expect(s.ropes.groupSize(small.knots[0])).toBe(27);
+    });
+
+    it('at the cap, a knot is two more ropes to start and one more to end with: a piece is still one', () => {
+        const { s, gy, step, standLook, hud, beamTop } = yard();
+        const a = cable(s, -2, 8, 14, gy + 1.4, 1);
+        const fill = (to: number) => {
+            for (let i = 0; s.ropeTool.count() < to; i++)
+                s.ropes.tie(
+                    GROUND,
+                    { x: -10 + i * 0.2, y: gy + 1, z: 2 },
+                    GROUND,
+                    { x: -10 + i * 0.2, y: gy + 1, z: 3 },
+                    1.2,
+                    PLAYER_ROPE
+                );
+        };
+        // one short of the cap: a rope from the beam starts (one more), one from a knot doesn't (two)
+        fill(ROPE.maxTotal - 1);
+        step({}, 5);
+        const at = midOf(s, a.segs[0]);
+        standLook(at.x + 1.6, at.z, at);
+        expect(hud().tap).toBe('limit');
+        standLook(0.6, 6.3, beamTop());
+        expect(hud().tap).toBe('tie-first');
+        step({ action: ACTION_ROPE });
+        expect(s.ropeTool.count()).toBe(ROPE.maxTotal);
+        // carrying at the cap: its other end onto the ground ties (the carried one becomes it), onto
+        // a rope doesn't (its knot splits that rope: one more)
+        standLook(at.x + 1.6, at.z, at);
+        expect(hud().tap).toBe('limit');
+        standLook(0.6, 7.4, { x: 0.6, y: gy, z: 8.2 });
+        expect(hud().tap).toBe('tie');
     });
 
     it("someone else's rope (the winch's) can't be cut or knotted", () => {
