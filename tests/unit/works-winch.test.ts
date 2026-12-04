@@ -736,10 +736,22 @@ describe('the works winch hauls a loading skid up the wall as a ramp (#86)', () 
     }, 300_000);
 
     it('the operator’s steps: an empty-handed beaver hops up them; carrying the bucket it can’t (no hop), and a bucket set on a tread slides off', () => {
+        // every riser (the yard onto the first tread's front, a tread's back onto the next one's front,
+        // the last tread's back onto the coping) at least 0.45 m: well over a beaver's step-up
+        const coping = valleyLayout(1).pieces.find((p) => p.name === 'wall-coping')!;
+        const copingTop = coping.pose.p.y + 0.08;
+        const risers = [
+            WORKS_STEPS[0].front - WALL.low,
+            ...WORKS_STEPS.slice(1).map((k, i) => k.front - WORKS_STEPS[i].back),
+            copingTop - WORKS_STEPS[WORKS_STEPS.length - 1].back
+        ];
+        console.log(`works steps: risers ${risers.map((r) => r.toFixed(3)).join(', ')} m`);
+        for (const r of risers) expect(r, 'a riser').toBeGreaterThanOrEqual(0.45);
+        expect(WORKS_STEP_RISER).toBeGreaterThanOrEqual(0.45);
         const s = run();
         setUp(s);
         const a = new Actor(s);
-        // empty-handed, by input: up
+        // empty-handed, by input (a hop onto each): up
         act(a, standAt(a, WORKS_STEPS[0].u - 2, STEPS_T));
         expect(act(a, climbSteps(a)), 'empty-handed: up the steps').toBe(true);
         // with the bucket, by input: the same presses get it nowhere (and the hint says why)
