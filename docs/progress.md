@@ -6,18 +6,21 @@ The last missing piece of #88, river flow changes: the gorge now has a hazard of
 ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed pieces hold.
 
 - **How it plays:**
-    - Leave any piece resting over the gorge for 3 s and, a few seconds later, the works' outfall
+    - Leave a loose piece resting over the gorge for 3 s and, a few seconds later, the works' outfall
       (the waterfall in the far wall) rumbles: "the gorge is about to surge. Nail the timber down,
       or get it off the gap!" Spray builds at the outfall.
     - 8 s later the surge comes: for 4 s, water runs down the gorge past the crossing and bears
       timber up and downstream. Spray is thrown up over the crossing.
     - Loose timber over the gap goes. Nailed timber stays. Beavers aren't pushed, and neither is the
       bucket or anything held.
+    - A bridge nailed into the ground throughout (the rims' caps or the pier) brings no surge at all,
+      so it doesn't spend the hazards' turn. A loose piece on it, or a loose beam jammed in it, does
+      bring one: the loose piece goes, the jammed beam holds, and the nailed work holds.
     - What it sweeps into the gorge is left on the near bank, downstream of the road, so a surge
       costs time, never the run. Pieces nailed together are washed up together, still nailed.
     - It takes its turn with the other hazards: none in the first 20 s, one hazard at a time, a quiet
       spell after each, at most twice a run, and not once the bucket is over.
-- **Measured at the gorge** (bridges laid as Epic 5's tests lay them; the surge comes by itself):
+- **Measured at the gorge** (bridges laid and nailed as set-up, as Epic 5's tests lay them; the beaver walks up by input; the surge comes by itself):
 
 | bridge                                                                                   | what the surge did                                                                                                            | nails' peak load (1 = break) |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -26,8 +29,8 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
 | the same with 2 nails each                                                               | all held                                                                                                                      | 0.38 (0.12 before)           |
 | the same with no nails                                                                   | all three swept, left on the near bank                                                                                        | –                            |
 | the lever: a span nailed into the loose pier beam, the other span loose                  | all swept (the pier beam isn't fastened to anything); no nail gave to the push (the 4.6 m fall into the gorge can break them) | –                            |
-| Epic 5's cantilevers all nailed, the pier beam nailed to the pier (#175)                 | all held, nothing moved more than 3 mm                                                                                        | 0.24                         |
-| the lever all nailed: the pier beam to the pier, both spans into it                      | all held, nothing moved more than 7 mm                                                                                        | 0.17                         |
+| Epic 5's cantilevers all nailed, the pier beam nailed to the pier (#175)                 | no surge for it alone; with a loose plank laid on it, the plank was swept and all the bridge held (≤ 3 mm)                    | 0.17                         |
+| the lever all nailed: the pier beam to the pier, both spans into it                      | no surge for it alone; with a loose plank on it, the plank was swept and all the lever held (≤ 11 mm)                         | 0.24                         |
 | the pier beam nailed once, the spans loose 0.3 m onto its ends (the layout that crosses) | both spans swept and washed up; the pier beam stayed                                                                          | –                            |
 
 - **A loose beam jammed between nailed work counts as held** (the Conductor's ruling: nails hold
@@ -41,6 +44,14 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
   pair apart that way, and the creek flood's washup had always done the same, quietly un-nailing any
   bridge a player had nailed across the creek. Both washups now move a nailed group together, as it
   lies (`src/sim/washup.ts`).
+    - Each lot (a piece alone, or a nailed group) goes to the first spot where it clears whatever is
+      already put down or lying there, so nothing lands inside anything else. A group sits with its
+      lowest point where a lone piece's would be. The gorge has two rows of four spots.
+    - A pair nailed one on the other and a lone beam, washed up together: the lone beam went to the
+      second row, clear of the pair. One tick on and 2 s on, nothing sank into anything. (Placed
+      without the clearance check, the lone beam started 0.115 m inside the pair.)
+    - The flood now leaves alone anything held and any group nailed into the ground, as the surge
+      does. Loose, unheld pieces wash up as before.
     - Played by input in the Timber Yard: a beaver walks out onto the bridge's two beams and nails a
       plank across them, two nails into each. The flood takes all three and leaves them on the bank,
       still nailed, the beams 0.206 m apart (0.207 before).
@@ -49,8 +60,7 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
 - **Rebuilt after a surge, by input:** after the one-nail layout lost both spans, a beaver fetched
   both from the washup and laid the near one from the cap 0.28 m onto the pier beam's end, all by
   input. The far span was then laid as set-up, and the bucket was carried over by input with no
-  falls. The washup spots now lie side by side, 0.5 m apart across the beams; at first the swept
-  beams landed overlapping.
+  falls.
 - **Known limit: a solo beaver can't yet rebuild the one-nail layout after a surge.**
     - With only the near span back, the pier beam tips on its narrow pier as the beaver walks out
       (it fell at u 83), and standing still to nail broke the pier beam's single nail.
@@ -67,14 +77,16 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
   gone.
 - **Code:** a new module, `src/sim/hazard-surge.ts`. Small hooks in the director (`hazards.ts`), the
   Valley's hazard data, the rumble (`game-audio.ts`), and the spray (`particles.ts`, `main.ts`).
-- **Tests** (`tests/unit/gorge-surge.test.ts`, 14 rows; the beaver walks by input; the surge comes
+- **Tests** (`tests/unit/gorge-surge.test.ts`, 15 rows; the beaver walks by input; the surge comes
   by itself):
     - level data;
     - the lone beam swept and washed up;
     - the jammed pier beam held with 3 and with 2 nails, the nails at or under 0.5;
     - the no-nail layout swept;
     - the lever, loose and all nailed; layout (1) all nailed; the one-nail layout's spans swept;
-    - the washup moving a nailed group together;
+    - the washup moving a nailed group together, clear of what is put down there, and nothing sunk
+      into anything one tick and 2 s on;
+    - a tilted group washed up by its lowest point;
     - the rebuild after a surge (above);
     - nothing comes with nothing over the gap, and none in the quiet start;
     - determinism;
@@ -84,7 +96,10 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
     - nailed groups moved with `place()` (the lever's nails go; and in the flood row, the plank's);
     - the phase not sent to guests;
     - the trigger not needing a piece over the gap;
-    - the surge ignoring the director's budget.
+    - the surge ignoring the director's budget;
+    - the washup without its clearance check (a lot put down 0.115 m into another);
+    - a group placed by its lowest middle (its lowest point 0.07 m under the floor);
+    - the trigger counting nailed-down bridges (a surge came for one).
 
 ## Steam desktop packaging evaluated: an Electron wrapper, if the owner wants Steam (2026-12-04, Epic 10, #106)
 
