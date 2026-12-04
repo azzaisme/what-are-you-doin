@@ -2106,7 +2106,7 @@ export const VALLEY_WEATHER_ZONES: WeatherZone[] = [
     {
         name: 'Mountain Approach',
         kind: WEATHER.fog,
-        contains: alongRoute(138, 166),
+        contains: alongRoute(149, 166),
         tellS: 6,
         activeS: 40,
         clearS: 12,

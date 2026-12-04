@@ -22,7 +22,7 @@ import {
 import { GuestSession, HostSession, listGames } from '../../src/net/session.ts';
 import { MemoryHub } from '../../src/net/transport.ts';
 import { SIM_HZ } from '../../src/sim/clock.ts';
-import { neutralCommand } from '../../src/sim/commands.ts';
+import { ACTION_NAIL, neutralCommand } from '../../src/sim/commands.ts';
 import { SURGE, SURGE_ACTIVE_TEXT, SURGE_PHASE, SURGE_TELL_TEXT } from '../../src/sim/hazard-surge.ts';
 import { HAZARD, packHazardNet, readHazardNet } from '../../src/sim/hazards.ts';
 import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
@@ -209,6 +209,65 @@ function layNearSpan(s: LabSim, pl: Player, name: string): void {
     for (let i = 0; i < 300 && Math.max(endsOf(s, name).tip.y, endsOf(s, name).back.y) - WALL.low > 0.45; i++) {
         pl.pitch -= 0.004;
         pl.step(steer());
+    }
+    pl.step({}, 30);
+    pl.step({ grab: true });
+    pl.step({}, 90);
+    expect(s.physics.heldIdOf(0), 'let go').toBe(-1);
+}
+
+/** By input: along the road's line (t 0) to route u `u`, at `speed` (forward or back as needed). */
+function walkLine(s: LabSim, pl: Player, u: number, speed = 0.4): void {
+    const ahead = u > routeU(s.player.x, s.player.z);
+    pl.yaw = ROUTE_YAW + (ahead ? 0 : Math.PI);
+    pl.pitch = 0;
+    for (let i = 0; i < 2400; i++) {
+        const at0 = routeU(s.player.x, s.player.z);
+        if (ahead ? at0 >= u : at0 <= u) break;
+        const t = routeT(s.player.x, s.player.z);
+        pl.step({ moveZ: speed, moveX: Math.max(-0.3, Math.min(0.3, (ahead ? -t : t) * 3)) });
+    }
+    pl.step({}, 30);
+}
+
+/**
+ * By input: from where it stands, nail down through the top of `name` at the points along the road
+ * (route u), side by side across it (6 cm either side of the line), until `want` more nails are in.
+ * Returns how many went in.
+ */
+function nailDown(s: LabSim, pl: Player, name: string, us: number[], want: number): number {
+    const n0 = nailCount(s);
+    for (let k = 0; k < us.length * 2 && nailCount(s) < n0 + want; k++) {
+        const w = routeToWorld(us[k >> 1], T + (k % 2 ? 0.06 : -0.06));
+        const e = endsOf(s, name);
+        // the top of the beam there (it may lie a little sloped)
+        const f = (us[k >> 1] - routeU(e.back.x, e.back.z)) / (routeU(e.tip.x, e.tip.z) - routeU(e.back.x, e.back.z));
+        const y = e.back.y + (e.tip.y - e.back.y) * Math.max(0, Math.min(1, f)) + BEAM_HALF.z;
+        pl.lookAt(w.x, y, w.z, 15);
+        pl.step({ action: ACTION_NAIL });
+        pl.step({}, 10);
+    }
+    return nailCount(s) - n0;
+}
+
+/**
+ * By input: carrying a span (fetchSpan), out along the road's line over the near span and onto the
+ * pier beam, until the span's back end is 0.3 m short of the pier beam's far end (its tip then over
+ * the far cap); square it on the line, lower it a little, and let go.
+ */
+function layFarSpan(s: LabSim, pl: Player, name: string): void {
+    const want = gu + BEAM_HALF.x - 0.3;
+    for (let i = 0; i < 2400 && routeU(endsOf(s, name).back.x, endsOf(s, name).back.z) < want; i++) {
+        const e = endsOf(s, name);
+        pl.yaw += Math.max(-0.003, Math.min(0.003, (routeT(e.tip.x, e.tip.z) - routeT(e.back.x, e.back.z)) * 0.02));
+        pl.step({ moveZ: 0.5, moveX: Math.max(-0.3, Math.min(0.3, -routeT(s.player.x, s.player.z) * 3)) });
+    }
+    pl.step({}, 30);
+    for (let i = 0; i < 300 && endsOf(s, name).back.y - WALL.low > 0.55; i++) {
+        const e = endsOf(s, name);
+        pl.pitch -= 0.004;
+        pl.yaw += Math.max(-0.003, Math.min(0.003, (routeT(e.tip.x, e.tip.z) - routeT(e.back.x, e.back.z)) * 0.02));
+        pl.step();
     }
     pl.step({}, 30);
     pl.step({ grab: true });
@@ -591,13 +650,13 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
             );
     });
 
-    it('rebuilt after the surge: both spans fetched from the washup by input, the near one laid by input, the far one laid (declared set-up), and the bucket carried over by input', () => {
+    it('rebuilt after the surge, solo and by input: both spans fetched from the washup and laid, the near one nailed down at both ends and the pier beam nailed into the pier on the way; the bucket carried over', () => {
         const { s, pl } = gorge();
         expect(stack(s, 0.3, 0, 1)).toBe(1);
         for (let k = 0; k < 60; k++) pl.step();
         weather(s, pl);
         expect(s.hazards.surge!.moved, 'both spans swept').toBe(2);
-        // by input: the near span from the bank, laid from the near cap onto the pier beam's end
+        // the near span from the bank, laid from the near cap onto the pier beam's end
         fetchSpan(s, pl, 'beam-6');
         layNearSpan(s, pl, 'beam-6');
         const e6 = endsOf(s, 'beam-6');
@@ -608,19 +667,39 @@ describe('the gorge surge (#88)', { timeout: 900_000 }, () => {
         expect(e6.back.y, 'resting on the cap').toBeGreaterThan(capTop);
         expect(routeU(e6.tip.x, e6.tip.z) - (gu - BEAM_HALF.x), 'onto the pier beam').toBeGreaterThan(0.15);
         expect(e6.tip.y, 'resting on the pier beam').toBeGreaterThan(pierTop + 2 * BEAM_HALF.z);
-        // by input: the far span fetched from the bank too (a solo beaver can't lay it: see the PR's
-        // known limit), and set down by the rim
-        const rim = routeToWorld(near - 3, T);
-        expect(pl.walkTo(rim.x, rim.z, 0.3, 1500, 0.6), 'back off the rim').toBe(true);
+        // nailed down: its back end into the cap (from behind it), its tip into the pier beam (from
+        // out on it), then out onto the pier beam to nail that into the pier (a lone span on a
+        // one-nail pier beam tips it: see the PR)
+        const back = routeU(e6.back.x, e6.back.z);
+        walkLine(s, pl, back - 0.45);
+        const nBack = nailDown(s, pl, 'beam-6', [back + 0.06, back + 0.15, back + 0.24, back + 0.33], 4);
+        const tip = routeU(e6.tip.x, e6.tip.z);
+        // (0.9 m short of the tip: nearer, the lone span's tip end sinks under the beaver)
+        walkLine(s, pl, tip - 0.9);
+        const nTip = nailDown(s, pl, 'beam-6', [tip - 0.21, tip - 0.13, tip - 0.05], 4);
+        walkLine(s, pl, gu - 0.45);
+        const nPier = nailDown(s, pl, 'beam-5', [gu - 0.04, gu + 0.05, gu + 0.14], 3);
+        console.log(
+            `gorge surge rebuilt: nails by input, ${nBack} at the near span's back end, ${nTip} at its tip, ${nPier} more into the pier`
+        );
+        expect(nBack, 'its back end nailed into the cap').toBe(4);
+        expect(nTip, 'its tip nailed into the pier beam').toBe(4);
+        expect(nPier, 'the pier beam nailed into the pier').toBe(3);
+        // back to the bank for the far span, out over the near span with it, and laid
+        walkLine(s, pl, near - 3);
         fetchSpan(s, pl, 'beam-7');
-        pl.step({ grab: true });
-        pl.step({}, 60);
-        // set-up (declared): the far span laid from the pier beam's far end onto the far cap
-        const top = Math.max(pierTop + 2 * BEAM_HALF.z, capTop) + BEAM_HALF.z + 0.03;
-        const c = routeToWorld(gu + (2 * BEAM_HALF.x - 0.3), T);
-        s.physics.place(idOf(s, 'beam-7'), pose(c.x, top, c.z, ALONG_U));
-        for (let k = 0; k < 90; k++) s.step(neutralCommand(s.tick + 1));
-        // by input: the bucket carried over
+        layFarSpan(s, pl, 'beam-7');
+        const e7 = endsOf(s, 'beam-7');
+        const nails = nailCount(s);
+        console.log(
+            `gorge surge rebuilt: the far span laid by input, back end at u ${routeU(e7.back.x, e7.back.z).toFixed(2)} (${(e7.back.y - WALL.low).toFixed(2)} m up, ${(gu + BEAM_HALF.x - routeU(e7.back.x, e7.back.z)).toFixed(2)} m onto the pier beam), tip at u ${routeU(e7.tip.x, e7.tip.z).toFixed(2)} (${(e7.tip.y - WALL.low).toFixed(2)} m up, ${(routeU(e7.tip.x, e7.tip.z) - far).toFixed(2)} m onto the far cap); ${nails} nails`
+        );
+        expect(nails, 'every nail held under the beaver carrying the span').toBe(1 + nBack + nTip + nPier);
+        expect(gu + BEAM_HALF.x - routeU(e7.back.x, e7.back.z), 'its back end on the pier beam').toBeGreaterThan(0.15);
+        expect(e7.back.y, 'resting on the pier beam').toBeGreaterThan(pierTop + 2 * BEAM_HALF.z);
+        expect(routeU(e7.tip.x, e7.tip.z) - far, 'its tip onto the far cap').toBeGreaterThan(0.2);
+        expect(e7.tip.y, 'resting on the cap').toBeGreaterThan(capTop);
+        // the bucket carried over
         const r = carryOver(s);
         console.log(
             `gorge surge rebuilt: the bucket ${r.over ? 'over' : 'not over'}, furthest ${(r.furthest - near).toFixed(2)} m out; falls ${s.progress.falls}`

@@ -509,4 +509,71 @@ describe('prying only about an edge the pieces press on (ADR 0017)', { timeout: 
             expect(r.falls, `${name}: no falls`).toBe(0);
         }
     });
+
+    it("a lap pressed only at its end, behind its nails, isn't pried about that end (#184): the crevasse lap of Epic 10's layout 4, as its builder nails it", () => {
+        // Setup, and said so: beam-9 and beam-10 placed as Epic 10's playthrough had them the tick
+        // before beam-10's lap was nailed (its layout 4: beam-9 a cantilever off the near rim, tipped
+        // down 0.2 m to its tip; beam-10 lapped 0.66 m onto that tip, rising to the far rim, a V that
+        // touches only at beam-10's end). beam-9's anchor nailed by aimed blows (2 of its 4 points
+        // take a nail from this angle), the builder put where it stood, then the lap's 2 nails driven
+        // as it did, 0.67 s apart, while it stands there. Shortened to the contact at beam-10's end
+        // (0.12 m for 0.56), the lap read 2.18 and tore.
+        const s = new LabSim({ level: valleyLevel, hazards: false });
+        s.step(neutralCommand(0));
+        s.fpActive = true;
+        s.progress.step = 5;
+        const id = (n: string) => s.entities.find((e) => e.name === n)!.id;
+        const P = (a: number[]) => pose(a[0], a[1], a[2], { x: a[3], y: a[4], z: a[5], w: a[6] });
+        s.physics.place(id('beam-9'), P([56.3261, 9.30565, -55.92216, -0.04129, 0.38019, -0.01799, 0.92381]));
+        s.physics.place(id('beam-10'), P([58.07648, 9.37807, -57.75315, 0.63112, 0.26538, -0.26342, 0.67961]));
+        s.step(neutralCommand(s.tick + 1));
+        const nailed = (pts: number[][]) => {
+            let n = 0;
+            for (const [x, y, z] of pts) {
+                const n0 = s.joints.graph.nailCount;
+                hammerAt(s.joints, { x, y, z }, s.tick);
+                n += s.joints.graph.nailCount - n0;
+            }
+            return n;
+        };
+        const anchor = nailed([
+            [55.4381, 9.48697, -55.04466],
+            [55.17592, 9.50628, -54.83627],
+            [55.66078, 9.47253, -55.19997],
+            [55.59439, 9.46672, -55.2656]
+        ]);
+        expect(anchor, "beam-9's anchor").toBe(2);
+        s.placePlayer(56.78462, -56.39535, -0.7854);
+        const p = s.players[0];
+        p.y = 9.38387;
+        s.physics.placeCharacter(p.x, p.y, p.z, -0.7854);
+        const pl = new Player(s);
+        pl.yaw = -0.7854;
+        pl.pitch = -1.1;
+        pl.step({}, 20);
+        const lapConn = () => [...s.joints.graph.connections()].find((c) => c.a !== GROUND && c.b !== GROUND);
+        let lap = 0;
+        let peak = 0;
+        const watch = (k: number) => {
+            for (let i = 0; i < k; i++) {
+                pl.step({});
+                const c = lapConn();
+                if (c) peak = Math.max(peak, s.joints.health.states.get(c.id)?.raw ?? 0);
+            }
+        };
+        for (const u of [169.48, 169.56]) {
+            const w = routeToWorld(u, 1.7);
+            lap += nailed([[w.x, 9.49, w.z]]);
+            watch(40);
+        }
+        watch(120);
+        console.log(
+            `the crevasse lap as nailed: anchor ${anchor}, lap ${lap} nails; ${lapConn() ? 'held' : 'TORE'}, peak ${peak.toFixed(2)}; breaks ${breaks(s)}`
+        );
+        expect(lap, 'the lap took its 2 nails').toBe(2);
+        expect(lapConn(), 'the lap held').toBeDefined();
+        expect(breaks(s), 'nothing broke').toBe(0);
+        // (measured 0.37; it read 2.18 shortened)
+        expect(peak, 'the lap well under its capacity').toBeLessThan(0.6);
+    });
 });

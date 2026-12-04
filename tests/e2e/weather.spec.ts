@@ -47,7 +47,7 @@ function roadT(u: number): number {
 const ZONES = [
     { name: 'rain', zone: 0, u: 22, fogEnd: { low: 150, high: 150 } },
     { name: 'mist', zone: 1, u: 78, fogEnd: { low: 24, high: 36 } },
-    { name: 'fog', zone: 2, u: 148, fogEnd: { low: 24, high: 30 } },
+    { name: 'fog', zone: 2, u: 149.5, fogEnd: { low: 24, high: 30 } },
     { name: 'snow', zone: 3, u: 167, fogEnd: { low: 80, high: 80 } }
 ] as const;
 
@@ -117,7 +117,8 @@ function deltaE(a: number[], b: number[]): number {
 
 test('full fog on Low: the sky is the fog colour, no outline of the far world against it', async ({ page }) => {
     test.setTimeout(900_000);
-    // (on the route's centre line at u 148, facing up it: the far landmarks stand above the crest)
+    // (on the route's centre line at u 149.5, just inside the fog's zone, facing up it: the far
+    // landmarks stand above the crest)
     await inWeather(page, ZONES[2], 'low', 0);
     const png = PNG.sync.read(await page.screenshot());
     // where the far landmarks stand above the road's crest, beyond the fog's end, from this spot

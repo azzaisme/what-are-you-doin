@@ -20,7 +20,6 @@ import {
     SUMMIT_U,
     VALLEY_HAZARDS,
     VALLEY_WEATHER_ZONES,
-    RAVINE,
     roadT,
     routeT,
     routeToWorld,
@@ -547,10 +546,7 @@ describe('weather along the Valley (#88): each comes with its counterplay', () =
         const s = valley();
         s.fpActive = true;
         const fog = zoneOf(WEATHER.fog);
-        // (past the ravine's far rim, #176: from 138.5 the road now drops into it; Epic 9 re-fits the
-        // fog's bounds and this walk to the ravine)
-        const startU = RAVINE.u + RAVINE.hw + 1;
-        const start = routeToWorld(startU, roadT(startU));
+        const start = routeToWorld(149.5, roadT(149.5));
         s.placePlayer(start.x, start.z, ROUTE_YAW);
         // (the debug hook waits for the grace period like any hazard; waiting outside any weather
         // area, so the fog does not come on its own first)
@@ -627,7 +623,7 @@ describe('weather along the Valley (#88): each comes with its counterplay', () =
         const v = viewDistance(valleyLevel.stream!, 'low');
         const base = { start: v.fogStart, end: valleyLevel.stream!.fog.end };
         const w = new WeatherScheduler(VALLEY_HAZARDS.weather!);
-        const inFog = routeToWorld(150, roadT(150));
+        const inFog = routeToWorld(156, roadT(156));
         const ends: number[] = [];
         for (let tick = 0; tick < S(200); tick++) {
             w.step({ tick, hz: SIM_HZ, players: [inFog], canStart: true, rand: () => 0.5 });
