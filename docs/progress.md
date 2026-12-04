@@ -1,5 +1,63 @@
 # Progress log
 
+## The gorge surges: the works' outfall sweeps loose timber off the crossing (2026-12-04, Epic 9, #88)
+
+The last missing piece of #88, river flow changes: the gorge now has a hazard of its own. The owner
+ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed pieces hold.
+
+- **How it plays:**
+    - Leave any piece resting over the gorge for 3 s and, a few seconds later, the works' outfall
+      (the waterfall in the far wall) rumbles: "the gorge is about to surge. Nail the timber down,
+      or get it off the gap!" Spray builds at the outfall.
+    - 8 s later the surge comes: for 4 s, water runs down the gorge past the crossing and bears
+      timber up and downstream. Spray is thrown up over the crossing.
+    - Loose timber over the gap goes. Nailed timber stays. Beavers aren't pushed, and neither is the
+      bucket or anything held.
+    - What it sweeps into the gorge is left on the near bank, downstream of the road, so a surge
+      costs time, never the run. Pieces nailed together are washed up together, still nailed.
+    - It takes its turn with the other hazards: none in the first 20 s, one hazard at a time, a quiet
+      spell after each, at most twice a run, and not once the bucket is over.
+- **Measured at the gorge** (bridges laid as Epic 5's tests lay them; the surge comes by itself):
+
+| bridge                                                                     | what the surge did                                                                                       | nails' peak load (1 = break) |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| a lone loose beam on the pier                                              | swept, left on the near bank                                                                             | –                            |
+| Epic 5's cantilevers, 3 nails each, the pier beam loose between their tips | all held                                                                                                 | 0.22 (0.08 before)           |
+| the same with 2 nails each                                                 | all held                                                                                                 | 0.38 (0.12 before)           |
+| the same with no nails                                                     | all three swept, left on the near bank                                                                   | –                            |
+| the lever: a span nailed into the loose pier beam, the other span loose    | all swept (the pier beam isn't fastened to anything); its nails held; the nailed pair washed up together | –                            |
+
+- **A loose beam jammed between nailed work counts as held** (the Conductor's ruling: nails hold
+  first). In Epic 5's layout the pier beam is wedged between the two cantilevers' tips, and the
+  wedge holds it far harder than its weight does. Pushing hard enough to free it costs the nails:
+    - at 9 m/s² the 2-nail cantilevers reach 1.02 of their break;
+    - at 15 the 3-nail ones reach 0.84, and 2-nail ones break and are swept away.
+      The push is 5 m/s² downstream with 6.5 m/s² of lift, which sweeps every free loose piece.
+- **Fixed on the way:** moving a piece with the physics' `place()` unfastens its nails (that's how
+  recovery works). The first washup tore the lever's nailed pair apart that way. Nailed groups are
+  now shifted together, as they lie.
+- **Online:** the surge's phase rides in the hazard state the host already sends. An older host
+  sends none, which reads as no surge, so the protocol stays at 6. A guest saw tell, push, recede,
+  gone.
+- **Code:** a new module, `src/sim/hazard-surge.ts`. Small hooks in the director (`hazards.ts`), the
+  Valley's hazard data, the rumble (`game-audio.ts`), and the spray (`particles.ts`, `main.ts`).
+- **Tests** (`tests/unit/gorge-surge.test.ts`, 9 rows; the beaver walks by input; the surge comes
+  by itself):
+    - level data;
+    - the lone beam swept and washed up;
+    - the jammed pier beam held with 3 and with 2 nails, the nails at or under 0.5;
+    - the no-nail layout swept;
+    - the lever;
+    - nothing comes with nothing over the gap, and none in the quiet start;
+    - determinism;
+    - online.
+- **Mutations, each failing its rows:**
+    - no push (the three swept rows fail);
+    - nailed groups moved with `place()` (the lever's nails go);
+    - the phase not sent to guests;
+    - the trigger not needing a piece over the gap;
+    - the surge ignoring the director's budget.
+
 ## Steam desktop packaging evaluated: an Electron wrapper, if the owner wants Steam (2026-12-04, Epic 10, #106)
 
 **Docs only.** `docs/adr/0015-steam-desktop-packaging.md` (status: proposed) compares Electron, Tauri and NW.js for a Steam build of the unchanged web game. It recommends Electron: one bundled Chromium on Windows, macOS and SteamOS, the engine our browser tests run, where Tauri would put the game on WebKitGTK on the Deck.
