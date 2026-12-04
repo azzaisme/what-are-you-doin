@@ -33,9 +33,16 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
     - at 9 m/s² the 2-nail cantilevers reach 1.02 of their break;
     - at 15 the 3-nail ones reach 0.84, and 2-nail ones break and are swept away.
       The push is 5 m/s² downstream with 6.5 m/s² of lift, which sweeps every free loose piece.
-- **Fixed on the way:** moving a piece with the physics' `place()` unfastens its nails (that's how
-  recovery works). The first washup tore the lever's nailed pair apart that way. Nailed groups are
-  now shifted together, as they lie.
+- **Fixed on the way, for the creek's flood too:** moving a piece with the physics' `place()`
+  unfastens its nails (that's how recovery works). The first surge washup tore the lever's nailed
+  pair apart that way, and the creek flood's washup had always done the same, quietly un-nailing any
+  bridge a player had nailed across the creek. Both washups now move a nailed group together, as it
+  lies (`src/sim/washup.ts`).
+    - Played by input in the Timber Yard: a beaver walks out onto the bridge's two beams and nails a
+      plank across them, two nails into each. The flood takes all three and leaves them on the bank,
+      still nailed, the beams 0.206 m apart (0.207 before).
+    - With one nail per beam, one nail broke while the bridge tumbled in the current, before the
+      washup. That's the flood's force, not the washup.
 - **Online:** the surge's phase rides in the hazard state the host already sends. An older host
   sends none, which reads as no surge, so the protocol stays at 6. A guest saw tell, push, recede,
   gone.
@@ -53,7 +60,7 @@ ruled that the surge sweeps any unheld piece that isn't nailed, and that nailed 
     - online.
 - **Mutations, each failing its rows:**
     - no push (the three swept rows fail);
-    - nailed groups moved with `place()` (the lever's nails go);
+    - nailed groups moved with `place()` (the lever's nails go; and in the flood row, the plank's);
     - the phase not sent to guests;
     - the trigger not needing a piece over the gap;
     - the surge ignoring the director's budget.
