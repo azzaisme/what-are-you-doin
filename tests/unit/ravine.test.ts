@@ -4,7 +4,6 @@
  * the bucket. Players act by input (the Player helper, or commands for two at once); set-up places
  * things (where players stand, the bucket, the bridge).
  */
-import RAPIER from '@dimforge/rapier3d-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -12,6 +11,7 @@ import {
     RAVINE_PILE,
     ROUTE_YAW,
     VALLEY_STAGES,
+    ravinePlank,
     routeT,
     routeToWorld,
     routeU,
@@ -21,7 +21,7 @@ import { ACTION_RESET_PROPS, ACTION_ROPE, ACTION_ROPE_ALT, neutralCommand } from
 import type { PlayerCommand } from '../../src/sim/commands.ts';
 import { GROUND } from '../../src/sim/joints/graph.ts';
 import { ROPE } from '../../src/sim/joints/rope.ts';
-import { EXTRA_BEAMS, SAWN_PLANK0 } from '../../src/sim/lab-entities.ts';
+import { EXTRA_BEAMS } from '../../src/sim/lab-entities.ts';
 import { EYE_HEIGHT, LabSim } from '../../src/sim/lab-sim.ts';
 import { initPhysics } from '../../src/sim/physics/world.ts';
 import { PLAYER_ROPE } from '../../src/sim/rope-tool.ts';
@@ -81,10 +81,9 @@ const along = (u: number, t: number) => routeToWorld(u, t);
  * on its line (offset `v.across`) and on past the far rim. Returns whether the bucket got over (held,
  * past the far rim, up on the ground) and what the bridge did.
  */
-function carrySolo(s: LabSim, br: RavineBridge, v: Variant) {
+function carrySolo(s: LabSim, br: RavineBridge, v: Variant, pl: Player = new Player(s)) {
     s.step(neutralCommand(s.tick + 1));
     for (let k = 0; k < v.wait; k++) s.step(neutralCommand(s.tick + 1));
-    const pl = new Player(s);
     const b = s.bucket.pose.p;
     const bu = routeU(b.x, b.z);
     const st = along(bu - 1.1, routeT(b.x, b.z));
@@ -127,13 +126,24 @@ function carrySolo(s: LabSim, br: RavineBridge, v: Variant) {
         const u = routeU(s.player.x, s.player.z);
         furthest = Math.max(furthest, u);
         if (u >= end) break;
+        if (process.env.DBG && br.cross.length && u > Number(process.env.DBG) && u < Number(process.env.DBG) + 2.5 && n % 4 === 0) {
+            const d = (id: number) => { const b2 = s.physics.bodies.get(id)!.body; const q = b2.translation(); const zz = { x: 0, y: 0, z: 0 }; quatRotate(b2.rotation(), 0, 0, 1, zz); const ax = { x: 0, y: 0, z: 0 }; quatRotate(b2.rotation(), 1, 0, 0, ax); return `${routeU(q.x, q.z).toFixed(2)}/${routeT(q.x, q.z).toFixed(2)}/${q.y.toFixed(2)}/r${zz.y.toFixed(2)}/a${ax.y.toFixed(2)}`; };
+            const k = Math.max(0, Math.min(5, Math.floor((u - 130.3) / 2.4)));
+            const bay = (j: number) => (j < 0 || j > 5 ? '' : `| bay${j} c ${d(br.cross[j])} A ${d(br.segments[2 * j])} B ${d(br.segments[2 * j + 1])}`);
+            console.log('DBG', n, 'me', u.toFixed(2), routeT(s.player.x, s.player.z).toFixed(2), s.player.y.toFixed(2), 'bucket', routeU(s.bucket.pose.p.x, s.bucket.pose.p.z).toFixed(2), s.bucket.pose.p.y.toFixed(2), 'held', s.physics.heldIdOf(0), 'tgt', deckLineAt(s, br, u + 1).toFixed(2), bay(k - 1), bay(k), bay(k + 1));
+        }
         if (s.player.y < hAt(NEAR_RIM - 1, br.t) - 1.5) {
+            if (process.env.DBG) console.log('DBG out', n, u, s.player.y, hAt(NEAR_RIM - 1, br.t));
+            if (process.env.DBG) for (const id of [...br.segments, ...br.cross]) { const b2 = s.physics.bodies.get(id)!.body; const q = b2.translation(); const ax = { x: 0, y: 0, z: 0 }; const zz = { x: 0, y: 0, z: 0 }; quatRotate(b2.rotation(), 1, 0, 0, ax); quatRotate(b2.rotation(), 0, 0, 1, zz); if (Math.abs(routeU(q.x, q.z) - u) < 3) console.log('  piece', id, routeU(q.x, q.z).toFixed(2), routeT(q.x, q.z).toFixed(2), q.y.toFixed(2), 'ax.y', ax.y.toFixed(2), 'up.y', zz.y.toFixed(2)); }
             ok = false;
             break;
         }
         const a = along(u + 1, deckLineAt(s, br, u + 1) + v.across);
         pl.yaw = Math.atan2(-(a.x - s.player.x), -(a.z - s.player.z));
-        pl.step({ moveZ: v.speed });
+        // (onto the near cantilever's back end at a walk at least: a beaver slower than that
+        // doesn't make the 0.17 m step up onto a beam, as forestry-followups' crossings; then the
+        // variation's own pace)
+        pl.step({ moveZ: u < NEAR_RIM - 1.8 ? Math.max(v.speed, 0.5) : v.speed });
     }
     pl.step({}, 60);
     w.snaps = s.events.filter((e) => e.kind === 'rope' && e.text.startsWith('Snap')).length;
@@ -165,10 +175,11 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
         expect(far - near).toBeGreaterThan(15.8);
         expect(far - near).toBeLessThan(16.2);
         expect(rim - hAt(RAVINE.u, RAVINE.line)).toBeGreaterThan(3.8);
-        // the pile: the sawmill's four spare beams and eleven of its planks, in play from the start
+        // the pile: the sawmill's four spare beams and fifteen planks, and the ravine's six, in play
+        // from the start
         const pile = [
             ...Array.from({ length: RAVINE_PILE.beams }, (_, n) => `beam-${EXTRA_BEAMS + n}`),
-            ...Array.from({ length: RAVINE_PILE.planks }, (_, n) => `extra-plank-${SAWN_PLANK0 + n}`)
+            ...Array.from({ length: RAVINE_PILE.planks }, (_, n) => ravinePlank(n))
         ].map((name) => s.entities.find((e) => e.name === name)!);
         for (const e of pile) {
             expect(e.visible, e.name).toBe(true);
@@ -188,6 +199,7 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
 
     it('the designed rope bridge, carried over solo by input: 5 of 5', () => {
         const rows: string[] = [];
+        const results: { v: Variant; r: ReturnType<typeof carrySolo> }[] = [];
         for (const v of VARIANTS) {
             const s = stage6();
             const br = ravineBridge(s);
@@ -222,16 +234,20 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
                     .map((e) => `${e.tick}:${e.text}`)
                     .join(' | ')
             );
-            expect(r.over, v.name).toBe(true);
-            expect(r.snaps).toBe(0);
-            expect(r.breaks).toBe(0);
-            expect(r.tension).toBeLessThan(0.6 * ROPE.strength);
+            results.push({ v, r });
             if (v === VARIANTS[0])
                 console.log(
                     `the bridge: ${br.nails} nails, ${br.ropes} ropes (cap ${ROPE.maxTotal}), ${br.knots} knots`
                 );
         }
         console.log(`solo over the ravine:\n  ${rows.join('\n  ')}`);
+        // (all five run before any is judged, so a run reports them all)
+        for (const { v, r } of results) {
+            expect(r.over, v.name).toBe(true);
+            expect(r.snaps, v.name).toBe(0);
+            expect(r.breaks, v.name).toBe(0);
+            expect(r.tension, v.name).toBeLessThan(0.6 * ROPE.strength);
+        }
     });
 
     it('timber alone (the same deck, no ropes) can’t carry it: the deck falls in', () => {
@@ -432,34 +448,43 @@ describe('the ravine (#176): 16 m, too wide for timber, bridged with rope', { ti
         expect(s2.physics.heldIdOf(0), 'the bucket is not held on the ramp').not.toBe(s2.bucket.id);
     });
 
-    it('for Epic 5: the chain nailed to both cantilevers too (a closed loop through the timber): what the meter reads as a beaver crosses', () => {
+    it('the single-line walkway (reported, the reason for the second line): crossed solo by input in fewer than 5 of 5', () => {
         const rows: string[] = [];
-        for (const nailChain of [false, true]) {
+        let over = 0;
+        for (const v of VARIANTS) {
             const s = stage6();
-            const br = ravineBridge(s, { nailChain });
-            let peak = 0;
-            let peakConn = '';
-            const pl = new Player(s);
-            const send0 = pl.send;
-            pl.send = (c) => {
-                send0(c);
-                for (const c2 of s.joints.graph.connections()) {
-                    const u = s.joints.health.states.get(c2.id)?.util ?? 0;
-                    if (u > peak) {
-                        peak = u;
-                        const L = s.joints.stress.loads.get(c2.id);
-                        peakConn = L
-                            ? `(${c2.type}: pull ${L.pull.toFixed(0)} N, bearing ${L.bearing.toFixed(0)} N, shear ${L.shear.toFixed(0)} N, moment ${L.moment.toFixed(0)} N m)`
-                            : '';
-                    }
-                }
-            };
-            const r = carrySolo(s, br, VARIANTS[0]);
-            rows.push(
-                `${nailChain ? 'chain nailed to both cantilevers' : 'chain lying on them'}: ${br.nails} nails; ${r.over ? 'over' : 'NOT over'}; ${r.breaks} nails broke; peak utilization ${peak.toFixed(2)} ${peakConn}`
-            );
-            expect(r.over).toBe(true);
+            const br = ravineBridge(s, { lines: 1 });
+            const r = carrySolo(s, br, v);
+            if (r.over) over++;
+            rows.push(`${v.name}: ${r.over ? 'over' : `NOT over (got to u ${r.furthest.toFixed(1)})`}`);
         }
-        console.log(`the meter on the ravine's bridge:\n  ${rows.join('\n  ')}`);
+        console.log(`one line of planks over the ravine: ${over} of 5\n  ${rows.join('\n  ')}`);
+        expect(over).toBeLessThan(VARIANTS.length);
+    });
+
+    it('for Epic 5: what the stress meter reads as a beaver crosses (no nailed loop through the timber: the walkway laps the cantilevers loose)', () => {
+        const s = stage6();
+        const br = ravineBridge(s);
+        let peak = 0;
+        let peakConn = '';
+        const pl = new Player(s);
+        const send0 = pl.send;
+        pl.send = (c) => {
+            send0(c);
+            for (const c2 of s.joints.graph.connections()) {
+                const u = s.joints.health.states.get(c2.id)?.util ?? 0;
+                if (u <= peak) continue;
+                peak = u;
+                const L = s.joints.stress.loads.get(c2.id);
+                peakConn = L
+                    ? `(${c2.type}: pull ${L.pull.toFixed(0)} N, bearing ${L.bearing.toFixed(0)} N, shear ${L.shear.toFixed(0)} N, moment ${L.moment.toFixed(0)} N m)`
+                    : '';
+            }
+        };
+        const r = carrySolo(s, br, VARIANTS[0], pl);
+        console.log(`the meter on the ravine's bridge: ${br.nails} nails; ${r.over ? 'over' : 'NOT over'}; ${r.breaks} broke; peak utilization ${peak.toFixed(2)} ${peakConn}`);
+        expect(r.over).toBe(true);
+        expect(r.breaks).toBe(0);
+        expect(peak).toBeLessThan(1);
     });
 });

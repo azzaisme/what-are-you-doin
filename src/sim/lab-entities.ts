@@ -64,8 +64,16 @@ export const SAWN_PLANK0 = EXTRA_PLANKS;
  * nailed beams. 17 is the loose deck and 2 spare, so either can be built.
  */
 export const CULVERT_PLANKS = 17;
+/**
+ * The ravine's extra deck planks (Epic 11, #176): the Valley places them on the ravine's pile, with
+ * the sawmill's spares, so its rope bridge's deck can be two planks wide. Ordinary planks
+ * (`extra-plank-44` on); hidden in levels that don't place them.
+ */
+export const RAVINE_PLANKS = 6;
 /** The first culvert plank's `extra-plank-N` number (after the sawn planks). */
 export const CULVERT_PLANK0 = SAWN_PLANK0 + SAWN_PLANKS;
+/** The first ravine plank's `extra-plank-N` number (after the culvert planks). */
+export const RAVINE_PLANK0 = CULVERT_PLANK0 + CULVERT_PLANKS;
 
 export interface SimEntity {
     /** Stable identity, also the voxel object id. */
@@ -233,6 +241,11 @@ export function createLabEntities(): LabEntities {
     for (let n = 0; n < CULVERT_PLANKS; n++) {
         const name = `extra-plank-${CULVERT_PLANK0 + n}`;
         extras.push(add(600 + n, name, plankAsset(name), 1));
+    }
+    // the ravine's extra deck planks (#176), after the culvert's: every earlier entity keeps its slot
+    for (let n = 0; n < RAVINE_PLANKS; n++) {
+        const name = `extra-plank-${RAVINE_PLANK0 + n}`;
+        extras.push(add(620 + n, name, plankAsset(name), 1));
     }
     return {
         dolly,
