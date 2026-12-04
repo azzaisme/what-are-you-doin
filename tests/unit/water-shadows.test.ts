@@ -29,6 +29,7 @@ afterEach(() => {
 });
 
 function rig(version = `${ENGINE_MINOR}2`) {
+    const light = new FakeLight();
     const main = cam('main');
     const reflection = cam('reflection');
     const refraction = cam('refraction');
@@ -36,13 +37,14 @@ function rig(version = `${ENGINE_MINOR}2`) {
     const culler = {
         cameraDirShadowLights: new Map<Camera, unknown>(),
         collectDirectionalShadowLights(this: { cameraDirShadowLights: Map<Camera, unknown> }) {
-            // the engine adds every camera that renders a layer the sun lights
+            // the engine adds every camera that renders a layer the sun lights, and makes the sun's
+            // shadow map if it has none (2.24: prepareShadowMap from the collect)
             this.cameraDirShadowLights.clear();
             for (const c of [reflection, refraction, main, other]) this.cameraDirShadowLights.set(c, ['sun']);
+            light._shadowMap ??= { blank: true };
         }
     };
     const app = { renderer: { culler } } as unknown as AppBase;
-    const light = new FakeLight();
     const sun = { light } as unknown as LightComponent;
     const water: WaterCameras = {
         cameraEntity: { camera: { camera: main } },
@@ -51,9 +53,24 @@ function rig(version = `${ENGINE_MINOR}2`) {
     };
     const logs: string[] = [];
     const rig = { active: true };
+    // the engine's own, before the install
+    const engineCollect = culler.collectDirectionalShadowLights;
     const ws = shareWaterShadows(app, [water], sun, { version, log: (m) => logs.push(m), active: () => rig.active });
     installs.push(ws);
-    return Object.assign(rig, { ws, app, sun, culler, light, water, main, reflection, refraction, other, logs });
+    return Object.assign(rig, {
+        engineCollect,
+        ws,
+        app,
+        sun,
+        culler,
+        light,
+        water,
+        main,
+        reflection,
+        refraction,
+        other,
+        logs
+    });
 }
 
 describe('the water cameras share the main camera’s sun shadows (#24)', () => {
@@ -103,14 +120,15 @@ describe('the water cameras share the main camera’s sun shadows (#24)', () => 
         expect(r.culler.cameraDirShadowLights.size).toBe(2);
     });
 
-    it('a frame with the shadow map destroyed (cascades, resolution changed): the water cameras draw their own, then share again', () => {
+    it('a frame that begins with the shadow map destroyed (cascades, resolution changed): the water cameras draw their own, then share again', () => {
         const r = rig();
         r.light._shadowMap = null;
         r.culler.collectDirectionalShadowLights({});
+        // the collect made a new, blank map, as the engine does: this frame still is not shared
+        expect(r.light._shadowMap).toEqual({ blank: true });
         expect(r.culler.cameraDirShadowLights.has(r.reflection)).toBe(true);
         expect(r.light.getRenderData(r.reflection, 0)).toEqual({ camera: r.reflection, face: 0 });
-        // the frame's first shadow pass made the map again
-        r.light._shadowMap = {};
+        // the next frame begins with the map the passes drew
         r.culler.collectDirectionalShadowLights({});
         expect(r.culler.cameraDirShadowLights.has(r.reflection)).toBe(false);
         expect(r.light.getRenderData(r.reflection, 0)).toEqual({ camera: r.main, face: 0 });
@@ -124,8 +142,10 @@ describe('the water cameras share the main camera’s sun shadows (#24)', () => 
     });
 
     it('installs once: a second install is refused and stacks nothing; dispose restores the engine’s own', () => {
+        const engineGet = FakeLight.prototype.getRenderData;
         const r = rig();
         const protoGet = FakeLight.prototype.getRenderData;
+        expect(protoGet).not.toBe(engineGet);
         const logs: string[] = [];
         const again = shareWaterShadows(r.app, [r.water], r.sun, {
             version: `${ENGINE_MINOR}2`,
@@ -135,8 +155,8 @@ describe('the water cameras share the main camera’s sun shadows (#24)', () => 
         expect(logs).toEqual([expect.stringContaining('already installed')]);
         expect(FakeLight.prototype.getRenderData).toBe(protoGet);
         r.ws.dispose();
-        expect(FakeLight.prototype.getRenderData).not.toBe(protoGet);
-        expect(Object.prototype.hasOwnProperty.call(r.culler, 'collectDirectionalShadowLights')).toBe(true);
+        expect(FakeLight.prototype.getRenderData).toBe(engineGet);
+        expect(r.culler.collectDirectionalShadowLights).toBe(r.engineCollect);
         r.culler.collectDirectionalShadowLights({});
         expect(r.culler.cameraDirShadowLights.size).toBe(4);
         expect(r.light.getRenderData(r.reflection, 0)).toEqual({ camera: r.reflection, face: 0 });

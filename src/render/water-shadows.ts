@@ -16,16 +16,18 @@
  * when the camera the water mirrors is the only one drawing the sun's shadows. It is off:
  * - while `active()` says no (main.ts: with more than one view, where each player's camera draws
  *   its own cascades, the water would sample another player's);
- * - for a frame in which the light has no shadow map (a cascade count, resolution or shadow type
- *   change destroys it, and it is made again in the first shadow pass, which would come after the
- *   water's views): that frame the water's cameras draw their own, as in the engine default.
+ * - for a frame that starts with the light having no shadow map (a cascade count, resolution or
+ *   shadow type change destroys it; the culler makes a new, blank one while it collects the frame's
+ *   shadow cameras, and only the main camera's pass, after the water's views, would draw it): that
+ *   frame the water's cameras draw their own, as in the engine default. So the map is read before
+ *   the engine's collect runs.
  *
  * It relies on PlayCanvas internals, checked at install against ENGINE_MINOR:
  * - AppBase.renderer.culler: collectDirectionalShadowLights(comp) and the Map
  *   cameraDirShadowLights (camera -> lights) it fills, from which each camera's shadow passes are
  *   built;
  * - Light.getRenderData(camera, face), the per-camera shadow data the forward pass samples with,
- *   and Light._shadowMap (null once destroyed);
+ *   and Light._shadowMap (null once destroyed, until the culler's collect makes it again);
  * - the Water script instance's cameraEntity, _reflectionEntity and _refractionEntity.
  * On another engine minor version, or if any of these is missing, it logs once and leaves the
  * engine's default (each camera its own shadows): slower, never broken. AN ENGINE UPGRADE MUST
@@ -110,10 +112,10 @@ export function shareWaterShadows(
     // each planar camera -> the camera it mirrors, rebuilt every frame (the water recreates its
     // cameras when reflection or refraction is switched)
     const mirrors = new Map<Camera, Camera>();
-    const refresh = () => {
+    const refresh = (hadMap: boolean) => {
         mirrors.clear();
-        // off: switched off, not active (several views), or no shadow map yet this frame
-        if (!state.enabled || !active() || !lit._shadowMap) return;
+        // off: switched off, not active (several views), or the frame began with no shadow map
+        if (!state.enabled || !active() || !hadMap) return;
         for (const w of waters) {
             const main = w.cameraEntity?.camera?.camera;
             if (!main) continue;
@@ -128,8 +130,10 @@ export function shareWaterShadows(
     const original = c.collectDirectionalShadowLights;
     const collect = original.bind(c);
     c.collectDirectionalShadowLights = (comp: unknown) => {
+        // before the engine's collect, which makes a missing map again (blank until a pass draws it)
+        const hadMap = !!lit._shadowMap;
         collect(comp);
-        refresh();
+        refresh(hadMap);
         for (const cam of mirrors.keys()) c.cameraDirShadowLights.delete(cam);
     };
     const getRenderData = proto.getRenderData;

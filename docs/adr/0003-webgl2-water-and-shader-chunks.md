@@ -37,5 +37,7 @@ move `ENGINE_MINOR`. `?planarShadows=engine` keeps the engine default, for debug
 The shadow map, matrix palette and cascade distances belong to the light, and are drawn again for each
 camera that has a shadow pass, so a camera samples whatever the last pass before it left. Sharing is
 therefore off with more than one view (each player's camera draws its own cascades), and for a frame
-in which the light has no shadow map (destroyed by a cascade count, resolution or shadow type change,
-and made again only in that frame's first shadow pass, after the water's views).
+that begins with the light having no shadow map (destroyed by a cascade count, resolution or shadow
+type change). The engine's culler makes a new, blank map while it collects that frame's shadow
+cameras, and only the main camera's pass, after the water's views, draws it, so the hook reads the
+map before the engine's collect runs.

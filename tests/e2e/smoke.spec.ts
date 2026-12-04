@@ -1172,11 +1172,59 @@ test('the water cameras draw no shadow pass of their own: they sample the main c
             if (src) w.reflectionSource = src;
             return { reflectionSource: w.reflectionSource, refraction: w.refraction };
         }, source);
+    /**
+     * The shadow resolution changed (as a quality change does): the light's shadow map is destroyed,
+     * and the culler makes a blank one. Shadow passes per camera in the frame after the change and
+     * in the one after that.
+     */
+    const resolutionChange = () =>
+        page.evaluate(async () => {
+            type R = { renderFace(light: unknown, camera: { node?: { name: string } } | null, ...a: unknown[]): void };
+            const apps = (globalThis as unknown as { __playcanvasApps: Map<unknown, unknown> }).__playcanvasApps;
+            const app = [...apps.keys()][0] as {
+                renderer: { shadowRenderer: R };
+                root: { findByName(n: string): { light: { shadowResolution: number } } };
+                once(e: string, f: () => void): void;
+            };
+            const sr = app.renderer.shadowRenderer;
+            const sun = app.root.findByName('Sun').light;
+            const frame = () => new Promise<void>((r) => app.once('frameend', r));
+            let counts: Record<string, number> = {};
+            const face = sr.renderFace;
+            sr.renderFace = function (this: R, light, camera, ...a) {
+                const k = camera?.node?.name ?? '(none)';
+                counts[k] = (counts[k] ?? 0) + 1;
+                face.call(this, light, camera, ...a);
+            };
+            await frame();
+            const was = sun.shadowResolution;
+            sun.shadowResolution = was / 2;
+            counts = {};
+            await frame();
+            const first = counts;
+            counts = {};
+            await frame();
+            const second = counts;
+            sr.renderFace = face;
+            sun.shadowResolution = was;
+            await frame();
+            await frame();
+            return { first, second };
+        });
     const water = ['River:WaterReflection', 'River:WaterRefraction'];
     expect(await lab(page, (l) => (l as W).waterShadows())).toEqual({ installed: true, enabled: true, reason: '' });
     const shared = await passes();
     // the water's cameras use the main camera's shadow data (its render data, the same object)
     expect(await sameData()).toEqual({ 'River:WaterReflection': true, 'River:WaterRefraction': true });
+    // a frame that begins with no shadow map (destroyed by the change; the culler makes a blank one):
+    // the water's cameras draw their own that frame, rather than sample the blank map, and share again
+    // in the next
+    const change = await resolutionChange();
+    console.info(`shadow resolution changed: ${JSON.stringify(change)}`);
+    for (const w of water) expect(change.first[w], `${w}, the frame after the change`).toBe(change.first.MainCamera);
+    expect(change.first.MainCamera).toBe(3);
+    for (const w of water) expect(change.second[w] ?? 0, `${w}, the frame after that`).toBe(0);
+    expect(change.second.MainCamera).toBe(3);
     // the engine default, for comparison (the water's cameras draw the cascades again each)
     await lab(page, (l) => (l as W).waterShadows(false));
     const engine = await passes();
