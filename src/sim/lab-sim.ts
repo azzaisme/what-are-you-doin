@@ -826,7 +826,7 @@ export class LabSim {
             }
         }
         this.jumpWas[i] = cmd.jump ? 1 : 0;
-        // (and no stepping as high with it: a lower step, at any speed; see CHARACTER.stepHeightBucket)
+        // (and no stepping as high with it: a lower step, at any walking speed; CHARACTER.stepHeightBucket)
         const maxStep = pw.heldIdOf(i) === this.bucket.id ? CHARACTER.stepHeightBucket : CHARACTER.stepHeight;
         pw.moveCharacter((fx * mz + rx * mx) * run, (fz * mz + rz * mx) * run, jump, i, maxStep);
         const c = pw.rig(i)!.state;

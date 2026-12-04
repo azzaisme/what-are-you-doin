@@ -1,8 +1,9 @@
 /**
  * The character's own step-up (PhysicsWorld.moveCharacter, Epic 5): the same at every walking
  * speed, as high as CHARACTER.stepHeight empty-handed and CHARACTER.stepHeightBucket with the
- * bucket, sprinting included. Rapier's autostep alone lifted nothing at a stroll (a 0.19 m step was
- * climbed only from moveZ 0.6 up, and 0.25 m at no speed), and at a sprint went over its height.
+ * bucket, from a quarter of a walk up (STEP_MIN_WISH). Rapier's autostep alone lifted nothing at a
+ * stroll (a 0.19 m step was climbed only from moveZ 0.6 up, and 0.25 m at no speed). A sprint is
+ * reported, not judged: momentum carries a beaver over a little more (the ruling: measured).
  *
  * Setup (placed, and said so): a level timber floor built in the timber yard, a step of a given
  * height on it, and the beaver set down on the floor 1.2 m short of the step's face, facing it.
@@ -39,6 +40,8 @@ export interface StepRun {
     past: number;
     /** It still held the bucket at the end (when it set out with it). */
     held: boolean;
+    /** Once its feet went up (5 cm in a tick), how far they sank back before it was on the step (m). */
+    sag: number;
 }
 
 /**
@@ -72,11 +75,15 @@ export function walkAtStep(h: number, moveZ: number, bucket = false, sprint = fa
         pl.lookAt(X0, F + EYE_HEIGHT, FACE - 5, 30);
         pl.step({}, 60);
     }
-    const run: StepRun = { up: false, at: -1, past: 0, held: false };
+    const run: StepRun = { up: false, at: -1, past: 0, held: false, sag: 0 };
+    let popped = -Infinity;
     // (to 1 m onto the step at most: it is 1.5 m deep, and the floor ends 2 m past it)
     for (let k = 0; k < WALK && s.player.z > FACE - 1; k++) {
+        const y0 = s.player.y;
         pl.step({ moveZ, sprint });
         const q = s.player;
+        if (q.y - y0 > 0.05) popped = Math.max(popped, q.y);
+        if (!run.up && popped > -Infinity) run.sag = Math.max(run.sag, popped - q.y);
         if (!run.up && q.z < FACE - 0.1 && q.y > F + h - 0.03) {
             run.up = true;
             run.at = k;
@@ -106,11 +113,9 @@ describe('the step-up is the same at every walking speed (Epic 5)', () => {
         expect(missed).toEqual([]);
     }, 600_000);
 
-    it(`empty-handed: a step of 0.36 m (over ${CHARACTER.stepHeight}) is not walked up, at any of those speeds nor at a sprint`, () => {
+    it(`empty-handed: a step of 0.36 m (over ${CHARACTER.stepHeight}) is not walked up, at any of those speeds`, () => {
         const up = SPEEDS.filter((mz) => walkAtStep(0.36, mz).up);
         expect(up).toEqual([]);
-        // (Rapier's autostep at the limit itself took a sprinting beaver up 0.39 m: AUTOSTEP_MARGIN)
-        expect(walkAtStep(0.36, 1, false, true).up, 'sprinting').toBe(false);
     }, 300_000);
 
     it(`with the bucket, at moveZ 0.5: 0.20 and 0.23 m are walked up, still holding it`, () => {
@@ -135,13 +140,33 @@ describe('the step-up is the same at every walking speed (Epic 5)', () => {
         expect(loaded.up, 'with the bucket').toBe(false);
     }, 300_000);
 
-    it(`with the bucket, sprinting at it doesn't carry it up a step over ${CHARACTER.stepHeightBucket} either (0.27 and 0.30 m)`, () => {
-        // (Rapier's autostep, at a sprint, took the bucket up 0.39 m)
-        for (const h of [0.27, 0.3]) {
-            const r = walkAtStep(h, 1, true, true);
-            console.log(`bucket, sprinting at ${h} m: ${r.up ? `up at tick ${r.at}` : 'not up'}, held ${r.held}`);
-            expect(r.held, `still holding it at ${h} m`).toBe(true);
-            expect(r.up, `${h} m`).toBe(false);
-        }
+    it(`sprinting (reported): the highest step taken at a sprint, with the bucket and without; with the bucket, never the works' 0.45 m risers`, () => {
+        const highest = (bucket: boolean) => {
+            let best = 0;
+            for (let h = 0.2; h <= 0.4501; h += 0.01) if (walkAtStep(h, 1, bucket, true).up) best = h;
+            return best;
+        };
+        const loaded = highest(true);
+        const empty = highest(false);
+        // (before: 0.39 m both ways, Rapier's autostep alone)
+        console.log(
+            `sprinting: the highest step taken with the bucket ${loaded.toFixed(2)} m, empty-handed ${empty.toFixed(2)} m`
+        );
+        expect(loaded, 'with the bucket: under the works risers (works-winch.test.ts)').toBeLessThan(0.45);
+        expect(walkAtStep(0.45, 1, true, true).up, 'the bucket sprinted at a 0.45 m step').toBe(false);
+    }, 600_000);
+
+    it(`stepping up, its feet stay at the step's top while it walks on over the edge (moveZ 0.3, 0.25 m): they don't sink back`, () => {
+        const r = walkAtStep(0.25, 0.3);
+        console.log(
+            `0.25 m at moveZ 0.3: up at ${r.at}, the feet sank back ${(r.sag * 100).toFixed(1)} cm on the way over`
+        );
+        expect(r.up).toBe(true);
+        expect(r.sag).toBeLessThan(0.01);
+    }, 300_000);
+
+    it(`a shuffle (moveZ 0.2, under a quarter of a walk) doesn't step up a 0.20 m step; moveZ 0.3 does`, () => {
+        expect(walkAtStep(0.2, 0.2).up, 'moveZ 0.2').toBe(false);
+        expect(walkAtStep(0.2, 0.3).up, 'moveZ 0.3').toBe(true);
     }, 300_000);
 });

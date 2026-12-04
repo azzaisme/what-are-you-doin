@@ -213,14 +213,14 @@ export const CHARACTER = {
     iceSlide: 0.35,
     /**
      * The highest step (m, its top above the ground the beaver stands on) walked up empty-handed, at
-     * any walking speed: our own step-up (PhysicsWorld.moveCharacter). Rapier's autostep alone lifted
-     * nothing at a stroll, only some low edges at a run, and at a sprint went over its height.
+     * any walking speed (from STEP_MIN_WISH): our own step-up (PhysicsWorld.moveCharacter). Rapier's
+     * autostep alone lifted nothing at a stroll and only some low edges at a run.
      */
     stepHeight: 0.32,
     /**
-     * The highest step walked up with the bucket in hand (Epic 5), at any speed. Over the cantilever's
-     * back end at the crevasse (0.195 to 0.224 m above the rim, as the builder's start varies), and
-     * under the works' operator's steps (risers of 0.45 and more: the bucket can't go up them).
+     * The highest step walked up with the bucket in hand (Epic 5), at any walking speed. Over the step
+     * onto the crevasse cantilever's back end (0.175 or 0.204 m as a beaver meets it, by which lip row
+     * it pivots on), and under the works' operator's steps (risers of 0.45 and more).
      */
     stepHeightBucket: 0.26,
     /** How far past a step's edge the middle of a beaver must find its top to step up onto it (m). */
@@ -254,19 +254,16 @@ const SHOVE_MAX_UP = 0.7;
 const CHARACTER_SKIN = 0.02;
 /** A step lower than this (m) is walked up by the controller itself, as a slope: no step-up. */
 const STEP_MIN_RISE = 0.03;
+/**
+ * The slowest walk (m/s) that steps up: a quarter of CHARACTER.walk, under moveZ 0.3. A beaver
+ * shuffling into place (lining up a nail, a few cm/s, back and forth) stays where it is: it had
+ * popped up onto a loose plank's 3 cm edge and down again 220 times, rocking it.
+ */
+const STEP_MIN_WISH = 0.25 * CHARACTER.walk;
 /** How far under its feet (m) a character stepping up looks for the ground it measures from. */
 const STEP_GROUND_REACH = 0.1;
 /** How far (m) the top under a stepping character's middle may lie from where its foot meets it. */
 const STEP_TOP_MATCH = 0.03;
-/**
- * Rapier's autostep stays on, AUTOSTEP_MARGIN (m) under the tick's step limit. Not for the steps
- * (our step-up is what is the same at every speed): without it, the controller stops dead against a
- * dynamic body met at a slant (the ute, a staked log) instead of sliding along it. Its height is
- * kept under the limit by what momentum adds to it at a sprint: at the limit itself, a sprint took
- * the bucket up 0.33 m (limit 0.26) and an empty-handed beaver 0.39 m (0.32); 0.07 under, neither
- * gets over its limit (step-up.test.ts).
- */
-const AUTOSTEP_MARGIN = 0.07;
 /** All of a character, a little wider: what it brushes against. */
 const BODY = new RAPIER.Capsule(CHARACTER.half + 0.05, CHARACTER.radius + 0.05);
 const _v = { x: 0, y: 0, z: 0 };
@@ -785,7 +782,7 @@ export class PhysicsWorld {
             .setSolverGroups(groups(LAYER.player, 0));
         const collider = this.world.createCollider(cd, body);
         const k = this.world.createCharacterController(CHARACTER_SKIN);
-        // (Rapier's autostep, set in moveCharacter below each tick's limit: see AUTOSTEP_MARGIN)
+        // (Rapier's autostep is set each tick in moveCharacter, to that tick's limit)
         k.enableSnapToGround(C.snap);
         k.setMaxSlopeClimbAngle(C.maxClimb);
         k.setMinSlopeSlideAngle(C.minSlide);
@@ -858,7 +855,16 @@ export class PhysicsWorld {
         if (stepping) s.vy = 0;
         else s.vy -= GRAVITY * dt;
         if (s.grounded && s.vy < -1) s.vy = -1; // keep pressing into the ground, never accumulate
-        k.enableAutostep(maxStep - AUTOSTEP_MARGIN, C.stepMinWidth, true);
+        // Rapier's autostep stays on, at the tick's limit (the bucket's too). It is not what makes
+        // the step the same at every speed (stepUp is: alone, it lifted nothing at a stroll), but
+        // without it the controller stops dead against a dynamic body met at a slant (the ute, a
+        // staked log) instead of sliding along it. At a sprint, momentum takes it over the limit
+        // (measured: the bucket 0.33 m, empty-handed 0.39 m; step-up.test.ts)
+        k.enableAutostep(maxStep, C.stepMinWidth, true);
+        // (and no snapping to the ground while its feet are held at a step's top: the snap pulled
+        // them back down to the ground it stepped up from)
+        if (stepping) k.disableSnapToGround();
+        else k.enableSnapToGround(C.snap);
         const heldHandle = r.held ? r.held.body.handle : -1;
         const under = this.underFoot(r);
         const want = { x: s.vx * dt, y: stepping ? Math.max(0, r.stepY - t.y) : s.vy * dt, z: s.vz * dt };
@@ -901,7 +907,7 @@ export class PhysicsWorld {
             r.stepLeft -= on;
             if (on < 0.5 * wantH || r.stepLeft <= 0) r.stepY = NaN;
             grounded = true;
-        } else if (s.grounded && s.vy <= 0 && wish > 0.05 && Math.hypot(m.x, m.z) < 0.5 * wantH) {
+        } else if (s.grounded && s.vy <= 0 && wish >= STEP_MIN_WISH && Math.hypot(m.x, m.z) < 0.5 * wantH) {
             // walked into something: a step it can go up?
             const rise = this.stepUp(r, t, wishX / wish, wishZ / wish, maxStep, heldHandle);
             if (rise > 0) {
