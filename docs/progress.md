@@ -1,5 +1,30 @@
 # Progress log
 
+## The water cameras share the sun's shadows (2026-12-04, Epic 10, #24)
+
+The engine Water script renders the scene again from a reflection camera and, on High, from a refraction camera. PlayCanvas gave each of them its own sun shadow cascades, fitted to that camera, so the cascades were drawn two or three times a frame. `src/render/water-shadows.ts` now drops the water cameras from the shadow passes and has them sample the cascades of the camera they mirror. They render before that camera, so they sample its shadow map from the frame before.
+
+- It relies on engine internals (`renderer.culler.collectDirectionalShadowLights` and its `cameraDirShadowLights` map, `Light.getRenderData`, and the Water instance's camera fields). It is pinned to PlayCanvas 2.24.x. On another minor version, or with an internal missing, it logs once and keeps the engine default. **An engine upgrade must re-verify the hook** (ADR 0003, addendum). A unit test fails on a new minor version until that is done.
+- In split screen each water camera maps to its own main camera, and every main camera keeps its own cascades.
+- `?planarShadows=engine` is kept as a debugging escape hatch: it switches sharing off.
+
+**Measured** (base 9871c47 against this branch, Valley, 1280×720, SwiftShader; frame times are software GL, so only the ratio means anything):
+
+| Spot       | Draws: before → after | Water cameras' shadow draws before | Frame median (ms): before → after |
+| ---------- | --------------------- | ---------------------------------- | --------------------------------- |
+| High start | 2,320 → 1,166         | 1,154 (15.0 M triangles)           | 3,040 → 1,936                     |
+| High gorge | 1,557 → 785           | 772 (13.9 M)                       | 2,170 → 1,297                     |
+| High works | 1,410 → 680           | 730 (10.3 M)                       | 1,996 → 1,344                     |
+| Low start  | 1,083 → 762           | 323 (3.4 M)                        | 1,141 → 935                       |
+| Low gorge  | 620 → 439             | 181 (3.0 M)                        | 787 → 685                         |
+| Low works  | 616 → 403             | 213 (1.6 M)                        | 641 → 573                         |
+
+The water cameras' own draws and the main camera's draws are unchanged; the main camera's shadow draws are unchanged or up to 2 more (Low start 323 → 325).
+
+**Pixel gate** (`scripts/verify-pixels-24.json`, 10 frames, including a two-player split-screen Valley): 7 frames are byte-exact, split screen included. Three differ, all on the water's reflection: lab-0 by 17 pixels (at most 2 levels), lab-1 by 160 pixels (at most 4) and valley-0 by 2 pixels (at most 2). None of those pixels is outside the water: captured with the water hidden (`--no-water`), the two builds match exactly. Crops are in `docs/screenshots/water-shadows/`. A rejected prototype that gave the water cameras no shadows at all changed tens of thousands of pixels, some outside the water.
+
+**Tests:** `tests/unit/water-shadows.test.ts` covers the mapping, the fallbacks and the real engine's internals. A browser test (smoke.spec.ts, "the water cameras draw no shadow pass") counts shadow passes per camera on the real renderer: 15 for each water camera with sharing off, 0 with it on, and 15 for each main camera in one and two-player views.
+
 ## Steam desktop packaging evaluated: an Electron wrapper, if the owner wants Steam (2026-12-04, Epic 10, #106)
 
 **Docs only.** `docs/adr/0015-steam-desktop-packaging.md` (status: proposed) compares Electron, Tauri and NW.js for a Steam build of the unchanged web game. It recommends Electron: one bundled Chromium on Windows, macOS and SteamOS, the engine our browser tests run, where Tauri would put the game on WebKitGTK on the Deck.
