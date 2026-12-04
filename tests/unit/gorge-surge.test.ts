@@ -85,19 +85,6 @@ function pierBeam(s: LabSim): void {
     for (let k = 0; k < 60; k++) s.step(neutralCommand(s.tick + 1));
 }
 
-/** Set-up: a beam from each rim to the pier, loose (two per span, side by side). */
-function looseSpans(s: LabSim): string[] {
-    const names = ['beam-5', 'beam-6', 'beam-7', 'beam-8'];
-    let n = 0;
-    for (const m of [(near + gu - GORGE.pierHalfU) / 2, (far + gu + GORGE.pierHalfU) / 2])
-        for (const dt of [-0.11, 0.11]) {
-            const w = routeToWorld(m, T + dt);
-            s.physics.place(idOf(s, names[n++]), pose(w.x, capTop + BEAM_HALF.z + 0.03, w.z, ALONG_U));
-        }
-    for (let k = 0; k < 120; k++) s.step(neutralCommand(s.tick + 1));
-    return names;
-}
-
 /**
  * Set-up: the lever (Epic 5's other layout): the pier beam loose on the pier, a span from each side
  * resting 0.6 m onto its ends; the near one nailed into it (3 nails), the far one loose.
