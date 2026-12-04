@@ -1,0 +1,383 @@
+/**
+ * SCRATCH (not for commit): measures three ways to tie a rope onto a rope, for the Epic 11 ADR.
+ * A: knot node = small light body; B: massless node solved to equilibrium each step;
+ * C: no rope-rope ties (stays straight from the tower tops to each block: cable-stayed).
+ */
+import { beforeAll, describe, it } from 'vitest';
+
+import { SIM_DT } from '../../src/sim/clock.ts';
+import { GROUND } from '../../src/sim/joints/graph.ts';
+import { ROPE, RopeSystem } from '../../src/sim/joints/rope.ts';
+import { GRAVITY, PhysicsWorld, initPhysics } from '../../src/sim/physics/world.ts';
+import { pose, type Vec3 } from '../../src/voxels/math.ts';
+
+beforeAll(() => initPhysics());
+
+const SPAN = 16;
+const TOWER_Y = 4;
+const SAG = 2;
+const DECK_Y = 0.3;
+
+interface Rig {
+    pw: PhysicsWorld;
+    blocks: number[];
+    masses: number[];
+    towerPull: () => { vy: number; hl: number; hr: number };
+    step: () => void;
+}
+
+function base(nH: number, heavy: number) {
+    const pw = new PhysicsWorld();
+    pw.addTerrain(() => -8, -10, 30, -10, 10, 20);
+    pw.createCharacter(0, -8, 5, 0);
+    const xs: number[] = [];
+    for (let i = 1; i <= nH; i++) xs.push((SPAN * i) / (nH + 1));
+    const blocks: number[] = [];
+    const masses: number[] = [];
+    xs.forEach((x, i) => {
+        const m = 36 + (i === Math.floor(nH / 2) ? heavy : 0);
+        pw.addDynamic(100 + i, { type: 'box', hx: 0.2, hy: 0.2, hz: 0.2 }, pose(x, DECK_Y, 0), { density: m / 0.064, linearDamping: 0.5 });
+        blocks.push(100 + i);
+        masses.push(m);
+    });
+    const cableY = (x: number) => TOWER_Y - SAG * (1 - ((x - SPAN / 2) / (SPAN / 2)) ** 2);
+    return { pw, xs, blocks, masses, cableY };
+}
+
+const dist = (p: Vec3, q: Vec3) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+
+function rigA(nH: number, heavy: number, knotMass: number): Rig {
+    const { pw, xs, blocks, masses, cableY } = base(nH, heavy);
+    const knots: number[] = [];
+    xs.forEach((x, i) => {
+        const pb = pw.addDynamic(200 + i, { type: 'ball', r: 0.05 }, pose(x, cableY(x), 0), {
+            density: knotMass / ((4 / 3) * Math.PI * 0.05 ** 3)
+        });
+        pb.colliders[0].setCollisionGroups(0);
+        knots.push(200 + i);
+    });
+    const ropes = new RopeSystem(pw);
+    const O = { x: 0, y: 0, z: 0 };
+    const left = ropes.tie(knots[0], O, GROUND, { x: 0, y: TOWER_Y, z: 0 });
+    for (let i = 0; i + 1 < knots.length; i++) ropes.tie(knots[i], O, knots[i + 1], O);
+    const right = ropes.tie(knots[knots.length - 1], O, GROUND, { x: SPAN, y: TOWER_Y, z: 0 });
+    knots.forEach((k, i) => ropes.tie(blocks[i], { x: 0, y: 0.2, z: 0 }, k, O));
+    const towerPull = () => {
+        const out = { vy: 0, hl: 0, hr: 0 };
+        for (const [id, s] of [
+            [left, -1],
+            [right, 1]
+        ]) {
+            const r = ropes.get(id)!;
+            const [p, q] = ropes.ends(r);
+            const d = dist(p, q);
+            const T = ropes.tension(id);
+            out.vy += (T * (q.y - p.y)) / d;
+            if (s < 0) out.hl = (T * Math.abs(q.x - p.x)) / d;
+            else out.hr = (T * Math.abs(q.x - p.x)) / d;
+        }
+        return out;
+    };
+    return { pw, blocks, masses, towerPull, step: () => pw.step() };
+}
+
+/** B: massless nodes, solved to equilibrium (Newton, Gauss-Seidel sweeps) before each step. */
+type End = { kind: 'body'; id: number; l: Vec3 } | { kind: 'ground'; p: Vec3 } | { kind: 'node'; i: number };
+interface Seg {
+    a: End;
+    b: End;
+    L: number;
+    stretch: number;
+    T: number;
+}
+class NodeRopes {
+    nodes: Vec3[] = [];
+    segs: Seg[] = [];
+    /** lumped rope weight per node (N): 12 mm manila about 0.1 kg/m */
+    w: number[] = [];
+    sweeps = 0;
+    constructor(private pw: PhysicsWorld) {
+        pw.stepHooks.unshift({ before: () => this.pull(), after: () => undefined });
+    }
+    pos(e: End): Vec3 {
+        if (e.kind === 'ground') return e.p;
+        if (e.kind === 'node') return this.nodes[e.i];
+        const b = this.pw.bodies.get(e.id)!.body;
+        const t = b.translation();
+        const q = b.rotation();
+        const l = e.l;
+        const cx = q.y * l.z - q.z * l.y;
+        const cy = q.z * l.x - q.x * l.z;
+        const cz = q.x * l.y - q.y * l.x;
+        return {
+            x: t.x + l.x + 2 * (q.w * cx + (q.y * cz - q.z * cy)),
+            y: t.y + l.y + 2 * (q.w * cy + (q.z * cx - q.x * cz)),
+            z: t.z + l.z + 2 * (q.w * cz + (q.x * cy - q.y * cx))
+        };
+    }
+    k(s: Seg): number {
+        const body = s.a.kind === 'body' ? s.a : s.b.kind === 'body' ? s.b : null;
+        const k = ROPE.EA / s.L;
+        if (!body) return k;
+        return Math.min(k, this.pw.bodies.get(body.id)!.body.mass() * (ROPE.ring / SIM_DT) ** 2);
+    }
+    solve(): void {
+        const n = this.nodes.length;
+        let it = 0;
+        for (; it < 12; it++) {
+            const N = 3 * n;
+            const J = Array.from({ length: N }, () => new Float64Array(N));
+            const f = new Float64Array(N);
+            for (let i = 0; i < n; i++) {
+                f[3 * i + 1] = -this.w[i];
+                for (let r = 0; r < 3; r++) J[3 * i + r][3 * i + r] = 1e-3;
+            }
+            for (const s of this.segs) {
+                const p = this.pos(s.a);
+                const q = this.pos(s.b);
+                const dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z;
+                const d = Math.hypot(dx, dy, dz);
+                if (d <= s.L || d < 1e-9) continue;
+                const k = this.k(s);
+                const T = k * (d - s.L);
+                const u = [dx / d, dy / d, dz / d];
+                const a = k * (1 - s.L / d), bb = (k * s.L) / d;
+                const K = (r: number, c: number) => (r === c ? a : 0) + bb * u[r] * u[c];
+                const ia = s.a.kind === 'node' ? s.a.i : -1;
+                const ib = s.b.kind === 'node' ? s.b.i : -1;
+                // force on a end: +T u; on b end: -T u
+                for (let r = 0; r < 3; r++) {
+                    if (ia >= 0) f[3 * ia + r] += T * u[r];
+                    if (ib >= 0) f[3 * ib + r] -= T * u[r];
+                    for (let c = 0; c < 3; c++) {
+                        if (ia >= 0) J[3 * ia + r][3 * ia + c] += K(r, c);
+                        if (ib >= 0) J[3 * ib + r][3 * ib + c] += K(r, c);
+                        if (ia >= 0 && ib >= 0) {
+                            J[3 * ia + r][3 * ib + c] -= K(r, c);
+                            J[3 * ib + r][3 * ia + c] -= K(r, c);
+                        }
+                    }
+                }
+            }
+            let worst = 0;
+            for (let i = 0; i < N; i++) worst = Math.max(worst, Math.abs(f[i]));
+            if (worst < 0.5) break;
+            const dxv = gauss(J, f);
+            let m = 0;
+            for (let i = 0; i < n; i++) m = Math.max(m, Math.hypot(dxv[3 * i], dxv[3 * i + 1], dxv[3 * i + 2]));
+            const sc = m > 0.25 ? 0.25 / m : 1;
+            for (let i = 0; i < n; i++) {
+                this.nodes[i].x += dxv[3 * i] * sc;
+                this.nodes[i].y += dxv[3 * i + 1] * sc;
+                this.nodes[i].z += dxv[3 * i + 2] * sc;
+            }
+        }
+        this.sweeps += it + 1;
+    }
+    pull(): void {
+        this.solve();
+        const dt = SIM_DT;
+        for (const s of this.segs) {
+            const p = this.pos(s.a);
+            const q = this.pos(s.b);
+            const d = dist(p, q);
+            const stretch = d - s.L;
+            const prev = s.stretch;
+            s.stretch = Math.max(0, stretch);
+            if (stretch <= 0) {
+                s.T = 0;
+                continue;
+            }
+            const u = { x: (q.x - p.x) / d, y: (q.y - p.y) / d, z: (q.z - p.z) / d };
+            const body = s.a.kind === 'body' ? s.a : s.b.kind === 'body' ? s.b : null;
+            const k = this.k(s);
+            if (body) {
+                const B = this.pw.bodies.get(body.id)!.body;
+                const m = B.mass();
+                const c = 2 * ROPE.damping * Math.sqrt(k * m);
+                const T = Math.max(0, k * stretch + (c * (s.stretch - prev)) / dt);
+                s.T = T;
+                const sign = body === s.a ? 1 : -1;
+                if (B.isSleeping()) B.wakeUp();
+                const at = body === s.a ? p : q;
+                B.applyImpulseAtPoint({ x: sign * u.x * T * dt, y: sign * u.y * T * dt, z: sign * u.z * T * dt }, at, true);
+            } else s.T = k * stretch;
+        }
+    }
+}
+
+function solve3(m: number[], b: number[]): number[] {
+    const [a, bb, c, d, e, f, g, h, i] = m;
+    const A = e * i - f * h;
+    const B = -(d * i - f * g);
+    const C = d * h - e * g;
+    const det = a * A + bb * B + c * C;
+    if (Math.abs(det) < 1e-12) return [0, 0, 0];
+    const inv = [A, -(bb * i - c * h), bb * f - c * e, B, a * i - c * g, -(a * f - c * d), C, -(a * h - bb * g), a * e - bb * d];
+    return [0, 1, 2].map((r) => (inv[r * 3] * b[0] + inv[r * 3 + 1] * b[1] + inv[r * 3 + 2] * b[2]) / det);
+}
+
+function rigB(nH: number, heavy: number): Rig & { nr: NodeRopes } {
+    const { pw, xs, blocks, masses, cableY } = base(nH, heavy);
+    const nr = new NodeRopes(pw);
+    nr.nodes = xs.map((x) => ({ x, y: cableY(x), z: 0 }));
+    const segLen = SPAN / (nH + 1);
+    nr.w = xs.map(() => 0.1 * segLen * GRAVITY);
+    const tieTight = (a: End, b: End) => {
+        const s: Seg = { a, b, L: dist(nr.pos(a), nr.pos(b)), stretch: 0, T: 0 };
+        nr.segs.push(s);
+        return s;
+    };
+    const left = tieTight({ kind: 'ground', p: { x: 0, y: TOWER_Y, z: 0 } }, { kind: 'node', i: 0 });
+    for (let i = 0; i + 1 < xs.length; i++) tieTight({ kind: 'node', i }, { kind: 'node', i: i + 1 });
+    const right = tieTight({ kind: 'node', i: xs.length - 1 }, { kind: 'ground', p: { x: SPAN, y: TOWER_Y, z: 0 } });
+    blocks.forEach((id, i) => tieTight({ kind: 'body', id, l: { x: 0, y: 0.2, z: 0 } }, { kind: 'node', i }));
+    const towerPull = () => {
+        const out = { vy: 0, hl: 0, hr: 0 };
+        for (const [s, side] of [
+            [left, -1],
+            [right, 1]
+        ] as const) {
+            const p = nr.pos(s.a);
+            const q = nr.pos(s.b);
+            const d = dist(p, q);
+            out.vy += (s.T * Math.abs(q.y - p.y)) / d;
+            if (side < 0) out.hl = (s.T * Math.abs(q.x - p.x)) / d;
+            else out.hr = (s.T * Math.abs(q.x - p.x)) / d;
+        }
+        return out;
+    };
+    return { pw, blocks, masses, towerPull, step: () => pw.step(), nr };
+}
+
+function rigC(nH: number, heavy: number): Rig {
+    const { pw, xs, blocks, masses } = base(nH, heavy);
+    const ropes = new RopeSystem(pw);
+    const ids: number[] = [];
+    xs.forEach((x, i) => {
+        const tower = x < SPAN / 2 ? 0 : SPAN;
+        ids.push(ropes.tie(blocks[i], { x: 0, y: 0.2, z: 0 }, GROUND, { x: tower, y: TOWER_Y + 2, z: 0 }));
+    });
+    const towerPull = () => {
+        let vy = 0;
+        for (const id of ids) {
+            const r = ropes.get(id)!;
+            const [p, q] = ropes.ends(r);
+            vy += (ropes.tension(id) * (q.y - p.y)) / dist(p, q);
+        }
+        return { vy, hl: 0, hr: 0 };
+    };
+    return { pw, blocks, masses, towerPull, step: () => pw.step() };
+}
+
+function measure(name: string, rig: Rig) {
+    const { pw, blocks, masses } = rig;
+    const W = masses.reduce((s, m) => s + m, 0) * GRAVITY;
+    const t0 = performance.now();
+    let n = 0;
+    for (let i = 0; i < 1200; i++, n++) rig.step();
+    const y0 = blocks.map((id) => pw.bodies.get(id)!.body.translation().y);
+    let vmax = 0;
+    let vy = 0;
+    let hl = 0;
+    let hr = 0;
+    for (let i = 0; i < 180; i++, n++) {
+        rig.step();
+        for (const id of blocks) {
+            const v = pw.bodies.get(id)!.body.linvel();
+            vmax = Math.max(vmax, Math.hypot(v.x, v.y, v.z));
+        }
+        const t = rig.towerPull();
+        vy += t.vy / 180;
+        hl += t.hl / 180;
+        hr += t.hr / 180;
+    }
+    const ms = (performance.now() - t0) / n;
+    const mid = Math.floor(blocks.length / 2);
+    const ys = blocks.map((id) => pw.bodies.get(id)!.body.translation().y);
+    const drift = Math.max(...ys.map((y, i) => Math.abs(y - y0[i])));
+    const ok = ys.every((y) => Number.isFinite(y) && y > -6);
+    console.log(
+        `${name}: ${ok ? 'stable' : 'FELL/NaN'}; mid block drop ${(DECK_Y - ys[mid]).toFixed(3)} m; ` +
+            `towers carry ${vy.toFixed(0)} N of ${W.toFixed(0)} N (${(((vy - W) / W) * 100).toFixed(1)} %); ` +
+            `H left/right ${hl.toFixed(0)}/${hr.toFixed(0)} N; settled drift ${(drift * 1000).toFixed(1)} mm, ` +
+            `worst speed ${(vmax * 1000).toFixed(0)} mm/s; ${ms.toFixed(3)} ms/step`
+    );
+}
+
+describe('knot options (scratch)', () => {
+    it('7 hangers, a beaver + beam (90 kg) at midspan', () => {
+        measure('A knot body 1 kg ', rigA(7, 90, 1));
+        measure('A knot body 10 kg', rigA(7, 90, 10));
+        const b = rigB(7, 90);
+        measure('B massless node  ', b);
+        console.log(`  B Newton iterations per step: ${(b.nr.sweeps / 1380).toFixed(1)}`);
+        measure('C stays only     ', rigC(7, 90));
+    });
+    it('31 hangers (0.5 m segments): many ropes', () => {
+        measure('A knot body 1 kg ', rigA(31, 90, 1));
+        measure('A knot body 10 kg', rigA(31, 90, 10));
+        const b = rigB(31, 90);
+        measure('B massless node  ', b);
+        console.log(`  B Newton iterations per step: ${(b.nr.sweeps / 1380).toFixed(1)}`);
+    });
+});
+
+function gauss(A: Float64Array[], b: Float64Array): Float64Array {
+    const n = b.length;
+    const M = A.map((r) => Float64Array.from(r));
+    const x = Float64Array.from(b);
+    for (let c = 0; c < n; c++) {
+        let p = c;
+        for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+        [M[c], M[p]] = [M[p], M[c]];
+        [x[c], x[p]] = [x[p], x[c]];
+        const piv = M[c][c];
+        if (Math.abs(piv) < 1e-12) continue;
+        for (let r = c + 1; r < n; r++) {
+            const f = M[r][c] / piv;
+            if (f === 0) continue;
+            for (let k = c; k < n; k++) M[r][k] -= f * M[c][k];
+            x[r] -= f * x[c];
+        }
+    }
+    for (let c = n - 1; c >= 0; c--) {
+        let s = x[c];
+        for (let k = c + 1; k < n; k++) s -= M[c][k] * x[k];
+        x[c] = Math.abs(M[c][c]) < 1e-12 ? 0 : s / M[c][c];
+    }
+    return x;
+}
+
+describe('ring: many short ropes on one piece (scratch)', () => {
+    it('a 24 kg plank held by N short pre-stretched ropes to ground', () => {
+        for (const shared of [false, true]) for (const N of [1, 2, 4, 8, 12, 16, 24]) {
+            ROPE.ring = shared ? 0.5 / Math.sqrt(N) : 0.5;
+            const pw = new PhysicsWorld();
+            pw.addTerrain(() => -8, -10, 10, -10, 10, 20);
+            pw.createCharacter(0, -8, 5, 0);
+            const pb = pw.addDynamic(1, { type: 'box', hx: 1.2, hy: 0.05, hz: 0.1 }, pose(0, 1, 0), { density: 24 / 0.048 });
+            const ropes = new RopeSystem(pw);
+            for (let i = 0; i < N; i++) {
+                const a = (2 * Math.PI * i) / N;
+                const lx = Math.cos(a) * 1.1;
+                const lz = Math.sin(a) * 0.09;
+                const id = ropes.tie(1, { x: lx, y: 0.05, z: lz }, GROUND, { x: lx * 1.1, y: 1.35, z: lz * 3 });
+                ropes.setLength(id, ropes.span(id) - 0.01);
+            }
+            let vmax = 0;
+            let snaps = 0;
+            for (let i = 0; i < 600; i++) {
+                pw.step();
+                snaps += ropes.events().length;
+                if (i > 300) {
+                    const v = pb.body.linvel();
+                    const w = pb.body.angvel();
+                    vmax = Math.max(vmax, Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z));
+                }
+            }
+            const T = [...ropes.ropes()].map((r) => r.tension);
+            console.log(`${shared ? 'shared' : 'per-rope'} N=${N}: worst speed after 5 s ${(vmax * 1000).toFixed(1)} (mm/s + mrad/s), snapped ${snaps}, k-share ${ROPE.ring.toFixed(3)}, tension ${Math.min(...T).toFixed(0)}..${Math.max(...T).toFixed(0)} N`);
+        }
+    });
+});
