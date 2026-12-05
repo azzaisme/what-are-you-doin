@@ -159,11 +159,10 @@ export const RELEASE_GUARD_TICKS = 30;
  * - steady: the hand holds still, slowing its swing about the grip (`damping`, 1/s), until it has
  *   hung still (within `level` rad of upright, swinging slower than `still` rad/s, moving over the
  *   ground slower than `drift` m/s) for `calm` s, or `steady` s at most. One already hanging still
- *   (carried at a walk it hangs steady, but stopping swings it) is lowered at once;
- * - lowered: the hand goes down, easing up to `speed` (m/s) over `ease` s, so the water keeps its
- *   weight, until the grip has gone `slack` (m) slack (what is below holds it up), or `reach` (m);
- * - let go: once resting it has swung slower than `still` for `restCalm` s (not at the top of a
- *   swing), or after `wait` s.
+ *   is lowered at once (carried at a walk it hangs steady, but stopping swings it: hence `drift`);
+ * - lowered: the hand goes down at `speed` (m/s) until the grip has gone `slack` (m) slack (what
+ *   is below holds it up; resting already, it is let go while steadied), then lets go; or at
+ *   `reach` (m), the arm at full stretch.
  */
 export const SET_DOWN = {
     speed: 1.2,
@@ -174,10 +173,7 @@ export const SET_DOWN = {
     still: 0.8,
     drift: 0.2,
     calm: 0.25,
-    steady: 0.75,
-    ease: 0.3,
-    restCalm: 0.15,
-    wait: 1
+    steady: 0.75
 } as const;
 /** How far a poured bucket tips from hanging (rad): past horizontal, mouth down towards the view. */
 export const POUR_ANGLE = (115 * Math.PI) / 180;
@@ -350,10 +346,6 @@ export class Rig {
     steadying = 0;
     /** How long what hangs from the hand has hung still (s; tracked while held, not only setting down). */
     calm = 0;
-    /** Setting down: how long it has been lowered (s), rested in the hand, and rested swinging slowly. */
-    lowerTime = 0;
-    resting = 0;
-    restCalm = 0;
     stretchTime = 0;
     prevTarget = { x: 0, y: 0, z: 0 };
     hasPrevTarget = false;
@@ -1408,19 +1400,15 @@ export class PhysicsWorld {
     /**
      * Lets go the way a hand would: something hanging from its grab point (the bucket) is lowered
      * until it rests on what is below (or the hand has gone SET_DOWN.reach down), then released, so
-     * setting it down does not drop it (see SET_DOWN); anything else, or anything another player
-     * holds too (a hand-over), is released at once. Letting go again while it is being lowered drops it.
+     * setting it down does not drop it (see SET_DOWN); anything else is released at once. Letting go
+     * again while it is being lowered drops it.
      */
     letGo(p = 0): void {
         const r = this.rigs[p];
         if (!r?.held) return;
-        // (held by another too, it is theirs: let go at once, a hand-over)
-        if (r.held.grabPoint && r.lowering < 0 && (this.holdCount.get(r.held.id) ?? 1) === 1) {
+        if (r.held.grabPoint && r.lowering < 0) {
             r.lowering = 0;
-            r.resting = 0;
-            r.restCalm = 0;
             r.steadying = 0;
-            r.lowerTime = 0;
             r.pour = false;
         } else this.release(p);
     }
@@ -1523,28 +1511,17 @@ export class PhysicsWorld {
         // (how long it has hung still: set down after hanging still a while, it is lowered at once)
         if (pb.grabPoint) r.calm = this.standsStill(pb) ? r.calm + SIM_DT : 0;
         if (r.lowering >= 0) {
-            // setting it down (SET_DOWN): steadied first, then the hand goes down; once the grip is
-            // well below the handle (what is underneath holds it up) the hand stays put and lets go
-            // when it has stopped swinging; at full stretch, at once
+            // setting it down (SET_DOWN): steadied first, then the hand goes down at a steady pace;
+            // once the grip is well below the handle (what is underneath holds it up, steadied or
+            // lowered) or the arm is at full stretch, let go
             if (r.steadying >= 0) {
                 r.steadying += SIM_DT;
                 if (r.steadying > SET_DOWN.steady || r.calm >= SET_DOWN.calm) r.steadying = -1;
-            } else if (r.resting === 0) {
-                r.lowerTime += SIM_DT;
-                r.lowering += SET_DOWN.speed * Math.min(1, r.lowerTime / SET_DOWN.ease) * SIM_DT;
-            }
+            } else r.lowering += SET_DOWN.speed * SIM_DT;
             _target.y -= r.lowering;
-            if (r.lowering > SET_DOWN.reach) {
+            if (anchor.y - _target.y > SET_DOWN.slack || r.lowering > SET_DOWN.reach) {
                 this.release(p);
                 return;
-            }
-            if (r.resting > 0 || anchor.y - _target.y > SET_DOWN.slack) {
-                r.resting += SIM_DT;
-                r.restCalm = this.swingRate(pb) < SET_DOWN.still ? r.restCalm + SIM_DT : 0;
-                if (r.resting > SET_DOWN.wait || r.restCalm >= SET_DOWN.restCalm) {
-                    this.release(p);
-                    return;
-                }
             }
         }
         const av = b.velocityAtPoint(anchor);

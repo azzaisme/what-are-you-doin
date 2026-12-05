@@ -1,7 +1,7 @@
 /**
  * Setting the bucket down mid-swing (Epic 9, after Epic 10's stage-6 flag): carried at a walk, it
- * stops dead and is set down at once. The hand steadies it, then lowers it, and lets go once it has
- * stopped swinging (SET_DOWN), so a quick set-down spills nothing. Set-up only places the beaver
+ * stops dead and is set down at once. The hand steadies it until it hangs still, then lowers it
+ * (SET_DOWN), so a quick set-down spills nothing. Set-up only places the beaver
  * and the bucket on the bench past the crevasse; the pickup, walk, stop and set-down are by input.
  */
 
@@ -69,7 +69,7 @@ describe('setting the bucket down mid-swing (Epic 9, stage-6 flag)', () => {
         // (Epic 10's carry looks level, pitch 0; looking down, it hangs lower and lands sooner)
         const runs: { name: string; r: ReturnType<typeof setDown> }[] = [];
         for (const pitch of [0, -0.3, -0.6])
-            for (const walk of [60, 90, 120, 180]) {
+            for (const walk of [60, 90, 120, 180, 240]) {
                 const { s, pl } = onTheBench(pitch);
                 pl.step({ moveZ: 0.6 }, walk);
                 runs.push({
@@ -101,9 +101,8 @@ describe('setting the bucket down mid-swing (Epic 9, stage-6 flag)', () => {
         console.log(`hanging still: set down in ${r.released} ticks, lost ${r.lost.toFixed(3)} L`);
         expect(r.held).toBe(-1);
         expect(r.lost).toBe(0);
-        // (no steadying: lowered at once, the hand easing in; 45 ticks before the steadied set-down,
-        // 62 with it, the ease and the wait for it to stop swinging once down)
-        expect(r.released, 'lowered at once (no steadying)').toBeLessThanOrEqual(65);
+        // (no steadying: lowered at once; 45 ticks before the steadied set-down, 46 with it)
+        expect(r.released, 'lowered at once (no steadying)').toBeLessThanOrEqual(50);
     }, 120_000);
 
     it('a drop (Q) is still a drop: out of the hands at once, mid-swing', () => {
