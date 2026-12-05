@@ -1,5 +1,17 @@
 # Progress log
 
+## A quick set-down no longer spills the bucket (2026-12-05, Epic 9)
+
+- **The problem (found by Epic 10 at the stage-6 flag):** carried at a walk, stopped dead and set down at once, the bucket was lowered straight into the swing the stop set off. It landed on its rim's edge, and was then let go at once or held up tilted while it spilled. On the bench past the crevasse (moveZ 0.6, walks of 1–3 s), it lost 1.54 L looking level after a 2 s walk, 2.6 L looking a little down, and twice it tipped over (10 L) looking further down.
+- **Now the hand sets it down the way a person would** (`SET_DOWN` in `physics/world.ts`; only the set-down changed, not carrying, sloshing, pouring or a Q drop):
+    1. **Steady:** the hand holds still and slows the bucket's swing about the handle until it has hung still for a quarter second, or 0.75 s at most. "Still" includes not moving over the ground, so a bucket carried steadily at a walk isn't taken for calm. The damping slows the swing directly while the grip moves as it did. It's a damper, not a spring, so it can't rock the water.
+    2. **Lower:** as before, at 1.2 m/s, but eased in over 0.3 s, so the water keeps its weight.
+    3. **Let go** once it rests and has swung slowly for 0.15 s (never at the top of a swing), or after 1 s.
+- **Measured:** 0 L lost in all 117 cases of a wide sweep, in both tiers (looking level, a little down and well down; 13 walk lengths from 0.5 to 4 s; set down 0, 2 or 5 ticks after the stop). Damping strengths of 2 to 6 per second are all clean, and 4 ships. Stronger damping (8 or more) stops the bucket too abruptly, and the water sloshes out.
+- **What it costs:** a set-down mid-swing now takes 1.1–1.8 s, where it used to take 0.25–0.75 s. One already hanging still is lowered at once, in 62 ticks, where it used to take 45.
+- **What didn't work:** a wrist torque to hold the bucket upright as it went down. It rocked the bucket in time with the water's slosh, and 4–6 L came out.
+- **Tests:** `tests/unit/bucket-set-down.test.ts`, in both tiers. With the old set-down the main row fails ("the most spilt setting it down: expected 10 to be 0").
+
 ## The gorge rebuilt alone after a surge, and the mountain fog moved up for the ravine (2026-12-04, Epic 9, #88 follow-ups)
 
 - **A lone beaver can now rebuild the gorge after a surge, all by input.** This lifts #179's known limit, now that Epic 5's fix for how nailed laps pry (#182, ADR 0017) is in. In the one-nail layout that lost both its spans:

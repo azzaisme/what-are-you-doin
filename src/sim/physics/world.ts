@@ -153,8 +153,32 @@ export interface PhysBody {
  * without this, Rapier's penetration recovery could fling it (measured: a plank at 21 m/s).
  */
 export const RELEASE_GUARD_TICKS = 30;
-/** Setting down a hanging body: hand speed (m/s), grip slack that means it rests (m), farthest reach (m). */
-export const SET_DOWN = { speed: 1.2, slack: 0.12, reach: 2.2 } as const;
+/**
+ * Setting down a hanging body (the bucket), as a hand would, so a quick set-down spills nothing
+ * (Epic 9; Epic 10 measured 0.5-1.4 L lost setting it down mid-swing at a flag):
+ * - steady: the hand holds still, slowing its swing about the grip (`damping`, 1/s), until it has
+ *   hung still (within `level` rad of upright, swinging slower than `still` rad/s, moving over the
+ *   ground slower than `drift` m/s) for `calm` s, or `steady` s at most. One already hanging still
+ *   (carried at a walk it hangs steady, but stopping swings it) is lowered at once;
+ * - lowered: the hand goes down, easing up to `speed` (m/s) over `ease` s, so the water keeps its
+ *   weight, until the grip has gone `slack` (m) slack (what is below holds it up), or `reach` (m);
+ * - let go: once resting it has swung slower than `still` for `restCalm` s (not at the top of a
+ *   swing), or after `wait` s.
+ */
+export const SET_DOWN = {
+    speed: 1.2,
+    slack: 0.12,
+    reach: 2.2,
+    damping: 4,
+    level: 0.15,
+    still: 0.8,
+    drift: 0.2,
+    calm: 0.25,
+    steady: 0.75,
+    ease: 0.3,
+    restCalm: 0.15,
+    wait: 1
+} as const;
 /** How far a poured bucket tips from hanging (rad): past horizontal, mouth down towards the view. */
 export const POUR_ANGLE = (115 * Math.PI) / 180;
 export const RELEASE_MIN_CAP = 8;
@@ -322,6 +346,14 @@ export class Rig {
     pour = false;
     /** Setting down what hangs from the hand: how far the hand has lowered it (m), or -1. */
     lowering = -1;
+    /** Setting down (SET_DOWN): how long the hand has steadied it before lowering (s), or -1 once lowering. */
+    steadying = 0;
+    /** How long what hangs from the hand has hung still (s; tracked while held, not only setting down). */
+    calm = 0;
+    /** Setting down: how long it has been lowered (s), rested in the hand, and rested swinging slowly. */
+    lowerTime = 0;
+    resting = 0;
+    restCalm = 0;
     stretchTime = 0;
     prevTarget = { x: 0, y: 0, z: 0 };
     hasPrevTarget = false;
@@ -1272,6 +1304,7 @@ export class PhysicsWorld {
         r.lowering = -1;
         r.stretchTime = 0;
         r.hasPrevTarget = false;
+        r.calm = 0;
         r.swingBlend = 1;
         const n = (this.holdCount.get(pb.id) ?? 0) + 1;
         this.holdCount.set(pb.id, n);
@@ -1383,6 +1416,10 @@ export class PhysicsWorld {
         if (!r?.held) return;
         if (r.held.grabPoint && r.lowering < 0) {
             r.lowering = 0;
+            r.resting = 0;
+            r.restCalm = 0;
+            r.steadying = 0;
+            r.lowerTime = 0;
             r.pour = false;
         } else this.release(p);
     }
@@ -1482,14 +1519,31 @@ export class PhysicsWorld {
         const q = b.rotation();
         rotate(q, r.heldLocal.x, r.heldLocal.y, r.heldLocal.z, _v);
         const anchor = { x: t.x + _v.x, y: t.y + _v.y, z: t.z + _v.z };
+        // (how long it has hung still: set down after hanging still a while, it is lowered at once)
+        if (pb.grabPoint) r.calm = this.standsStill(pb) ? r.calm + SIM_DT : 0;
         if (r.lowering >= 0) {
-            // setting it down: the hand goes down at a steady pace; once the grip is well below the
-            // handle (what is underneath holds it up) or the arm is at full stretch, let go
-            r.lowering += SET_DOWN.speed * SIM_DT;
+            // setting it down (SET_DOWN): steadied first, then the hand goes down; once the grip is
+            // well below the handle (what is underneath holds it up) the hand stays put and lets go
+            // when it has stopped swinging; at full stretch, at once
+            if (r.steadying >= 0) {
+                r.steadying += SIM_DT;
+                if (r.steadying > SET_DOWN.steady || r.calm >= SET_DOWN.calm) r.steadying = -1;
+            } else if (r.resting === 0) {
+                r.lowerTime += SIM_DT;
+                r.lowering += SET_DOWN.speed * Math.min(1, r.lowerTime / SET_DOWN.ease) * SIM_DT;
+            }
             _target.y -= r.lowering;
-            if (anchor.y - _target.y > SET_DOWN.slack || r.lowering > SET_DOWN.reach) {
+            if (r.lowering > SET_DOWN.reach) {
                 this.release(p);
                 return;
+            }
+            if (r.resting > 0 || anchor.y - _target.y > SET_DOWN.slack) {
+                r.resting += SIM_DT;
+                r.restCalm = this.swingRate(pb) < SET_DOWN.still ? r.restCalm + SIM_DT : 0;
+                if (r.resting > SET_DOWN.wait || r.restCalm >= SET_DOWN.restCalm) {
+                    this.release(p);
+                    return;
+                }
             }
         }
         const av = b.velocityAtPoint(anchor);
@@ -1538,6 +1592,7 @@ export class PhysicsWorld {
             GRAB.maxForce * (this.gripScale[p] ?? 1)
         );
         b.applyImpulseAtPoint({ x: f.fx * SIM_DT, y: f.fy * SIM_DT, z: f.fz * SIM_DT }, anchor, true);
+        if (r.lowering >= 0) this.steadySwing(pb, anchor);
         r.grabError = f.error;
         r.grabForce = Math.hypot(f.fx, f.fy, f.fz);
         if (!pb.towed) this.applyWrist(r, pb, yaw);
@@ -1608,6 +1663,57 @@ export class PhysicsWorld {
         b.applyTorqueImpulse({ x: t.tx * SIM_DT, y: t.ty * SIM_DT, z: t.tz * SIM_DT }, true);
         r.wristLoad = t.load;
         r.wristAngle = t.angle;
+    }
+
+    /**
+     * Setting down: the hand steadies what hangs from it, slowing its swing about the grip (angular
+     * damping alone barely slows a pendulum: its centre keeps going) while the grip itself moves
+     * as it did. A damper, no spring, so it cannot rock the water.
+     */
+    private steadySwing(pb: PhysBody, anchor: Vec3Like): void {
+        const b = pb.body;
+        const com = b.worldCom();
+        const va = b.velocityAtPoint(anchor);
+        const w = b.angvel();
+        rotate(b.rotation(), 0, 1, 0, _up);
+        const along = w.x * _up.x + w.y * _up.y + w.z * _up.z;
+        // the swing slowed (its spin about its own axis kept), as it turns about the grip
+        const k = Math.exp(-SET_DOWN.damping * SIM_DT);
+        const wx = along * _up.x + (w.x - along * _up.x) * k;
+        const wy = along * _up.y + (w.y - along * _up.y) * k;
+        const wz = along * _up.z + (w.z - along * _up.z) * k;
+        const rx = com.x - anchor.x;
+        const ry = com.y - anchor.y;
+        const rz = com.z - anchor.z;
+        const vx = va.x + wy * rz - wz * ry;
+        const vy = va.y + wz * rx - wx * rz;
+        const vz = va.z + wx * ry - wy * rx;
+        if (!Number.isFinite(wx + wy + wz + vx + vy + vz)) return;
+        b.setAngvel({ x: wx, y: wy, z: wz }, true);
+        b.setLinvel({ x: vx, y: vy, z: vz }, true);
+    }
+
+    /** How fast a body swings (rad/s): its spin, less the part about its own up axis. */
+    private swingRate(pb: PhysBody): number {
+        rotate(pb.body.rotation(), 0, 1, 0, _up);
+        const w = pb.body.angvel();
+        const along = w.x * _up.x + w.y * _up.y + w.z * _up.z;
+        return Math.hypot(w.x - along * _up.x, w.y - along * _up.y, w.z - along * _up.z);
+    }
+
+    /**
+     * Setting down: does it hang within SET_DOWN.level of upright, swinging slower than
+     * SET_DOWN.still, and moving over the ground slower than SET_DOWN.drift (carried at a walk it
+     * hangs steady, but stopping will swing it)?
+     */
+    private standsStill(pb: PhysBody): boolean {
+        rotate(pb.body.rotation(), 0, 1, 0, _up);
+        const v = pb.body.linvel();
+        return (
+            _up.y > Math.cos(SET_DOWN.level) &&
+            this.swingRate(pb) < SET_DOWN.still &&
+            Math.hypot(v.x, v.z) < SET_DOWN.drift
+        );
     }
 
     /**
