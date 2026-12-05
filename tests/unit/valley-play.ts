@@ -226,6 +226,8 @@ export interface LayOptions {
     keep?: boolean;
     /** The view's pitch it is carried at, once taken again (over a span already built: 0.25 unless given). */
     carryPitch?: number;
+    /** The piece's half length (m): a beam's unless given (a plank's is shorter, #176). */
+    half?: number;
 }
 
 /**
@@ -253,6 +255,8 @@ export function layBeam(
         for (let i = 0; i < 60 * 240 && raining(); i++) pl.step();
     };
     const mid = opts.mid ?? (gap[0] + gap[1]) / 2;
+    // (stood 0.8 m past its end, taken 0.25 m in from it)
+    const half = opts.half ?? BEAM_HALF.x;
     const at = () => ut(e.pose.p);
     /** Turns until the beam points straight up the road. */
     const square = () => {
@@ -273,10 +277,10 @@ export function layBeam(
         const ax = axisUT(s, e.id);
         const k = Math.abs(c.t + ax.t - roadT(c.u + ax.u)) < Math.abs(c.t - ax.t - roadT(c.u - ax.u)) ? 1 : -1;
         const end = (d: number) => routeToWorld(c.u + k * ax.u * d, c.t + k * ax.t * d);
-        const stand = end(2.4);
+        const stand = end(half + 0.8);
         pl.walkTo(stand.x, stand.z, 0.1, 3000, 0.6);
         trace?.(`${name}: at the end, player ${JSON.stringify(ut(pl.p))}, beam ${JSON.stringify(c)}`);
-        const g = end(1.35);
+        const g = end(half - 0.25);
         pl.lookAt(g.x, e.pose.p.y + 0.07, g.z, 30);
         pl.step({}, 5);
         pl.step({ grab: true });
@@ -327,9 +331,9 @@ export function layBeam(
         const a2 = axisUT(s, e.id);
         const f2 = a2.u < 0 ? -1 : 1;
         const behind = (d: number) => routeToWorld(c2.u - f2 * a2.u * d, c2.t - f2 * a2.t * d);
-        const st2 = behind(2.4);
+        const st2 = behind(half + 0.8);
         pl.walkTo(st2.x, st2.z, 0.1, 900, 0.4);
-        const g2 = behind(1.35);
+        const g2 = behind(half - 0.25);
         pl.lookAt(g2.x, e.pose.p.y + 0.07, g2.z, 30);
         pl.step({}, 5);
         pl.step({ grab: true });
