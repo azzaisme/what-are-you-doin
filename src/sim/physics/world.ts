@@ -1408,13 +1408,14 @@ export class PhysicsWorld {
     /**
      * Lets go the way a hand would: something hanging from its grab point (the bucket) is lowered
      * until it rests on what is below (or the hand has gone SET_DOWN.reach down), then released, so
-     * setting it down does not drop it; anything else is released at once. Letting go again while
-     * it is being lowered drops it.
+     * setting it down does not drop it (see SET_DOWN); anything else, or anything another player
+     * holds too (a hand-over), is released at once. Letting go again while it is being lowered drops it.
      */
     letGo(p = 0): void {
         const r = this.rigs[p];
         if (!r?.held) return;
-        if (r.held.grabPoint && r.lowering < 0) {
+        // (held by another too, it is theirs: let go at once, a hand-over)
+        if (r.held.grabPoint && r.lowering < 0 && (this.holdCount.get(r.held.id) ?? 1) === 1) {
             r.lowering = 0;
             r.resting = 0;
             r.restCalm = 0;
