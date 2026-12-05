@@ -116,13 +116,15 @@ describe('the goose (#78): it honks, rears up and comes for the carried bucket',
         provoke(s, pl);
         pl.step({}, S(GOOSE.tellS) + 10);
         expect(g.phase).toBe(GOOSE_PHASE.chase);
-        // set it down (grab again: it is lowered and let go), and step back
+        // set it down (grab again: it is steadied, lowered and let go), and step back; it loses
+        // interest as soon as the bucket is being set down (Epic 9: a set-down takes up to 2 s)
+        // (it is near home when the chase starts: it is back home the same tick, so its outcome tells)
         pl.step({ grab: true });
+        expect(ends(s)).toEqual(['goose: the bucket put down']);
+        expect(texts(s)).toContain(GOOSE_BORED);
         for (let i = 0; i < S(2) && s.physics.heldIdOf(0) >= 0; i++) pl.step();
         expect(s.physics.heldIdOf(0)).toBe(-1);
         pl.step({ moveZ: -1 }, 20);
-        expect(g.phase).toBe(GOOSE_PHASE.home);
-        expect(texts(s)).toContain(GOOSE_BORED);
         untilHome(pl);
         expect(g.peckTick).toBe(-1);
         expect(texts(s)).not.toContain(GOOSE_PECK);

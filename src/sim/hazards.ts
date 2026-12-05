@@ -418,12 +418,12 @@ export class HazardDirector {
         );
     }
 
-    /** The goose (#78): who is on their feet, and what each holds. */
+    /** The goose (#78): who is on their feet, and what each holds (setting it down: put down). */
     private stepGoose(h: HazardHost, goose: GooseHazard, entity: GooseEntity, tick: number): void {
         const players: { slot: number; x: number; z: number; held: number }[] = [];
         h.players.forEach((p, i) => {
             if (h.isSlotActive(i) && h.seatOf(i) < 0)
-                players.push({ slot: i, x: p.x, z: p.z, held: h.physics.heldIdOf(i) });
+                players.push({ slot: i, x: p.x, z: p.z, held: h.physics.settingDown(i) ? -1 : h.physics.heldIdOf(i) });
         });
         goose.step(
             {
