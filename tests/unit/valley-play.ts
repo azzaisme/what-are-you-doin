@@ -881,49 +881,75 @@ export function crevasseTwoCantilevers(
         'beam-10 taken again by its far end'
     ).toBe(true);
     log(`beam-10: taken again, player ${JSON.stringify(ut(pl.p))}, beam ${JSON.stringify(ut(e.pose.p))}`);
-    square(-1);
+    // pushed out off the far rim until its tip meets beam-9's, lowered onto the rim at a steep view;
+    // let go of on the way (it can snag on the bank), it is taken again by its far end, 3 tries
     const want = mid + BEAM_HALF.x;
-    for (let i = 0; i < 60 * 30 && held() && ut(e.pose.p).u > want && ut(pl.p).u > C.far + 0.35; i++)
-        pl.step({ moveZ: 0.3, moveX: Math.max(-0.15, Math.min(0.15, -(b9.t - ut(e.pose.p).t))) });
-    ease(pl, pl.yaw, -1.48, 40);
-    pl.step({}, 20);
-    square(-1);
-    for (let i = 0; i < 600 && held(); i++) {
-        const du = ut(e.pose.p).u - want;
-        const dt = b9.t - ut(e.pose.p).t;
-        if (Math.abs(du) < 0.04 && Math.abs(dt) < 0.03) break;
-        const room = ut(pl.p).u - (C.far + 0.2);
-        const stepIn = Math.abs(du) >= 0.04 && (du < 0 || room > 0);
-        pl.step({
-            moveZ: stepIn ? Math.max(-0.25, Math.min(0.25, du * 1.5)) : 0,
-            reach: Math.abs(du) < 0.04 || stepIn ? 0 : Math.max(-0.05, Math.min(0.05, du * 0.5)),
-            moveX: Math.abs(dt) < 0.03 ? 0 : Math.max(-0.3, Math.min(0.3, -dt * 2))
-        });
+    const retake = (what: string) => {
+        log(`beam-10: let go of ${what}, at ${JSON.stringify(ut(e.pose.p))}; taken again by its far end`);
+        ease(pl, pl.yaw, CARRY_VIEW_PITCH, 20);
+        return take((a, b) => (a.u > b.u ? 1 : -1), -1);
+    };
+    let tries = 0;
+    for (; tries < 3; tries++) {
+        if (!held() && !retake('before the push')) continue;
+        square(-1);
+        for (let i = 0; i < 60 * 30 && held() && ut(e.pose.p).u > want && ut(pl.p).u > C.far + 0.35; i++)
+            pl.step({ moveZ: 0.3, moveX: Math.max(-0.15, Math.min(0.15, -(b9.t - ut(e.pose.p).t))) });
+        if (!held()) {
+            retake('pushing it out');
+            continue;
+        }
+        ease(pl, pl.yaw, -1.48, 40);
+        pl.step({}, 20);
+        square(-1);
+        for (let i = 0; i < 600 && held(); i++) {
+            const du = ut(e.pose.p).u - want;
+            const dt = b9.t - ut(e.pose.p).t;
+            if (Math.abs(du) < 0.04 && Math.abs(dt) < 0.03) break;
+            const room = ut(pl.p).u - (C.far + 0.2);
+            const stepIn = Math.abs(du) >= 0.04 && (du < 0 || room > 0);
+            pl.step({
+                moveZ: stepIn ? Math.max(-0.25, Math.min(0.25, du * 1.5)) : 0,
+                reach: Math.abs(du) < 0.04 || stepIn ? 0 : Math.max(-0.05, Math.min(0.05, du * 0.5)),
+                moveX: Math.abs(dt) < 0.03 ? 0 : Math.max(-0.3, Math.min(0.3, -dt * 2))
+            });
+        }
+        pl.step({}, 20);
+        if (held()) break;
+        retake('lowering it');
     }
-    pl.step({}, 20);
+    const tip9 = ut(ent('beam-9').pose.p).u + BEAM_HALF.x;
     log(
-        `beam-10: held off the far rim at u ${ut(e.pose.p).u.toFixed(2)} (want ${want.toFixed(2)}), t ${ut(e.pose.p).t.toFixed(2)}, held ${held()}`
+        `beam-10: held off the far rim at u ${ut(e.pose.p).u.toFixed(2)} (want ${want.toFixed(2)}), t ${ut(e.pose.p).t.toFixed(2)}, held ${held()}, ${tries + 1} tries`
     );
+    // (fails here, at the cause, rather than nailing it where it lies)
+    expect(held(), 'beam-10 held out off the far rim').toBe(true);
+    expect(
+        Math.abs(ut(e.pose.p).u - BEAM_HALF.x - tip9),
+        `beam-10's tip at beam-9's (${tip9.toFixed(2)}) before it is nailed`
+    ).toBeLessThan(0.1);
     const n1 = s.joints.graph.nailCount;
     pl.step({ action: ACTION_NAIL });
     const first10 = s.joints.graph.nailCount - n1;
     pl.step({}, 10);
     const r10 = nailCantilever(pl, 'beam-10', ut(e.pose.p).t, first10, -1);
     const far = first10 + r10.nails;
-    const tip9 = ut(ent('beam-9').pose.p).u + BEAM_HALF.x;
     const tip10 = ut(e.pose.p).u - BEAM_HALF.x;
     log(
         `beam-10: ${far} nails, its tip at u ${tip10.toFixed(2)} (beam-9's at ${tip9.toFixed(2)}: ${tip10 >= tip9 ? `${(tip10 - tip9).toFixed(2)} m apart` : `overlapping by ${(tip9 - tip10).toFixed(2)} m`})`
     );
     const carryTicks = s.tick - t0;
     // back round by the boulders to the near side
+    const falls = s.progress.falls;
     const back = routeToWorld(C.far + 3, path);
-    pl.walkTo(back.x, back.z, 0.3, 3000, 0.6);
+    expect(pl.walkTo(back.x, back.z, 0.3, 3000, 0.6), 'back along the far bank to the boulders').toBe(true);
     for (let i = 0; i < 60 * 60 && ut(pl.p).u > C.near - 3; i++) {
         const me = ut(pl.p);
         pl.yaw = yawUT(-1, 0);
         pl.step({ moveZ: 0.6, moveX: Math.max(-0.4, Math.min(0.4, -(path - me.t) * 1.5)) });
     }
+    expect(s.progress.falls, 'back over the boulders without a fall').toBe(falls);
+    expect(ut(pl.p).u, 'back on the near side').toBeLessThan(C.near - 2.9);
     log(`back round: player ${JSON.stringify(ut(pl.p))}, falls ${s.progress.falls}`);
     return {
         t: ut(ent('beam-9').pose.p).t,
